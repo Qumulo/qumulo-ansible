@@ -156,6 +156,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -192,7 +193,7 @@
 <h1>qumulo.cluster.replication_pair role – Declare a replication relationship between two clusters, or remove it, refusing before any write<a class="headerlink" href="#qumulo-cluster-replication-pair-role-declare-a-replication-relationship-between-two-clusters-or-remove-it-refusing-before-any-write" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This role is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.1.0).</p>
+<p>This role is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -222,8 +223,11 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <section id="synopsis">
 <h3><a class="toc-backref" href="#id5" role="doc-backlink">Synopsis</a><a class="headerlink" href="#synopsis" title="Link to this heading"></a></h3>
 <ul class="simple">
-<li><p>Reaches both clusters from one host, with one set of connection options for each, so it runs once per relationship. Each set is what <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> takes, and names its cluster’s UUID in <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code>. The relationship is identified by the two paths and the target’s UUID, never by a server id or the address.</p></li>
+<li><p>Reaches both clusters from one host, so it runs once per relationship. It names each cluster by its inventory host, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-source-host"><span class="std std-ref"><span class="pre">replication_pair_source_host</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-host"><span class="std std-ref"><span class="pre">replication_pair_target_host</span></span></a></strong></code>, and each task reaches that host with the host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> connection variables and its <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>. The relationship is identified by the two paths and the target’s UUID, never by a server id or the address.</p></li>
 <li><p>It asserts its own inputs only. The inventory’s rules, such as a target path declared on the target host, are the <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> role’s step 21, which calls this role for each relationship a source host declares.</p></li>
+<li><p>Before any call, the role refuses <code class="docutils literal notranslate"><span class="pre">replication_pair_source</span></code>, <code class="docutils literal notranslate"><span class="pre">replication_pair_target</span></code>, <code class="docutils literal notranslate"><span class="pre">replication_pair_target_port</span></code> and <code class="docutils literal notranslate"><span class="pre">replication_pair_target_capacity</span></code>, which it no longer takes, with a message that begins <code class="docutils literal notranslate"><span class="pre">The</span> <span class="pre">replication_pair</span> <span class="pre">role</span> <span class="pre">no</span> <span class="pre">longer</span> <span class="pre">takes</span></code>, names what replaced each and tells the play to remove it. Name each cluster’s inventory host in <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-source-host"><span class="std std-ref"><span class="pre">replication_pair_source_host</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-host"><span class="std std-ref"><span class="pre">replication_pair_target_host</span></span></a></strong></code> and give its connection in that host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables, set the target host’s <code class="docutils literal notranslate"><span class="pre">qumulo_replication_port</span></code>, and set its <code class="docutils literal notranslate"><span class="pre">qumulo_capacity</span></code> with the host in <code class="docutils literal notranslate"><span class="pre">qumulo_edges</span></code>.</p></li>
+<li><p>Before its first task, Ansible refuses a key that the options of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship"><span class="std std-ref"><span class="pre">replication_pair_relationship</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-blackout-windows"><span class="std std-ref"><span class="pre">replication_pair_relationship.blackout_windows</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-directories"><span class="std std-ref"><span class="pre">replication_pair_target_directories</span></span></a></strong></code> do not list, with <code class="docutils literal notranslate"><span class="pre">Validation</span> <span class="pre">of</span> <span class="pre">arguments</span> <span class="pre">failed:</span></code> and the dotted path to the key.</p></li>
+<li><p>Before any call, for a target host in <code class="docutils literal notranslate"><span class="pre">qumulo_edges</span></code> whose <code class="docutils literal notranslate"><span class="pre">qumulo_capacity</span></code> is not null, the role checks that variable against the <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> role’s options for it. It refuses a key they do not list, a <code class="docutils literal notranslate"><span class="pre">license</span></code> outside <code class="ansible-value docutils literal notranslate"><span class="pre">pending</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">required</span></code> and <code class="ansible-value docutils literal notranslate"><span class="pre">none</span></code>, or a value of the wrong type, with the same message, which names <code class="docutils literal notranslate"><span class="pre">replication_pair_target_capacity</span></code>, the role argument the check replaced, as the start of the dotted path to a key or after <code class="docutils literal notranslate"><span class="pre">found</span> <span class="pre">in</span></code> for a value. It reads the target host’s <code class="docutils literal notranslate"><span class="pre">qumulo_capacity</span></code> whatever a <code class="docutils literal notranslate"><span class="pre">replication_pair_target_capacity</span></code> in the play holds, which the role then refuses. A target outside <code class="docutils literal notranslate"><span class="pre">qumulo_edges</span></code> has its capacity neither read nor checked.</p></li>
 <li><p>With <code class="docutils literal notranslate"><span class="pre">state=present</span></code> in <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship"><span class="std std-ref"><span class="pre">replication_pair_relationship</span></span></a></strong></code>: 1. runs <a class="reference internal" href="replication_relationship_module.html#ansible-collections-qumulo-cluster-replication-relationship-module"><span class="std std-ref">qumulo.cluster.replication_relationship</span></a> on the source and <a class="reference internal" href="replication_target_module.html#ansible-collections-qumulo-cluster-replication-target-module"><span class="std std-ref">qumulo.cluster.replication_target</span></a> on the target in check mode, with the options their real passes take, the target check always, with <code class="docutils literal notranslate"><span class="pre">source_creates</span></code> when the source predicts a create; 2. joins both with <a class="reference internal" href="replication_pair_plan_module.html#ansible-collections-qumulo-cluster-replication-pair-plan-module"><span class="std std-ref">qumulo.cluster.replication_pair_plan</span></a>, and fails, before any write on either cluster, when a condition is unmet and not lifted, or a release entry lifts nothing in this run, reporting every unmet condition of both sides at once and the release entries that would lift the releasable ones; 3. for a target edge whose capacity the inventory declares, when a create or an authorize is due, defers the relationship unless the edge holds an active license or declares <code class="docutils literal notranslate"><span class="pre">qumulo_capacity.license=none</span></code>, and its declared clamp applies (the capacity gate); 4. creates the target directory’s declared ancestors, then the target directory, path only, with <a class="reference internal" href="directory_module.html#ansible-collections-qumulo-cluster-directory-module"><span class="std std-ref">qumulo.cluster.directory</span></a>; 5. creates the relationship on the source, or PATCHes its settings, replacing a changed peer create-first; 6. authorizes it on the target and waits until both sides are ESTABLISHED.</p></li>
 <li><p>A relationship in a failover state, after a make-writable by hand, is left as it is; its settings are still PATCHed, the wait is skipped, and both modules warn.</p></li>
 <li><p>While deferring, the role only deletes the source’s records of the target’s previous UUIDs that cannot be replicating to an old edge kept beside the new one, and its hand-off, from either half of the gate, names <code class="docutils literal notranslate"><span class="pre">ansible-playbook</span> <span class="pre">qumulo.cluster.edge_license_complete</span></code>. A deferral does not fail; the hand-off is in <code class="docutils literal notranslate"><span class="pre">replication_pair_result</span></code>, and step 21 of the <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> role prints each one after its loop.</p></li>
@@ -247,6 +251,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_artifact_dir" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">path</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>Where the restore’s files go, under a directory named after the edge’s inventory host. Defaults to <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, and without it to the <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> role’s default, an <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> directory beside the inventory source that defines the host.</p>
+<p>The stamp step does not read this option, and reads the claim under the source host’s own <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> and <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, as <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-source-host"><span class="std std-ref"><span class="pre">replication_pair_source_host</span></span></a></strong></code> says.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
@@ -295,6 +300,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_previous_target_uuids" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>The target’s previous UUIDs, from the target host’s <code class="docutils literal notranslate"><span class="pre">qumulo_previous_cluster_uuids</span></code>.</p>
+<p>The role joins them to <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-previous-target-cluster-uuids"><span class="std std-ref"><span class="pre">replication_pair_relationship.previous_target_cluster_uuids</span></span></a></strong></code>, so it uses both.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">[]</span></code></p>
 </div></td>
 </tr>
@@ -303,6 +309,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>The relationship, one entry of the source host’s <code class="docutils literal notranslate"><span class="pre">qumulo_replication_relationships</span></code>.</p>
+<p>A null <code class="docutils literal notranslate"><span class="pre">replication_enabled</span></code>, <code class="docutils literal notranslate"><span class="pre">map_local_ids_to_nfs_ids</span></code>, <code class="docutils literal notranslate"><span class="pre">source_root_read_only</span></code>, <code class="docutils literal notranslate"><span class="pre">blackout_windows</span></code> or <code class="docutils literal notranslate"><span class="pre">blackout_window_timezone</span></code> is left out of the module call, as an unset one is.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
@@ -331,7 +338,53 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>When replication pauses, as <a class="reference internal" href="replication_relationship_module.html#ansible-collections-qumulo-cluster-replication-relationship-module"><span class="std std-ref">qumulo.cluster.replication_relationship</span></a> takes them.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/blackout_windows/end_hour"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-blackout-windows-end-hour"><strong>end_hour</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/blackout_windows/end_hour" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="replication_relationship_module.html#ansible-collections-qumulo-cluster-replication-relationship-module-parameter-blackout-windows-end-hour"><span class="std std-ref"><span class="pre">blackout_windows[].end_hour</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/blackout_windows/end_minute"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-blackout-windows-end-minute"><strong>end_minute</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/blackout_windows/end_minute" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="replication_relationship_module.html#ansible-collections-qumulo-cluster-replication-relationship-module-parameter-blackout-windows-end-minute"><span class="std std-ref"><span class="pre">blackout_windows[].end_minute</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/blackout_windows/on_days"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-blackout-windows-on-days"><strong>on_days</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/blackout_windows/on_days" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="replication_relationship_module.html#ansible-collections-qumulo-cluster-replication-relationship-module-parameter-blackout-windows-on-days"><span class="std std-ref"><span class="pre">blackout_windows[].on_days</span></span></a></strong></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;EVERY_DAY&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;SUN&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;MON&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;TUE&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;WED&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;THU&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;FRI&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;SAT&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/blackout_windows/start_hour"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-blackout-windows-start-hour"><strong>start_hour</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/blackout_windows/start_hour" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="replication_relationship_module.html#ansible-collections-qumulo-cluster-replication-relationship-module-parameter-blackout-windows-start-hour"><span class="std std-ref"><span class="pre">blackout_windows[].start_hour</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/blackout_windows/start_minute"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-blackout-windows-start-minute"><strong>start_minute</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/blackout_windows/start_minute" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="replication_relationship_module.html#ansible-collections-qumulo-cluster-replication-relationship-module-parameter-blackout-windows-start-minute"><span class="std std-ref"><span class="pre">blackout_windows[].start_minute</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/map_local_ids_to_nfs_ids"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-map-local-ids-to-nfs-ids"><strong>map_local_ids_to_nfs_ids</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/map_local_ids_to_nfs_ids" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -343,14 +396,15 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/previous_target_cluster_uuids"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-previous-target-cluster-uuids"><strong>previous_target_cluster_uuids</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/previous_target_cluster_uuids" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
 </div></td>
-<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The target’s previous UUIDs, for <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-gone"><span class="std std-ref"><span class="pre">replication_pair_target_gone</span></span></a></strong></code> once the target host has left the inventory.</p>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The target’s previous UUIDs, such as those of a target host that has left the inventory.</p>
+<p>The role uses them together with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-previous-target-uuids"><span class="std std-ref"><span class="pre">replication_pair_previous_target_uuids</span></span></a></strong></code>, the two lists joined.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/recreate"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-recreate"><strong>recreate</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/recreate" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -362,7 +416,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/replication_enabled"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-replication-enabled"><strong>replication_enabled</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/replication_enabled" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -374,14 +428,14 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/source_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-source-path"><strong>source_path</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/source_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/source_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">any</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
 <td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The source directory on the source cluster.</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/source_root_read_only"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-source-root-read-only"><strong>source_root_read_only</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/source_root_read_only" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -393,7 +447,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/state"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-state"><strong>state</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/state" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -405,11 +459,11 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/strict_capacity"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-strict-capacity"><strong>strict_capacity</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/strict_capacity" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
-<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>Refuse, rather than warn, when the source looks larger than the space the target can reuse.</p>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>Refuse, rather than warn, when the source looks larger than the space the target can reuse; see <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-strict-capacity"><span class="std std-ref"><span class="pre">replication_pair_strict_capacity</span></span></a></strong></code>.</p>
 <p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
 <ul class="simple">
 <li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">false</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
@@ -417,21 +471,22 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/target"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-target"><strong>target</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/target" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
 <td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The target’s inventory host; the role takes it from <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-host"><span class="std std-ref"><span class="pre">replication_pair_target_host</span></span></a></strong></code>.</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/target_cluster_uuid"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-target-cluster-uuid"><strong>target_cluster_uuid</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/target_cluster_uuid" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
-<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The target’s UUID, for <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-gone"><span class="std std-ref"><span class="pre">replication_pair_target_gone</span></span></a></strong></code> once the target host has left the inventory.</p>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The target’s UUID, used only for a target gone for good whose host has left the inventory.</p>
+<p>Any other target takes its host’s <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>, and the role refuses it without one.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/target_gone"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-target-gone"><strong>target_gone</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/target_gone" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -443,35 +498,28 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_relationship/target_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-target-path"><strong>target_path</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/target_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_relationship/target_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">any</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
 <td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The target directory on the target cluster.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_release"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-release"><strong>replication_pair_release</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_release" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The <code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code> entries that name this relationship, each <code class="docutils literal notranslate"><span class="pre">&lt;target</span> <span class="pre">host&gt;:&lt;target</span> <span class="pre">path&gt;&#64;&lt;record</span> <span class="pre">id&gt;:&lt;rows&gt;</span></code>. Pass them with <code class="docutils literal notranslate"><span class="pre">-e</span></code> for one run, never in the inventory; an entry that lifts nothing in the run fails it.</p>
+<td><div class="ansible-option-cell"><p>The <code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code> entries that name this relationship, each <code class="docutils literal notranslate"><span class="pre">&lt;target</span> <span class="pre">host&gt;:&lt;target</span> <span class="pre">path&gt;&#64;&lt;record</span> <span class="pre">id&gt;:&lt;rows&gt;</span></code>. The role sets it <code class="ansible-value docutils literal notranslate"><span class="pre">[]</span></code> in its own vars, which outrank group_vars, host_vars and a play’s vars, so a value there has no effect and a release it would have lifted is refused as without it; the role does not refuse one at its start, since the baseline includes it after it has written. Give it as a role parameter or in the include’s <code class="docutils literal notranslate"><span class="pre">vars</span></code>, as <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> does from <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">qumulo_replication_release</span></code> for one run. An entry that lifts nothing in the run fails it.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">[]</span></code></p>
-</div></td>
-</tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_source"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-source"><strong>replication_pair_source</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_source" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span> / <span class="ansible-option-required">required</span></p>
-</div></td>
-<td><div class="ansible-option-cell"><p>Connection options for the source cluster, with <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code>.</p>
 </div></td>
 </tr>
 <tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_source_host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-source-host"><strong>replication_pair_source_host</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_source_host" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_source_host" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">any</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The source’s inventory host. When a real pass pairs a relationship from a source with previous UUIDs while that host’s newest rebuild report claims it, as after a copy and release, the role writes the restore stamp that retires the claim, under the host’s directory in <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, with mode 0600, creating its <code class="docutils literal notranslate"><span class="pre">restore</span></code> directory with mode 0700 when it is missing. A claim the controller cannot read, or a stamp it cannot write, warns, and the relationship still passes. Empty, the role writes no stamp.</p>
-<p>A held relationship’s message names the restore when its holder allows one, by this host’s <code class="docutils literal notranslate"><span class="pre">qumulo_replication_address</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_capacity.license</span></code> and whether it is in <code class="docutils literal notranslate"><span class="pre">qumulo_edges</span></code>; empty, the message names only the copy and the release.</p>
-<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">&quot;&quot;</span></code></p>
+<td><div class="ansible-option-cell"><p>The source’s inventory host, which every task on the source reaches with the host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> connection variables and its <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>. The role refuses a host that is not an inventory host, an empty or null one included, before any call; to pair a cluster outside the inventory, add it first with <code class="docutils literal notranslate"><span class="pre">ansible.builtin.add_host</span></code>.</p>
+<p>When a real pass pairs a relationship from a source with previous UUIDs while that host’s newest rebuild report claims it, as after a copy and release, the role writes the restore stamp that retires the claim, under the host’s directory in <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, beside the rebuild report, with mode 0600, creating its <code class="docutils literal notranslate"><span class="pre">restore</span></code> directory with mode 0700 when it is missing. The role reads the claim under that directory and under the host’s <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code>, so a stamp the host’s restore wrote retires it too. A claim the controller cannot read, or a stamp it cannot write, warns, and the relationship still passes.</p>
+<p>A held relationship’s message names the restore when its holder allows one, by this host’s <code class="docutils literal notranslate"><span class="pre">qumulo_replication_address</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_capacity.license</span></code> and whether it is in <code class="docutils literal notranslate"><span class="pre">qumulo_edges</span></code>.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
@@ -491,22 +539,15 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_strict_capacity" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>Refuse, rather than warn, when the source looks larger than the space the target can reuse.</p>
+<p>Has no default. <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-strict-capacity"><span class="std std-ref"><span class="pre">replication_pair_relationship.strict_capacity</span></span></a></strong></code> says the same, so set either, or both to one value; the role refuses the two set to different values before it connects to either cluster. Neither set, or this variable null, is <code class="ansible-value docutils literal notranslate"><span class="pre">false</span></code>.</p>
 <p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
 <ul class="simple">
-<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">false</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
 <li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">true</span></code></p></li>
 </ul>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target"><strong>replication_pair_target</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
-</div></td>
-<td><div class="ansible-option-cell"><p>Connection options for the target cluster, with <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code>.</p>
-<p>Unused with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-gone"><span class="std std-ref"><span class="pre">replication_pair_target_gone</span></span></a></strong></code>, when it need only name the target’s UUID; when the target host has left the inventory, the relationship’s <code class="docutils literal notranslate"><span class="pre">target_cluster_uuid</span></code> names it instead.</p>
-</div></td>
-</tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_address"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-address"><strong>replication_pair_target_address</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_address" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -515,53 +556,81 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p>It is also the address that <a class="reference internal" href="replication_target_module.html#ansible-collections-qumulo-cluster-replication-target-module"><span class="std std-ref">qumulo.cluster.replication_target</span></a> checks. The role refuses the relationship on every run, an established one included, while the tenant that serves the address has <code class="docutils literal notranslate"><span class="pre">replication_enabled</span></code> false.</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_capacity"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-capacity"><strong>replication_pair_target_capacity</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_capacity" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
-</div></td>
-<td><div class="ansible-option-cell"><p>The target’s <code class="docutils literal notranslate"><span class="pre">qumulo_capacity</span></code>, set only when the target is in <code class="docutils literal notranslate"><span class="pre">qumulo_edges</span></code>; the capacity gate then applies, reading the license and planning <code class="docutils literal notranslate"><span class="pre">clamp</span></code>.</p>
-</div></td>
-</tr>
 <tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_directories"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-directories"><strong>replication_pair_target_directories</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_directories" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The target host’s <code class="docutils literal notranslate"><span class="pre">qumulo_directories</span></code>. The consent <code class="docutils literal notranslate"><span class="pre">allow_non_empty_target</span></code> counts only for a target directory declared here, and the declared ancestors of the target directory are created, as declared, before it.</p>
+<td><div class="ansible-option-cell"><p>The target host’s <code class="docutils literal notranslate"><span class="pre">qumulo_directories</span></code>. The consent <code class="docutils literal notranslate"><span class="pre">allow_non_empty_target</span></code> counts only for a target directory declared here, and the declared ancestors of the target directory are created, as declared, before it. A null <code class="docutils literal notranslate"><span class="pre">mode</span></code>, <code class="docutils literal notranslate"><span class="pre">owner</span></code> or <code class="docutils literal notranslate"><span class="pre">group</span></code> of an ancestor is left out of the call, as an unset one is.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">[]</span></code></p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_gone"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-gone"><strong>replication_pair_target_gone</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_gone" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_directories/group"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-directories-group"><strong>group</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_directories/group" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>For <code class="docutils literal notranslate"><span class="pre">state=absent</span></code>, the target is gone for good. Only the source’s delete runs, by the key and by any previous target UUID, and the role builds no connection to the target.</p>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="directory_module.html#ansible-collections-qumulo-cluster-directory-module-parameter-group"><span class="std std-ref"><span class="pre">group</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_directories/mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-directories-mode"><strong>mode</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_directories/mode" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">any</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="directory_module.html#ansible-collections-qumulo-cluster-directory-module-parameter-mode"><span class="std std-ref"><span class="pre">mode</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_directories/owner"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-directories-owner"><strong>owner</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_directories/owner" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="directory_module.html#ansible-collections-qumulo-cluster-directory-module-parameter-owner"><span class="std std-ref"><span class="pre">owner</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_directories/path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-directories-path"><strong>path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_directories/path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="directory_module.html#ansible-collections-qumulo-cluster-directory-module-parameter-path"><span class="std std-ref"><span class="pre">path</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_directories/state"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-directories-state"><strong>state</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_directories/state" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>See <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="directory_module.html#ansible-collections-qumulo-cluster-directory-module-parameter-state"><span class="std std-ref"><span class="pre">state</span></span></a></strong></code>.</p>
 <p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
 <ul class="simple">
-<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">false</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
-<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">true</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;present&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;absent&quot;</span></code></p></li>
 </ul>
 </div></td>
 </tr>
 <tr class="row-even"><td><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-host"><strong>replication_pair_target_host</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_host" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_gone"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-gone"><strong>replication_pair_target_gone</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_gone" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The target’s inventory host, as release entries and hand-offs name it.</p>
+<td><div class="ansible-option-cell"><p>For <code class="docutils literal notranslate"><span class="pre">state=absent</span></code>, the target is gone for good. Only the source’s delete runs, by the key and by any previous target UUID, and the role does not reach the target.</p>
+<p>Has no default. <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-target-gone"><span class="std std-ref"><span class="pre">replication_pair_relationship.target_gone</span></span></a></strong></code> says the same, so set either, or both to one value; the role refuses the two set to different values before it connects to either cluster. Neither set, or this variable null, is <code class="ansible-value docutils literal notranslate"><span class="pre">false</span></code>. With <code class="docutils literal notranslate"><span class="pre">state=present</span></code>, or with a release, the role refuses <code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">true</span></code></p></li>
+</ul>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_port"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-port"><strong>replication_pair_target_port</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_port" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_target_host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-host"><strong>replication_pair_target_host</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_target_host" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">any</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The port the source reaches the target’s replication port at.</p>
-<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">3712</span></code></p>
+<td><div class="ansible-option-cell"><p>The target’s inventory host, which every task on the target reaches, as release entries and hand-offs name it. The role reads its <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>, its <code class="docutils literal notranslate"><span class="pre">qumulo_replication_port</span></code>, which it leaves to the module’s default, <code class="ansible-value docutils literal notranslate"><span class="pre">3712</span></code>, when it is unset or null, and, for a host in <code class="docutils literal notranslate"><span class="pre">qumulo_edges</span></code>, its <code class="docutils literal notranslate"><span class="pre">qumulo_capacity</span></code>, which turns the capacity gate on.</p>
+<p>The role refuses a host that is not an inventory host before any call, unless <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-target-gone"><span class="std std-ref"><span class="pre">replication_pair_target_gone</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-relationship-target-gone"><span class="std std-ref"><span class="pre">replication_pair_relationship.target_gone</span></span></a></strong></code> is true. Then it does not reach the target, and a host that has left the inventory takes its UUID from the relationship’s <code class="docutils literal notranslate"><span class="pre">target_cluster_uuid</span></code>. Any other target host must set <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>.</p>
 </div></td>
 </tr>
 <tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--replication_pair_wait_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-main-replication-pair-wait-timeout"><strong>replication_pair_wait_timeout</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--replication_pair_wait_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>Seconds the wait until ESTABLISHED may take.</p>
+<td><div class="ansible-option-cell"><p>Seconds the wait until ESTABLISHED is given.</p>
+<p>The wait for the source’s record after the authorize polls past and ends on failed reads as <code class="docutils literal notranslate"><span class="pre">docs/explanation/authentication.md</span></code> says, under “What a wait polls past” and “How long a role’s wait takes”.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">600</span></code></p>
 </div></td>
 </tr>
@@ -583,8 +652,10 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <ul class="simple">
 <li><p>Runs from the edge’s host context, as <code class="docutils literal notranslate"><span class="pre">tasks_from=restore.yml</span></code>, for each <code class="docutils literal notranslate"><span class="pre">present</span></code> relationship out of the edge whose old record on the target, from one of the edge’s <code class="docutils literal notranslate"><span class="pre">qumulo_previous_cluster_uuids</span></code>, still holds the replica. It syncs the replica back into the edge’s source directory, turns the relationship around, and reconnects it, so that it runs from the edge’s current UUID, with its declared settings.</p></li>
 <li><p><a class="reference internal" href="replication_restore_step_module.html#ansible-collections-qumulo-cluster-replication-restore-step-module"><span class="std std-ref">qumulo.cluster.replication_restore_step</span></a> decides which relationships the run picks and, before every step, the step that runs next, from fresh reads of both clusters; the role runs only its answer. Phase 1 takes each picked relationship in turn up to the full sync’s wait, before the next one’s first step; phase 2 waits for the syncs together, in rounds, and finishes each one as it lands.</p></li>
-<li><p>In a real run it holds the edge’s lock, <code class="docutils literal notranslate"><span class="pre">&lt;artifact</span> <span class="pre">dir&gt;/&lt;edge&gt;/restore/lock</span></code>, with <a class="reference internal" href="replication_restore_lock_module.html#ansible-collections-qumulo-cluster-replication-restore-lock-module"><span class="std std-ref">qumulo.cluster.replication_restore_lock</span></a>, so one restore runs per edge at a time on a controller, and removes it however the run ends. Check mode takes no lock, changes nothing, and reports each relationship’s predicted steps.</p></li>
+<li><p>In a real run it holds the edge’s lock, <code class="docutils literal notranslate"><span class="pre">&lt;artifact</span> <span class="pre">dir&gt;/&lt;edge&gt;/restore/lock</span></code>, with <a class="reference internal" href="replication_restore_lock_module.html#ansible-collections-qumulo-cluster-replication-restore-lock-module"><span class="std std-ref">qumulo.cluster.replication_restore_lock</span></a>, so one restore runs per edge at a time on a controller, and removes it however the run ends. It takes the lock under each directory of the host’s list, <code class="docutils literal notranslate"><span class="pre">replication_pair_restore_locks</span></code>; <code class="docutils literal notranslate"><span class="pre">docs/reference/upgrade.md</span></code> lists the directories, says when two runs share one and when it skips one it cannot write. Check mode writes no lock, judges the take, so it reports the refusal of a live lock another run holds and a takeover it would make, and reports each relationship’s predicted steps. With no directory at all, as for a host given with <code class="docutils literal notranslate"><span class="pre">-i</span></code> as a list, the restore takes no lock.</p></li>
 <li><p>Sets the fact <code class="docutils literal notranslate"><span class="pre">replication_pair_restore_outcomes</span></code>, one entry per relationship with <code class="docutils literal notranslate"><span class="pre">name</span></code>, <code class="docutils literal notranslate"><span class="pre">outcome</span></code>, such as <code class="ansible-value docutils literal notranslate"><span class="pre">restored</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">done</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">refused</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">stopped</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">not</span> <span class="pre">restored</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">not</span> <span class="pre">applicable</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">failed</span></code>, <code class="docutils literal notranslate"><span class="pre">fails</span></code>, whether the outcome fails the run, <code class="docutils literal notranslate"><span class="pre">message</span></code>, <code class="docutils literal notranslate"><span class="pre">summary</span></code>, <code class="docutils literal notranslate"><span class="pre">note</span></code>, in check mode <code class="docutils literal notranslate"><span class="pre">sequence</span></code>, and for a <code class="ansible-value docutils literal notranslate"><span class="pre">restored</span></code> one <code class="docutils literal notranslate"><span class="pre">snapshots_left</span></code>, the replication snapshots the restore left on the target, each with <code class="docutils literal notranslate"><span class="pre">host</span></code> and <code class="docutils literal notranslate"><span class="pre">id</span></code>. A failure inside one relationship is its <code class="ansible-value docutils literal notranslate"><span class="pre">failed</span></code> outcome, and the others go on; any other failure, such as a lock another run holds, fails the task, and the fact keeps the outcomes decided before it.</p></li>
+<li><p>Reaches the edge, its play host, and each target host by inventory host name, with each host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> connection variables. Before any read it refuses <code class="docutils literal notranslate"><span class="pre">replication_pair_connections</span></code>, which it no longer takes, and fails the edge on a target host of the edge’s relationships whose <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> is unset, null or empty, naming it. With <code class="ansible-value docutils literal notranslate"><span class="pre">playbook</span></code> in <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-entry-point"><span class="std std-ref"><span class="pre">replication_restore_entry_point</span></span></a></strong></code>, as <code class="docutils literal notranslate"><span class="pre">playbooks/replication_restore.yml</span></code> passes, it counts the target of every relationship, absent ones too; with <code class="ansible-value docutils literal notranslate"><span class="pre">second_pass</span></code>, only the present ones.</p></li>
+<li><p>A read of a target host that the collection’s connection plugin refuses, such as for a credential of that host that does not render, never reached the target, which may be up, so it is not a target that did not answer. The read in <code class="docutils literal notranslate"><span class="pre">restore_targets.yml</span></code> stops the run with the plugin’s message; in the second pass that fails the edge with the plugin’s message, and nothing is handed off as waiting on a target that did not answer. The restore’s own read of a relationship’s target, before each step, fails that relationship with the plugin’s message. A read the cluster did not answer is kept as that target’s error, and counts as a target that did not answer.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">playbooks/replication_restore.yml</span></code> and the second pass, <code class="docutils literal notranslate"><span class="pre">playbooks/edge_license_complete.yml</span></code>, run it.</p></li>
 <li><p>Its messages and the timeouts below name the old record that holds the replica, X, the restore relationship, R, and the restore’s nine steps by number, which the Replication restore section of <code class="docutils literal notranslate"><span class="pre">docs/reference/playbooks-and-roles.md</span></code> lists.</p></li>
 </ul>
@@ -609,17 +680,11 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_pair_artifact_dir"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-pair-artifact-dir"><strong>replication_pair_artifact_dir</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_pair_artifact_dir" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">path</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>Where the restore’s files go, the restore record, the restore stamp and the lock, under <code class="docutils literal notranslate"><span class="pre">&lt;directory&gt;/&lt;edge&gt;/restore/</span></code>, with mode 0700 for directories and 0600 for files. Defaults to <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, and without it to the <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> role’s default. Empty, no restore can start, since step 1 refuses it.</p>
+<td><div class="ansible-option-cell"><p>Where the restore’s files go, the restore record and the restore stamp, under <code class="docutils literal notranslate"><span class="pre">&lt;directory&gt;/&lt;edge&gt;/restore/</span></code>, with mode 0700 for directories and 0600 for files. The lock is also under this directory, and under each other one the run may use, as the restore’s description says. Defaults to <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, and without it to the <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> role’s default. Empty, no restore can start, since step 1 refuses it.</p>
+<p>The edge’s rebuild report, and the baseline’s stamp, are in <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, and the restore reads the report and the stamps under both directories, so the two variables need not name the same directory.</p>
 </div></td>
 </tr>
 <tr class="row-even"><td><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-restore--replication_pair_connections"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-pair-connections"><strong>replication_pair_connections</strong></p>
-<a class="ansibleOptionLink" href="#parameter-restore--replication_pair_connections" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span> / <span class="ansible-option-required">required</span></p>
-</div></td>
-<td><div class="ansible-option-cell"><p>The connection options of the edge and of each target host of its relationships, by inventory host, as the <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> role’s <code class="docutils literal notranslate"><span class="pre">connections.yml</span></code> records them in <code class="docutils literal notranslate"><span class="pre">cluster_baseline_connections</span></code>.</p>
-</div></td>
-</tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_pair_wait_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-pair-wait-timeout"><strong>replication_pair_wait_timeout</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_pair_wait_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -627,7 +692,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">600</span></code></p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_restore_entry_point"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-entry-point"><strong>replication_restore_entry_point</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_restore_entry_point" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
@@ -639,7 +704,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_restore_poll_delay"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-poll-delay"><strong>replication_restore_poll_delay</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_restore_poll_delay" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -647,7 +712,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">30</span></code></p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_restore_reconnect_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-reconnect-timeout"><strong>replication_restore_reconnect_timeout</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_restore_reconnect_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -655,14 +720,14 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">1800</span></code></p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_restore_report_claims"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-report-claims"><strong>replication_restore_report_claims</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_restore_report_claims" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The edge’s rebuild report claim the second pass read, with <code class="docutils literal notranslate"><span class="pre">report</span></code>, <code class="docutils literal notranslate"><span class="pre">claimed</span></code> and <code class="docutils literal notranslate"><span class="pre">stamped</span></code>. Without it, the restore reads the edge’s newest rebuild report under <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-pair-artifact-dir"><span class="std std-ref"><span class="pre">replication_pair_artifact_dir</span></span></a></strong></code>.</p>
+<td><div class="ansible-option-cell"><p>The edge’s rebuild report claim the second pass read, with <code class="docutils literal notranslate"><span class="pre">report</span></code>, <code class="docutils literal notranslate"><span class="pre">claimed</span></code> and <code class="docutils literal notranslate"><span class="pre">stamped</span></code>. Without it, the restore reads the edge’s newest rebuild report, and the restore stamps that name it, under both <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-pair-artifact-dir"><span class="std std-ref"><span class="pre">replication_pair_artifact_dir</span></span></a></strong></code> and the edge’s <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_restore_resume_window"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-resume-window"><strong>replication_restore_resume_window</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_restore_resume_window" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -670,7 +735,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">86400</span></code></p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_restore_reverse_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-reverse-timeout"><strong>replication_restore_reverse_timeout</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_restore_reverse_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -678,14 +743,14 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">300</span></code></p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_restore_targets"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-targets"><strong>replication_restore_targets</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_restore_targets" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>The target read the second pass took, by target host, each with <code class="docutils literal notranslate"><span class="pre">target_relationships</span></code> or <code class="docutils literal notranslate"><span class="pre">error</span></code>. Without it, the restore reads each target host itself.</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-restore--replication_restore_wait_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-pair-role-parameter-restore-replication-restore-wait-timeout"><strong>replication_restore_wait_timeout</strong></p>
 <a class="ansibleOptionLink" href="#parameter-restore--replication_restore_wait_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>

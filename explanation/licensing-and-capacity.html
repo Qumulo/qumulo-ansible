@@ -171,6 +171,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -477,6 +478,11 @@ up to three times in all, only while the key is still pending (QUIRK-018).</p></
 <li><p>When the gateway fails the cluster’s call with a 5xx error page, rotate answers HTTP 400 <code class="docutils literal notranslate"><span class="pre">decode_error</span></code> with the page.
 The module reads the status and sends rotate again while the key is pending, backing off from two seconds to fifteen,
 until <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code> runs out (QUIRK-022).</p></li>
+<li><p>When the read of the status after either answer fails, the task fails naming the rotate’s answer and that read’s
+error, with the read’s <code class="docutils literal notranslate"><span class="pre">status</span></code> and <code class="docutils literal notranslate"><span class="pre">error_class</span></code> when the cluster answered it, or <code class="docutils literal notranslate"><span class="pre">cluster_unanswered:</span> <span class="pre">true</span></code> when it
+did not answer before the retry deadline, or <code class="docutils literal notranslate"><span class="pre">cluster_not_ready:</span> <span class="pre">true</span></code> when it answered as a cluster that is not ready.
+The module does not take that failure for a refusal of the rotate, so it mints no new key and sends no other rotate.
+<a class="reference internal" href="../reference/troubleshooting.html#a-failure-after-a-write-that-took-effect"><span class="std std-ref">Troubleshooting</span></a> gives the message.</p></li>
 <li><p>A mint that the gateway answers with HTTP 502, 503 or 504, or whose connection is lost, is sent again until
 <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code> runs out, because nothing is stored on the cluster before the mint answers.
 A mint whose answer was lost may leave a spare key in the organization, which nothing uses.</p></li>

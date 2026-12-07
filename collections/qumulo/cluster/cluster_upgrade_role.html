@@ -156,6 +156,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -192,7 +193,7 @@
 <h1>qumulo.cluster.cluster_upgrade role – Upgrade a fleet of Qumulo clusters hop by hop, in the order the upgrade plan gives<a class="headerlink" href="#qumulo-cluster-cluster-upgrade-role-upgrade-a-fleet-of-qumulo-clusters-hop-by-hop-in-the-order-the-upgrade-plan-gives" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This role is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.1.0).</p>
+<p>This role is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -217,8 +218,10 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <ul class="simple">
 <li><p>Runs each hop of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-cluster-upgrade-plan"><span class="std std-ref"><span class="pre">cluster_upgrade_plan</span></span></a></strong></code>, the plan <code class="docutils literal notranslate"><span class="pre">qumulo.cluster.upgrade_plan</span></code> returns, on every host of the play at once, and finishes each hop on every host before the next starts. A hop is nine steps, keyed by facts on each host. 1. waits out a reboot under way, with <a class="reference internal" href="cluster_info_module.html#ansible-collections-qumulo-cluster-cluster-info-module"><span class="std std-ref">qumulo.cluster.cluster_info</span></a>‘s <code class="docutils literal notranslate"><span class="pre">upgrade</span></code> subset, and then the upgrade’s preflight, with its <code class="docutils literal notranslate"><span class="pre">upgrade_blocked</span></code> subset; 2. prepares every host the hop moves, every prepare before any commit; 3. prepares again each host whose first prepare failed, and asks <a class="reference internal" href="upgrade_module.html#ansible-collections-qumulo-cluster-upgrade-module"><span class="std std-ref">qumulo.cluster.upgrade</span></a> whether each host may commit; 4. asks the plan module whether the hop’s commits may begin inside the maintenance window; 5. commits the schedule’s steps in order, the spokes of a portal component together and then their hub, each step’s readiness checked again just before its commit; 6. waits on each moved component’s portals and reads each replication relationship that touches a moved host; 7. waits for the reboots; 8. reads the peers again; 9. writes the report.</p></li>
 <li><p>A host that fails a step leaves the play, and holds its unit, its whole portal component, and every unit that follows it by <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_after</span></code> or a kept replication edge, as the plan’s <code class="docutils literal notranslate"><span class="pre">holds</span></code> give them. The rest of the hop goes on, and the run stops before the next hop, with <code class="docutils literal notranslate"><span class="pre">upgrade_stop</span></code> set.</p></li>
-<li><p>Runs only in a linear play without <code class="docutils literal notranslate"><span class="pre">serial</span></code>; its first task refuses a play run in batches. Every <code class="docutils literal notranslate"><span class="pre">qumulo.cluster.upgrade</span></code> call writes its commit record on the controller through <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="upgrade_module.html#ansible-collections-qumulo-cluster-upgrade-module-parameter-commit-record"><span class="std std-ref"><span class="pre">commit_record</span></span></a></strong></code>, so the play’s hosts use the local connection.</p></li>
-<li><p>Under <code class="docutils literal notranslate"><span class="pre">--check</span></code>, makes one <a class="reference internal" href="upgrade_module.html#ansible-collections-qumulo-cluster-upgrade-module"><span class="std std-ref">qumulo.cluster.upgrade</span></a> call per host, for its first hop, which predicts every phase; asks the maintenance window once; skips the other steps up to the report; renews no lock; and writes the report, marked as a check run’s.</p></li>
+<li><p>Runs only in a linear play without <code class="docutils literal notranslate"><span class="pre">serial</span></code>; a check at its start refuses a play run in batches. Every <code class="docutils literal notranslate"><span class="pre">qumulo.cluster.upgrade</span></code> call writes its commit record on the controller through <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="upgrade_module.html#ansible-collections-qumulo-cluster-upgrade-module-parameter-commit-record"><span class="std std-ref"><span class="pre">commit_record</span></span></a></strong></code>, so the play’s hosts use the local connection.</p></li>
+<li><p>Its first task fails every play host when any of them sets <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_reboot_set_size</span></code>, which qumulo.cluster 0.2.0 removed, wherever the run sets it, null included; as a role parameter, the argument check refuses it first.</p></li>
+<li><p>Right after its state check and before any write, its <code class="docutils literal notranslate"><span class="pre">tasks/keys.yml</span></code> checks every play host’s <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-qumulo-portal"><span class="std std-ref"><span class="pre">qumulo_portal</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-qumulo-replication-relationships"><span class="std std-ref"><span class="pre">qumulo_replication_relationships</span></span></a></strong></code> at once against cluster_baseline’s options for them, with no key required, since the role reads a portal’s <code class="docutils literal notranslate"><span class="pre">hub</span></code> and a relationship’s <code class="docutils literal notranslate"><span class="pre">state</span></code>, <code class="docutils literal notranslate"><span class="pre">target</span></code> and paths only where they are set. A key or value that cluster_baseline refuses fails every host, with <code class="docutils literal notranslate"><span class="pre">Validation</span> <span class="pre">of</span> <span class="pre">arguments</span> <span class="pre">failed:</span></code> and the dotted path to the key, or a message about a value, and the failed line names the host as <code class="docutils literal notranslate"><span class="pre">item=&lt;host&gt;</span></code>. <code class="docutils literal notranslate"><span class="pre">playbooks/upgrade.yml</span></code> runs the same file right after its own state check, before its first read.</p></li>
+<li><p>Under <code class="docutils literal notranslate"><span class="pre">--check</span></code>, makes one <a class="reference internal" href="upgrade_module.html#ansible-collections-qumulo-cluster-upgrade-module"><span class="std std-ref">qumulo.cluster.upgrade</span></a> call per host, for its first hop, which predicts every phase; asks the maintenance window once; skips the other steps up to the report; renews no lock; and writes the report, marked as a check run’s, unless no host is left in the play. A host whose prediction is refused, such as a Qumulo Core container’s from 7.11.1 (F8), leaves the play, and its refusal is in the report.</p></li>
 <li><p>Sets the facts <code class="docutils literal notranslate"><span class="pre">upgrade_moves</span></code>, <code class="docutils literal notranslate"><span class="pre">upgrade_reboots_only</span></code>, <code class="docutils literal notranslate"><span class="pre">upgrade_prepare_failed</span></code>, <code class="docutils literal notranslate"><span class="pre">upgrade_ready</span></code> and <code class="docutils literal notranslate"><span class="pre">upgrade_committed</span></code> on each host, reset at each hop’s start; <code class="docutils literal notranslate"><span class="pre">upgrade_held</span></code>, the hop’s held hosts, <code class="docutils literal notranslate"><span class="pre">upgrade_stop</span></code>, true once the run must stop, and <code class="docutils literal notranslate"><span class="pre">upgrade_stop_reason</span></code>, why a failed lock renewal stopped it, on every host.</p></li>
 </ul>
 </section>
@@ -244,6 +247,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-main--cluster_upgrade_peer_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>Seconds steps 6 and 8 wait for a component’s portals to read ACTIVE. A timeout is reported, not failed.</p>
+<p>The wait follows the rule of step 1’s reboot wait, and ends by the clock once the timeout has passed since it started. A read that ends it is reported, with that read’s message.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">1800</span></code></p>
 </div></td>
 </tr>
@@ -276,6 +280,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-main--cluster_upgrade_reboot_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>Seconds a reboot may take, passed to every upgrade call as its <code class="docutils literal notranslate"><span class="pre">reboot_timeout</span></code>, and step 1’s bound.</p>
+<p>Step 1’s wait polls past and ends on failed reads as <code class="docutils literal notranslate"><span class="pre">docs/explanation/authentication.md</span></code> says, under “What a wait polls past”, and under “How long a role’s wait takes” how long it can run.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">43200</span></code></p>
 </div></td>
 </tr>
@@ -283,7 +288,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="parameter-main--cluster_upgrade_unblock_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-cluster-upgrade-unblock-timeout"><strong>cluster_upgrade_unblock_timeout</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--cluster_upgrade_unblock_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>Seconds step 1 waits for the upgrade’s preflight to clear, such as the background work after a reboot.</p>
+<td><div class="ansible-option-cell"><p>Seconds step 1 waits for the upgrade’s preflight to clear, such as the background work after a reboot. The wait follows the same rule as step 1’s reboot wait. A preflight whose reason says that software upgrades are externally managed, as a Qumulo Core container’s does from 7.11.1, is not waited for, and step 2’s prepare refuses the host (F8).</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">14400</span></code></p>
 </div></td>
 </tr>
@@ -299,21 +304,22 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="parameter-main--edge_rebuild_artifact_dir"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-edge-rebuild-artifact-dir"><strong>edge_rebuild_artifact_dir</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--edge_rebuild_artifact_dir" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The directory of the restore locks, <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;/restore/lock</span></code>, the edge_rebuild role’s own variable.</p>
+<td><div class="ansible-option-cell"><p>The edge_rebuild role’s own variable. One of the directories of the host’s restore lock, <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;/restore/lock</span></code>, with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-replication-pair-artifact-dir"><span class="std std-ref"><span class="pre">replication_pair_artifact_dir</span></span></a></strong></code> and <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> beside the inventory.</p>
+<p>Unset, null or empty, it is not one of the directories. <code class="docutils literal notranslate"><span class="pre">docs/reference/upgrade.md</span></code> lists the directories and says when two runs share one.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--qumulo_portal"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-qumulo-portal"><strong>qumulo_portal</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--qumulo_portal" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The host’s portal, whose <code class="docutils literal notranslate"><span class="pre">hub</span></code> names the hub whose portals a spoke reads when the hub is outside the play.</p>
+<td><div class="ansible-option-cell"><p>The host’s portal, whose <code class="docutils literal notranslate"><span class="pre">hub</span></code> names the hub whose portals a spoke reads when the hub is outside the play. The role’s <code class="docutils literal notranslate"><span class="pre">tasks/keys.yml</span></code> checks its keys, for every play host, against the <code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code> option of cluster_baseline’s argument spec, which lists them.</p>
 </div></td>
 </tr>
 <tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--qumulo_replication_relationships"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-qumulo-replication-relationships"><strong>qumulo_replication_relationships</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--qumulo_replication_relationships" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The host’s replication relationships, whose last job the peer steps read when one touches a moved host.</p>
+<td><div class="ansible-option-cell"><p>The host’s replication relationships, whose last job the peer steps read when one touches a moved host. The role’s <code class="docutils literal notranslate"><span class="pre">tasks/keys.yml</span></code> checks their keys, for every play host, against the <code class="docutils literal notranslate"><span class="pre">qumulo_replication_relationships</span></code> option of cluster_baseline’s argument spec, which lists them.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
@@ -333,17 +339,10 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="parameter-main--qumulo_upgrade_images"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-qumulo-upgrade-images"><strong>qumulo_upgrade_images</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--qumulo_upgrade_images" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=any</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The host’s images, each a URL or a path, or a mapping with <code class="docutils literal notranslate"><span class="pre">image</span></code> and <code class="docutils literal notranslate"><span class="pre">build</span></code>. The plan’s <code class="docutils literal notranslate"><span class="pre">image_index</span></code> picks the hop’s entry; its URL’s query string and user information are passed as the call’s <code class="docutils literal notranslate"><span class="pre">image_secret</span></code>, read once per hop.</p>
+<td><div class="ansible-option-cell"><p>The host’s images, each a URL or a path, or a mapping with <code class="docutils literal notranslate"><span class="pre">version</span></code>, <code class="docutils literal notranslate"><span class="pre">image</span></code>, <code class="docutils literal notranslate"><span class="pre">kind</span></code> and <code class="docutils literal notranslate"><span class="pre">build</span></code>. The plan refuses a mapping with any other key, before any write. The plan’s <code class="docutils literal notranslate"><span class="pre">image_index</span></code> picks the hop’s entry; its URL’s query string and user information are passed as the call’s <code class="docutils literal notranslate"><span class="pre">image_secret</span></code>, read once per hop.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-main--qumulo_upgrade_reboot_set_size"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-qumulo-upgrade-reboot-set-size"><strong>qumulo_upgrade_reboot_set_size</strong></p>
-<a class="ansibleOptionLink" href="#parameter-main--qumulo_upgrade_reboot_set_size" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
-</div></td>
-<td><div class="ansible-option-cell"><p>How many nodes a rolling reboot takes at once, at least 1. Unset, Qumulo Core chooses.</p>
-</div></td>
-</tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--qumulo_upgrade_verify_in_check_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-qumulo-upgrade-verify-in-check-mode"><strong>qumulo_upgrade_verify_in_check_mode</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--qumulo_upgrade_verify_in_check_mode" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -353,6 +352,14 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">false</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
 <li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">true</span></code></p></li>
 </ul>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--replication_pair_artifact_dir"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-replication-pair-artifact-dir"><strong>replication_pair_artifact_dir</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--replication_pair_artifact_dir" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The replication_pair role’s own variable, the first directory a restore of the host uses. A restore keeps its lock, <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;/restore/lock</span></code>, under it and under each other directory it may use, so the role renews the host’s restore lock there, which the calling play takes and releases.</p>
+<p>Unset, null or empty, it is not one of the directories.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
@@ -367,18 +374,26 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="parameter-main--upgrade_lock_hosts"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-upgrade-lock-hosts"><strong>upgrade_lock_hosts</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--upgrade_lock_hosts" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The hosts that hold one of the run’s restore locks, the plan’s <code class="docutils literal notranslate"><span class="pre">lock_hosts</span></code> the lock step took. Each renews its lock to the hop’s lease at each hop’s start, outside check mode; a renewal that fails stops the run before the hop.</p>
+<td><div class="ansible-option-cell"><p>The hosts that hold one of the run’s restore locks, the plan’s <code class="docutils literal notranslate"><span class="pre">lock_hosts</span></code> the lock step took. Each renews its lock, the file under each of the paths its take took (<code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-upgrade-lock-paths"><span class="std std-ref"><span class="pre">upgrade_lock_paths</span></span></a></strong></code>), to the hop’s lease at each hop’s start, outside check mode; a renewal that fails stops the run before the hop.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">[]</span></code></p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-main--upgrade_lock_paths"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-upgrade-lock-paths"><strong>upgrade_lock_paths</strong></p>
+<a class="ansibleOptionLink" href="#parameter-main--upgrade_lock_paths" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>On each of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-upgrade-lock-hosts"><span class="std std-ref"><span class="pre">upgrade_lock_hosts</span></span></a></strong></code>, the <code class="docutils literal notranslate"><span class="pre">paths</span></code> its take of the lock returned, which each renewal covers. They leave out a directory the take skipped, because the run cannot write it and no lock is there.</p>
+<p>Unset, as when the role runs without the playbook’s take, the role renews the host’s lock under each of its directories. <code class="docutils literal notranslate"><span class="pre">docs/reference/upgrade.md</span></code> lists them.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--upgrade_lock_token"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-upgrade-lock-token"><strong>upgrade_lock_token</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--upgrade_lock_token" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>On each of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-upgrade-lock-hosts"><span class="std std-ref"><span class="pre">upgrade_lock_hosts</span></span></a></strong></code>, the <code class="docutils literal notranslate"><span class="pre">token</span></code> its take of the lock returned, which each renewal passes back.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-main--upgrade_stop"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-cluster-upgrade-role-parameter-main-upgrade-stop"><strong>upgrade_stop</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--upgrade_stop" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>

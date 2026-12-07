@@ -156,6 +156,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -224,8 +225,8 @@ unencrypted PEM form in an ansible-vault and the <code class="docutils literal n
 <section id="write-the-play">
 <h2>Write the play<a class="headerlink" href="#write-the-play" title="Link to this heading"></a></h2>
 <p>Put the play in a file of your own.
-The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block is the header every playbook of the collection starts with; it hands the inventory’s
-connection variables to each module (<a class="reference internal" href="set-up-inventory.html"><span class="std std-doc">Set up an inventory</span></a>).</p>
+The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block hands the inventory’s connection variables to each module
+(<a class="reference internal" href="set-up-inventory.html"><span class="std std-doc">Set up an inventory</span></a>).</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># snapshot-before-change.yml</span>
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Snapshot a directory before a change</span>
 <span class="w">  </span><span class="nt">hosts</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">qumulo_clusters</span>
@@ -238,7 +239,7 @@ connection variables to each module (<a class="reference internal" href="set-up-
 <span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(omit)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Snapshot the scratch directory before the migration</span>
@@ -473,8 +474,9 @@ A snapshot the disabled key already locks reports <code class="docutils literal 
 <li><p>The connection dropped after the request was sent: the module does not send it again.
 With a <code class="docutils literal notranslate"><span class="pre">name</span></code>, it lists the directory’s snapshots to find the one the request took, and reports a note saying so.
 With a <code class="docutils literal notranslate"><span class="pre">name</span></code> and <code class="docutils literal notranslate"><span class="pre">reuse_existing</span></code>, a rerun finds the snapshot or takes it.
-Without a <code class="docutils literal notranslate"><span class="pre">name</span></code>, or when it finds none, the task fails and says a snapshot may have been taken: run the <code class="docutils literal notranslate"><span class="pre">verify</span></code>
-tasks to list the directory’s snapshots before you run it again
+Without a <code class="docutils literal notranslate"><span class="pre">name</span></code>, or when it finds none, the task fails and says a snapshot may have been taken.
+When the listing fails, the task fails with <code class="docutils literal notranslate"><span class="pre">reading</span> <span class="pre">back</span> <span class="pre">failed:</span></code> and the listing’s error.
+In each case, run the <code class="docutils literal notranslate"><span class="pre">verify</span></code> tasks to list the directory’s snapshots before you run it again
 (<a class="reference internal" href="../explanation/state-management.html#maybe-applied"><span class="std std-ref">what <code class="docutils literal notranslate"><span class="pre">maybe_applied</span></code> means</span></a>).</p></li>
 </ul>
 <p>Every option and return value is in <code class="docutils literal notranslate"><span class="pre">ansible-doc</span> <span class="pre">qumulo.cluster.snapshot</span></code>, <code class="docutils literal notranslate"><span class="pre">qumulo.cluster.snapshot_lock</span></code>,

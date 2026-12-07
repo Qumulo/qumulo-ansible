@@ -159,6 +159,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -219,13 +220,17 @@ between two clusters, and <a class="reference internal" href="../collections/qum
 replicas and back (<a class="reference internal" href="replication.html#failing-over"><span class="std std-ref">Replication</span></a>).
 <a class="reference internal" href="../collections/qumulo/cluster/edge_rebuild_role.html"><span class="std std-doc">edge_rebuild</span></a> and <a class="reference internal" href="../collections/qumulo/cluster/edge_cache_resize_role.html"><span class="std std-doc">edge_cache_resize</span></a> replace or resize
 an edge, and <a class="reference internal" href="../collections/qumulo/cluster/cluster_upgrade_role.html"><span class="std std-doc">cluster_upgrade</span></a> follows an upgrade plan.</p></li>
-<li><p><strong>Playbooks</strong> set the connection for their plays and call the roles or modules, and the header comment of each says how
-to run it. <a class="reference internal" href="../reference/playbooks-and-roles.html"><span class="std std-doc">Playbooks and roles</span></a> lists them.
-A playbook of your own copies the <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block from <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/playbooks/baseline.yml">baseline.yml</a>, as <a class="reference internal" href="../how-to/set-up-inventory.html"><span class="std std-doc">Set up
-an inventory</span></a> shows.</p></li>
+<li><p><strong>Playbooks</strong> call the roles or modules for their plays, and the header comment of each says how to run it.
+<a class="reference internal" href="../reference/playbooks-and-roles.html"><span class="std std-doc">Playbooks and roles</span></a> lists them.
+A playbook of your own needs no connection header, since its tasks take the play host’s variables, as <a class="reference internal" href="../how-to/set-up-inventory.html"><span class="std std-doc">Set up an
+inventory</span></a> shows.</p></li>
 <li><p><strong>The inventory plugin</strong> <a class="reference internal" href="../collections/qumulo/cluster/terraform_inventory.html"><span class="std std-doc">terraform</span></a> turns a Terraform root’s output into hosts.
 The <strong>filters</strong> (<code class="docutils literal notranslate"><span class="pre">artifact_dir</span></code>, <code class="docutils literal notranslate"><span class="pre">warn</span></code>, and helpers for the upgrade, the restore, tenancy, lock keys, the
-ownership check and capture) and one <strong>action plugin</strong>, <code class="docutils literal notranslate"><span class="pre">replication_restore_lock</span></code>, serve the roles and playbooks.</p></li>
+ownership check and capture) serve the roles and playbooks.
+<code class="docutils literal notranslate"><span class="pre">meta/runtime.yml</span></code> routes each module of the <code class="docutils literal notranslate"><span class="pre">qumulo</span></code> action group to one <strong>action plugin</strong>,
+<a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/plugins/action/cluster_connection.py">cluster_connection.py</a>, which binds <code class="docutils literal notranslate"><span class="pre">QumuloAction</span></code> from
+<a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/plugins/plugin_utils/connection.py">connection.py</a> and decides the module’s connection on the controller.
+<code class="docutils literal notranslate"><span class="pre">replication_restore_lock</span></code> is the other action plugin, because that module does its work on the controller.</p></li>
 </ul>
 <p>The inventory is the source of truth for what the baseline applies.
 <a class="reference internal" href="state-management.html"><span class="std std-doc">State management</span></a> explains how a declaration in it becomes a change.</p>
@@ -263,33 +268,51 @@ The baseline records the new values as facts after the step, and the next task�
 <section id="how-connection-settings-reach-the-modules">
 <h2>How connection settings reach the modules<a class="headerlink" href="#how-connection-settings-reach-the-modules" title="Link to this heading"></a></h2>
 <p>Every module that talks to a cluster takes the same connection options: <code class="docutils literal notranslate"><span class="pre">api_host</span></code>, <code class="docutils literal notranslate"><span class="pre">api_port</span></code>, <code class="docutils literal notranslate"><span class="pre">api_username</span></code>,
-<code class="docutils literal notranslate"><span class="pre">api_password</span></code>, <code class="docutils literal notranslate"><span class="pre">api_token</span></code>, <code class="docutils literal notranslate"><span class="pre">validate_certs</span></code>, <code class="docutils literal notranslate"><span class="pre">ca_path</span></code>, <code class="docutils literal notranslate"><span class="pre">request_timeout</span></code>, <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code> and
-<code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code>.
-<code class="docutils literal notranslate"><span class="pre">client.py</span></code> defines them once, and each can also come from a <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code>
-environment variable.
+<code class="docutils literal notranslate"><span class="pre">api_password</span></code>, <code class="docutils literal notranslate"><span class="pre">api_token</span></code>, <code class="docutils literal notranslate"><span class="pre">validate_certs</span></code>, <code class="docutils literal notranslate"><span class="pre">ca_path</span></code>, <code class="docutils literal notranslate"><span class="pre">request_timeout</span></code>, <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code>,
+<code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code> and <code class="docutils literal notranslate"><span class="pre">cluster</span></code>.
+<code class="docutils literal notranslate"><span class="pre">client.py</span></code> defines them once, and each but <code class="docutils literal notranslate"><span class="pre">cluster</span></code> can also come from a <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code>
+environment variable. <a class="reference internal" href="../reference/variables.html#the-cluster-option"><span class="std std-ref">The <code class="docutils literal notranslate"><span class="pre">cluster</span></code> option</span></a> says how the environment
+fills what a host leaves unset when a task gives <code class="docutils literal notranslate"><span class="pre">cluster</span></code>.
 <a class="reference internal" href="authentication.html"><span class="std std-doc">Authentication</span></a> explains what each one does and what the module checks before it sends a password.</p>
 <p>A task does not repeat them.
 <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/meta/runtime.yml">meta/runtime.yml</a> declares an action group, <code class="docutils literal notranslate"><span class="pre">qumulo</span></code>, that holds the modules that talk to a
-cluster, and a play sets the options for the whole group once:</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">module_defaults</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">group/qumulo.cluster.qumulo</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">api_host</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_host</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">    </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">    </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">    </span><span class="c1"># ...</span>
-</pre></div>
-</div>
-<p><a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/playbooks/baseline.yml">playbooks/baseline.yml</a> has the full block.
-Ansible templates <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for each task, so a fact the baseline sets in the middle of a run, such as the new
+cluster, and the collection’s action plugin runs on the controller in front of each of them.
+For a task that names no cluster, the plugin reads the play host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables and hands the module the options
+they give, and a task adds only the options it differs on.
+<a class="reference internal" href="../reference/variables.html#a-task-that-names-no-cluster"><span class="std std-ref">A task that names no cluster</span></a> says when it does.
+Ansible reads the variables for each task, so a fact the baseline sets in the middle of a run, such as the new
 address after a network change, reaches the tasks after it.
-<code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_cache_resize</span></code> and <code class="docutils literal notranslate"><span class="pre">cluster_upgrade</span></code> run under the play’s defaults for the
-play’s own cluster, so one of them and a task of your own in the same play share one setup.
-A role that works on a pair of clusters takes one set of connection options per side, and runs once per pair.
-<code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> takes the spoke and the hub, and <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> the source and the target.
-Each of its tasks sets <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for the side it addresses.
-The baseline builds both sets from <code class="docutils literal notranslate"><span class="pre">hostvars</span></code> (<code class="docutils literal notranslate"><span class="pre">connections.yml</span></code>).</p>
-<p>The inventory variables are named <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> and the module options are not, and the play’s <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block joins the two.
+<code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_cache_resize</span></code> and <code class="docutils literal notranslate"><span class="pre">cluster_upgrade</span></code> take the play’s connection as any task of
+the play does, so one of them and a task of your own in the same play share one setup. On a play host with none of the
+<code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> connection variables they differ: the role’s tasks are refused, where a task of your own takes the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code>
+environment variables.
+<code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code>, and <code class="docutils literal notranslate"><span class="pre">edge_cache_resize</span></code> when it rebuilds an edge, also name each portal’s hub and each replication
+peer by its inventory host in <code class="docutils literal notranslate"><span class="pre">cluster</span></code>, as <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> names its two sides below, so a <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> header of
+your own over the role that sets connection options other than <code class="docutils literal notranslate"><span class="pre">request_timeout</span></code> and <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code> is refused at the
+first task that names one.
+<code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> takes the inventory hosts of the spoke and the hub, and <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> those of the source and the
+target, and each of their module tasks names the side it addresses in <code class="docutils literal notranslate"><span class="pre">cluster</span></code>, apart from the reads of
+<code class="docutils literal notranslate"><span class="pre">replication_pair</span></code>’s restore that reach the edge, its play host. Each role runs once per pair.
+<code class="docutils literal notranslate"><span class="pre">replication_failover</span></code> names its source host and each relationship’s target host in <code class="docutils literal notranslate"><span class="pre">cluster</span></code> the same way, and runs
+once per source host.</p>
+<p>The inventory variables are named <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> and the module options are not, and the action plugin joins the two.
 <a class="reference internal" href="../reference/variables.html"><span class="std std-doc">Inventory variables</span></a> lists the connection variables and the option each feeds.</p>
+<p>A task gets the connection of the play’s own host unless it says otherwise. A task for another cluster has two
+ways to get that cluster’s connection: its own options, copied out of <code class="docutils literal notranslate"><span class="pre">hostvars</span></code>, or <code class="docutils literal notranslate"><span class="pre">cluster</span></code>, the name of an inventory
+host.
+A module sees only its own arguments, so it cannot read another host’s variables; the controller can, since it holds the
+whole inventory.
+So the action plugin reads that host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables and hands the module the options they give, and the module
+never learns that <code class="docutils literal notranslate"><span class="pre">cluster</span></code> was there.</p>
+<p>The plugin refuses a task that gives <code class="docutils literal notranslate"><span class="pre">cluster</span></code> beside any connection option but the two timeouts, which includes the
+options a play’s <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> merge into it, rather than send one host’s credentials to another’s address.
+A play whose <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> header sets <code class="docutils literal notranslate"><span class="pre">api_host</span></code>, <code class="docutils literal notranslate"><span class="pre">api_username</span></code> and others therefore cannot give <code class="docutils literal notranslate"><span class="pre">cluster</span></code> in a
+task: the plugin refuses those options.
+The plugin also refuses a host it cannot read rather than fall back to the play’s own host or to the environment.
+Both mistakes would send a password to the wrong cluster, and
+<a class="reference internal" href="authentication.html#the-identity-guard"><span class="std std-ref">the identity guard</span></a> catches that only when the expected UUID is set.
+<a class="reference internal" href="../reference/variables.html#the-cluster-option"><span class="std std-ref">The <code class="docutils literal notranslate"><span class="pre">cluster</span></code> option</span></a> lists where the plugin reads each variable, what a
+task may give beside <code class="docutils literal notranslate"><span class="pre">cluster</span></code>, and where to find the refusals.</p>
 </section>
 <section id="modules-that-connect-to-nothing">
 <h2>Modules that connect to nothing<a class="headerlink" href="#modules-that-connect-to-nothing" title="Link to this heading"></a></h2>
@@ -383,15 +406,29 @@ The step numbers are those in the role’s documentation,
 <p><strong>Checks come first, and all of them before a write.</strong>
 The guard (step 1) confirms the cluster is the one the inventory names and waits until it is ready.
 The role skips it when the <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> role has just checked the cluster itself.
-Step 2 runs five checks, and all of them fail before anything is written: that no declared area belongs to Terraform,
-that no quota, snapshot policy or S3 bucket lies under a spoke root of the portal (the cluster refuses the first two
-there, and a bucket there would serve the hub’s data), that no path declares both a mode and an ACL, that no keytab is
-declared to install beside a domain join (a joined cluster takes no keytab; <a class="reference internal" href="identity.html#where-kerberos-for-nfs-gets-its-keys"><span class="std std-ref">Where Kerberos for NFS gets its
+The first two of step 2’s checks, that the inventory gives no run-level consent and that a <code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code>
+the run gives is a list of well-formed entries, need no cluster and run before the guard, so a refusal needs no cluster that
+answers.
+Step 2 runs seventeen checks, and all of them fail before anything is written: first, that the inventory gives no
+run-level consent of the baseline (<a class="reference internal" href="refusals-and-guards.html#a-consent"><span class="std std-ref">A consent</span></a>); then that a
+<code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code> the run gives is a list of well-formed entries; then that no key a variable requires
+(<code class="docutils literal notranslate"><span class="pre">qumulo_ad.domain</span></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_portal.hub</span></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_ssl.certificate</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_ssl.private_key</span></code>) is set to null, which
+the argument check passes; that no directory <code class="docutils literal notranslate"><span class="pre">mode</span></code>, and no share <code class="docutils literal notranslate"><span class="pre">default_file_create_mode</span></code> or
+<code class="docutils literal notranslate"><span class="pre">default_directory_create_mode</span></code>, is a number or another value that is not a string (while <code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code> declares type
+<code class="docutils literal notranslate"><span class="pre">paused</span></code> or <code class="docutils literal notranslate"><span class="pre">suspended</span></code>, step 17 checks it when the run applies the entry); that no declared area belongs to Terraform,
+that no quota, snapshot policy or S3 bucket lies
+under a spoke root of the portal (the cluster refuses the first two there, and a bucket there would serve the hub’s
+data), that no path declares both a mode and an ACL, that no NFS export restriction’s <code class="docutils literal notranslate"><span class="pre">host_restrictions</span></code>, <code class="docutils literal notranslate"><span class="pre">read_only</span></code> or
+<code class="docutils literal notranslate"><span class="pre">require_privileged_port</span></code> and no SMB share network permission’s <code class="docutils literal notranslate"><span class="pre">address_ranges</span></code> is set to null (left out, each would take the module’s default, which matches every host or address or is false), that no entry of the <code class="docutils literal notranslate"><span class="pre">qumulo_directories</span></code> of the target of a relationship that is not <code class="docutils literal notranslate"><span class="pre">absent</span></code>, and no relationship into such a target, has a <code class="docutils literal notranslate"><span class="pre">state</span></code> other than <code class="docutils literal notranslate"><span class="pre">present</span></code> or <code class="docutils literal notranslate"><span class="pre">absent</span></code> (step 21’s check, which names the host and the entry), that the target host of a <code class="docutils literal notranslate"><span class="pre">present</span></code> relationship does not declare the target path with a key other than <code class="docutils literal notranslate"><span class="pre">path</span></code> and <code class="docutils literal notranslate"><span class="pre">state</span></code>, or with <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> (step 21’s check of the target path, which names the relationship), then that the hub’s <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code>, and the <code class="docutils literal notranslate"><span class="pre">qumulo_directories</span></code> of each relationship’s target with an edge target’s <code class="docutils literal notranslate"><span class="pre">qumulo_capacity</span></code>, take only what the baseline’s argument specification takes (steps 16 and 21 hand the hub’s <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code> to <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> and each target’s <code class="docutils literal notranslate"><span class="pre">qumulo_directories</span></code> to <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code>, and <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> checks an edge target’s <code class="docutils literal notranslate"><span class="pre">qumulo_capacity</span></code>, which it reads from that host’s own variables, against the same options; each of those checks would refuse a bad key only at its step, after earlier steps have written), that no keytab is declared to install beside a domain join (a
+joined cluster takes no keytab; <a class="reference internal" href="identity.html#where-kerberos-for-nfs-gets-its-keys"><span class="std std-ref">Where Kerberos for NFS gets its
 keys</span></a>), and that the key store holds the lock key of each snapshot
 policy that declares one, unless <code class="docutils literal notranslate"><span class="pre">qumulo_allow_deferred_policy_lock_keys</span></code> consents (<a class="reference internal" href="refusals-and-guards.html#a-consent"><span class="std std-ref">A
-consent</span></a>).
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
+consent</span></a>). The other four concern local users and groups: that every entry of
+<code class="docutils literal notranslate"><span class="pre">qumulo_local_users</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_local_groups</span></code> has a name (the argument specification takes a null or empty one); that
+no built-in user or group (<code class="docutils literal notranslate"><span class="pre">admin</span></code>, <code class="docutils literal notranslate"><span class="pre">guest</span></code>, <code class="docutils literal notranslate"><span class="pre">Users</span></code> or <code class="docutils literal notranslate"><span class="pre">Guests</span></code>) is declared <code class="docutils literal notranslate"><span class="pre">absent</span></code>, since the cluster never deletes
+them; that, when the play connects with a password, no <code class="docutils literal notranslate"><span class="pre">qumulo_local_users</span></code> entry declared <code class="docutils literal notranslate"><span class="pre">absent</span></code> names the user the
+play connects as; and that no two entries of <code class="docutils literal notranslate"><span class="pre">qumulo_local_users</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_local_groups</span></code> together have names that
+match in any letter case, because the cluster keeps those names unique together, without regard to letter case.
 When the inventory declares tenants, networks, shares, exports, NFS settings or factory defaults, step 2 also reads the
 cluster’s tenants, network document, shares and exports once, and <code class="docutils literal notranslate"><span class="pre">tenancy_plan</span></code> judges every write of steps 3a to 20a against them: the inventory’s
 own rules, and the continuity rule for each write that could cut the play off.
@@ -400,8 +437,6 @@ A run that is going to refuse therefore leaves the cluster as it was.
 ownership</span></a> explains the first check, and <a class="reference internal" href="multitenancy.html#the-continuity-rule"><span class="std std-ref">Tenants and the continuity
 rule</span></a> explains the tenancy checks.</p>
 <p><strong>Tenants around the network (steps 3a, 3 and 3b).</strong>
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
 The tenants and the network document are written in three parts, so that every service turned off comes after every
 network is bound.
 Step 3a renames the tenants, turns services on and creates tenants. Step 3 writes the one network document, with each
@@ -489,8 +524,6 @@ and the local users of step 13, one of which the anonymous user names.</p>
 <p><strong>Quotas and snapshot policies (step 20).</strong>
 They apply on local paths only, because the server refuses a spoke path for both, and step 2 has already refused one.</p>
 <p><strong>A tenant is deleted last (step 20a).</strong>
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
 The baseline deletes a tenant declared absent after everything that was declared under it is gone: its networks at step 3,
 its shares and exports at the start of steps 18 and 19, and then at step 20a its SMB and NFS overrides and the tenant.
 The cluster would delete the content with the tenant, but it leaves stale entries in the export tree, so the baseline
@@ -511,7 +544,9 @@ A second run of the baseline changes nothing, apart from local passwords declare
 </section>
 <section id="the-inventory-drives-every-role">
 <h2>The inventory drives every role<a class="headerlink" href="#the-inventory-drives-every-role" title="Link to this heading"></a></h2>
-<p>The <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> role, and <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code>’s main entry point, take no inventory variables.
+<p>The <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> role reads only the connection variables and <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code> of the two inventory hosts it is
+given, and <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code>’s main entry point takes no inventory variable as an argument: it reads variables of the
+two hosts it is given, which <a class="reference internal" href="../reference/playbooks-and-roles.html#roles"><span class="std std-ref">Playbooks and roles</span></a> lists.
 <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> builds their arguments from <code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code>, and from
 <code class="docutils literal notranslate"><span class="pre">qumulo_replication_relationships</span></code> and the target host’s variables.
 Declaring a relationship in the inventory therefore makes the baseline pair it.

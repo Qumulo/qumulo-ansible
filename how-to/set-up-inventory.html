@@ -160,6 +160,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -308,8 +309,8 @@ The areas and their variables are in <a class="reference internal" href="../refe
 <p><code class="docutils literal notranslate"><span class="pre">inventory/group_vars/qumulo_clusters.yml</span></code> in the example already holds the connection.
 The hosts are REST endpoints, so the modules run on the controller
 (<a class="reference internal" href="../explanation/architecture.html"><span class="std std-doc">Architecture</span></a>).
-Every playbook in the collection hands these variables to every module with <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for
-<code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code>.</p>
+A task that names no <code class="docutils literal notranslate"><span class="pre">cluster</span></code> takes these variables from its play host, so a play needs no <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> header
+(<a class="reference internal" href="../reference/variables.html#a-task-that-names-no-cluster"><span class="std std-ref">the rules</span></a>).</p>
 <ol class="arabic">
 <li><p>Check that the group file has these lines, or write them:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># inventory/group_vars/qumulo_clusters.yml</span>
@@ -352,7 +353,7 @@ It reads each cluster and changes nothing.</p>
 <span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(omit)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Read the cluster's identity, version, license and capacity</span>
@@ -366,9 +367,8 @@ It reads each cluster and changes nothing.</p>
 <span class="w">          </span><span class="no">Qumulo Core {{ first_run.cluster.version }}</span>
 </pre></div>
 </div>
-<p>The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block is the header every playbook of the collection starts with.
-It is copied from <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/playbooks/baseline.yml"><code class="docutils literal notranslate"><span class="pre">playbooks/baseline.yml</span></code></a>.
-Copy it into any playbook of your own.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block hands the inventory’s connection variables to each module; the plays on these pages carry
+it, and a play works without it too.</p>
 <p>Run it, adding <code class="docutils literal notranslate"><span class="pre">--ask-vault-pass</span></code> or <code class="docutils literal notranslate"><span class="pre">--vault-password-file</span></code> when the inventory holds vault values:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible-playbook<span class="w"> </span>-i<span class="w"> </span>inventory<span class="w"> </span>first-run.yml<span class="w"> </span>--ask-vault-pass
 </pre></div>

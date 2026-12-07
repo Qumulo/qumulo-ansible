@@ -161,6 +161,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -288,6 +289,10 @@ Ansible cannot tell it from one the inventory defines, so the clone leaves it ou
 <li><p>Read <code class="docutils literal notranslate"><span class="pre">inventory/host_vars/edge02.yml</span></code>.
 The file starts with a header that names the source, and ends with comments that list each secret to supply and
 each value that was read but left out, with the reason.
+The run prints the values left out, or how many there are
+(<a class="reference internal" href="../reference/capture-and-clone.html#shape-of-the-files"><span class="std std-ref">the rules</span></a>).
+When the target’s inventory sets a variable the file holds to null, such as a group’s <code class="docutils literal notranslate"><span class="pre">qumulo_quotas:</span> <span class="pre">~</span></code>, the file’s
+value outranks the null, and the header and the run name each such variable.
 <a class="reference internal" href="../reference/capture-and-clone.html"><span class="std std-doc">What capture and clone read and write</span></a> shows the file and lists what the clone
 copies, replaces and leaves out.</p>
 <p>The clone also leaves out each SMB share or NFS export entry that the target’s inventory already declares, because
@@ -299,6 +304,11 @@ to the target.
 The target creates the share or export from the inventory’s entry alone, so the clone refuses an entry that leaves
 out a key the source’s entry sets to other than what a create gives
 (<a class="reference internal" href="../reference/capture-and-clone.html#declared-again-by-the-inventory"><span class="std std-ref">the rules</span></a>).</p>
+<p>When the target’s inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, even as <code class="docutils literal notranslate"><span class="pre">[]</span></code>, the file cannot hold the source’s tenants.
+The clone leaves them out of the file with a note, and writes each of their shares and exports that the inventory
+does not declare in the file’s flat <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code>, naming the tenant.
+It refuses a source tenant that the target would not get as the source holds it
+(<a class="reference internal" href="../reference/capture-and-clone.html#what-the-adoption-and-the-clone-refuse"><span class="std std-ref">the rules</span></a>).</p>
 </li>
 </ol>
 <p>The file goes in <code class="docutils literal notranslate"><span class="pre">host_vars/</span></code> beside the inventory source that defines the target.
@@ -343,13 +353,14 @@ To manage it, declare the target’s own <code class="docutils literal notransla
 (<a class="reference internal" href="inventory-recipes.html#change-the-network-without-cutting-the-play-off"><span class="std std-ref">Change the network without cutting the play off</span></a>),
 or leave it to Terraform (<a class="reference internal" href="terraform.html"><span class="std std-doc">Use a Terraform root’s output as the inventory</span></a>).</p></li>
 <li><p><strong>A tenant’s networks.</strong>
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
 The clone copies each tenant’s entry in <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, with its name, switches, settings, shares and exports, and
 the shared entries of the flat lists, and drops each tenant’s <code class="docutils literal notranslate"><span class="pre">networks</span></code>, since they hold the source’s addresses; the
 file’s comments give one note for each tenant that had any.
 The first pass creates the source’s other tenants with no network. Declare the target’s own tenant networks afterwards, as
 <a class="reference internal" href="tenants.html#bind-a-network-to-a-tenant"><span class="std std-ref">Manage tenants</span></a> shows.
+When the target’s inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, the clone writes none of the source’s tenant entries, and writes
+the shares and exports as <a class="reference internal" href="#clone-the-edge">step 4</a> says; the first pass then creates the tenants the inventory
+declares, with the networks it gives them.
 On networking its host manages, the first pass refuses before any write, with “The cluster’s networking is
 host-managed and it has no frontend network yet”: add the target’s HOST network under one tenant and run the baseline
 once, set <code class="docutils literal notranslate"><span class="pre">qumulo_management_network</span></code> to its id if the target’s network status is unavailable, then run the clone’s
@@ -403,8 +414,16 @@ For such a target, run step 3 with <code class="docutils literal notranslate"><s
 <span class="w">  </span>-e<span class="w"> </span><span class="nv">clone_edge_target</span><span class="o">=</span>edge02<span class="w"> </span>-e<span class="w"> </span><span class="nv">clone_edge_name</span><span class="o">=</span>edge02<span class="w"> </span>-e<span class="w"> </span>@clone-secrets.yml<span class="w"> </span>--ask-vault-pass
 </pre></div>
 </div>
-<p>Put <code class="docutils literal notranslate"><span class="pre">clone_edge_source_api_password</span></code> in the vaulted vars file too.
-The header of the playbook lists every <code class="docutils literal notranslate"><span class="pre">clone_edge_source_*</span></code> variable.</p>
+<p>Put <code class="docutils literal notranslate"><span class="pre">clone_edge_source_api_password</span></code>, or <code class="docutils literal notranslate"><span class="pre">clone_edge_source_api_token</span></code>, in the vaulted vars file too: the clone refuses
+a source outside the inventory without one, and takes none of its settings from the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variables
+but the timeouts. The source it adds is a second cluster, so from then on the environment fills the target’s
+connection no more either: give the target its own password, and any other setting the run exports, in its
+variables (<a class="reference internal" href="../reference/variables.html#one-cluster-or-several"><span class="std std-ref">One cluster or several</span></a>).
+Name the source without a colon or square brackets,
+and give the <code class="docutils literal notranslate"><span class="pre">clone_edge_source_*</span></code> variables only for a source outside the inventory.
+<a class="reference internal" href="../reference/troubleshooting.html#cloning"><span class="std std-ref">What the clone refuses</span></a> lists the refusals.
+The header of the playbook lists every <code class="docutils literal notranslate"><span class="pre">clone_edge_source_*</span></code> variable.
+Each one you leave out takes its <a class="reference internal" href="../reference/capture-and-clone.html#clone-playbook-variables"><span class="std std-ref">default</span></a>.</p>
 </section>
 <section id="keep-the-join-credentials-in-group-vars">
 <h3>Keep the join credentials in <code class="docutils literal notranslate"><span class="pre">group_vars</span></code><a class="headerlink" href="#keep-the-join-credentials-in-group-vars" title="Link to this heading"></a></h3>
@@ -423,7 +442,8 @@ The target is no longer fresh by then, but the clone allows it, because it wrote
 <p>When the file would differ, as when the source has changed or you edited the file, the clone refuses and leaves the
 file as it was.
 To clone again, remove the file and run step 3 with <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">clone_edge_allow_configured_target=true</span></code>.
-The same variable clones onto a target that holds configuration of its own.</p>
+The same variable clones onto a target that holds configuration of its own.
+Give it with <code class="docutils literal notranslate"><span class="pre">-e</span></code> for that run only: the clone refuses a value the inventory gives for the target.</p>
 <p>On a second run, the clone does not count what the earlier clone’s file holds as the inventory’s, so it leaves out and
 refuses the same entries the first run did.</p>
 </section>
@@ -445,7 +465,7 @@ The ones you are most likely to meet:</p>
 <li><p><strong>The target is not fresh.</strong>
 It holds a local user other than <code class="docutils literal notranslate"><span class="pre">admin</span></code> and <code class="docutils literal notranslate"><span class="pre">guest</span></code>, a domain join, an SMB share other than <code class="docutils literal notranslate"><span class="pre">Files</span></code>, an NFS export
 other than <code class="docutils literal notranslate"><span class="pre">/</span></code>, an S3 bucket, an S3 access key, or a tenant beyond the one formation creates.
-Give a fresh cluster as the target, or set <code class="docutils literal notranslate"><span class="pre">clone_edge_allow_configured_target=true</span></code>.</p></li>
+Give a fresh cluster as the target, or pass <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">clone_edge_allow_configured_target=true</span></code>.</p></li>
 <li><p><strong>The file exists and differs.</strong>
 See <a class="reference internal" href="#clone-again">Clone again</a>.</p></li>
 <li><p><strong>A secret is missing.</strong>
@@ -458,6 +478,9 @@ that the inventory’s entry omits.
 Give the inventory’s entry each such key with the value the source holds, change the share or export on the source to
 the inventory’s values, or take the entry out of the inventory, then clone again.
 Nothing was written and nothing changed on the target.</p></li>
+<li><p><strong>The inventory’s <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> would leave the target without a tenant as the source holds it.</strong>
+<a class="reference internal" href="../reference/troubleshooting.html#cloning"><span class="std std-ref">Troubleshooting: cloning</span></a> gives the remedy, in its row for a source tenant
+that the inventory would not give the target.</p></li>
 <li><p><strong>The name is taken.</strong>
 Give the target a name of its own in <code class="docutils literal notranslate"><span class="pre">clone_edge_name</span></code>.</p></li>
 <li><p><strong>The target’s UUID is the source’s or another inventory host’s.</strong>

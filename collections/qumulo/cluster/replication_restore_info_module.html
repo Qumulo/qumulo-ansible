@@ -156,6 +156,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -192,7 +193,7 @@
 <h1>qumulo.cluster.replication_restore_info module – List the restore records and restore locks left on the controller, with their age<a class="headerlink" href="#qumulo-cluster-replication-restore-info-module-list-the-restore-records-and-restore-locks-left-on-the-controller-with-their-age" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.1.0).</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -217,7 +218,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <li><p>A restore record is a file named by 64 hexadecimal digits and <code class="docutils literal notranslate"><span class="pre">.yml</span></code> that holds a restore record of format 1, whose name is the SHA-256 of the key it holds. The <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> role’s restore writes it before it deletes the old relationship and removes it once the relationship reads ESTABLISHED on both clusters, so a record left behind is a restore that has not finished, or one whose relationship was reconnected by hand.</p></li>
 <li><p>A restore lock is the file <code class="docutils literal notranslate"><span class="pre">lock</span></code>, which a restore holds with holder <code class="docutils literal notranslate"><span class="pre">restore</span></code> and the upgrade playbook with holder <code class="docutils literal notranslate"><span class="pre">upgrade</span></code>. Each is read on this controller as <a class="reference internal" href="replication_restore_lock_module.html#ansible-collections-qumulo-cluster-replication-restore-lock-module"><span class="std std-ref">qumulo.cluster.replication_restore_lock</span></a> reads it, <code class="docutils literal notranslate"><span class="pre">live</span></code>, <code class="docutils literal notranslate"><span class="pre">gone</span></code> or <code class="docutils literal notranslate"><span class="pre">expired</span></code>.</p></li>
 <li><p>Restore stamps, <code class="docutils literal notranslate"><span class="pre">done-&lt;digest&gt;.yml</span></code>, the guard, <code class="docutils literal notranslate"><span class="pre">lock.guard</span></code>, and a lock being written, <code class="docutils literal notranslate"><span class="pre">lock.tmp-&lt;token&gt;</span></code>, are left out.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">playbooks/upgrade.yml</span></code> runs it before its plan and warns of each record and live lock that names a host the run upgrades (W1).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">playbooks/upgrade.yml</span></code> runs it before its plan, once for each distinct directory a restore of a <code class="docutils literal notranslate"><span class="pre">qumulo_clusters</span></code> host may use, and warns of each record, and each live lock of a host the run does not lock, that names a host the run upgrades (W1). A live lock of a host the run locks fails that host (F22).</p></li>
 <li><p>It talks to no cluster, so it takes no connection options, and is not in the <code class="docutils literal notranslate"><span class="pre">qumulo.cluster.qumulo</span></code> action group, so <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for that group do not reach it. It reads the files where the task runs, the controller under the inventory’s <code class="docutils literal notranslate"><span class="pre">ansible_connection=local</span></code>.</p></li>
 </ul>
 </section>
@@ -234,8 +235,9 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="parameter-path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-parameter-path"><strong>path</strong></p>
 <a class="ansibleOptionLink" href="#parameter-path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">path</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The artifact directory, a host’s <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, which holds <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;/restore/</span></code> for each host. That is <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> beside the host’s inventory source unless the variable sets another.</p>
+<td><div class="ansible-option-cell"><p>The artifact directory, which holds <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;/restore/</span></code> for each host. A restore of a host keeps its files under the host’s <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code>, else its <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, else <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> beside the host’s inventory source.</p>
 <p>A directory that does not exist holds no restore files, so nothing is listed. A directory that exists and cannot be listed fails the module with a message that starts <code class="docutils literal notranslate"><span class="pre">Could</span> <span class="pre">not</span> <span class="pre">list</span></code> and names the directory.</p>
+<p>Each listed file’s path is under the directory as the kernel resolves it, through symbolic links and then <code class="docutils literal notranslate"><span class="pre">..</span></code>, so a directory reached through a symbolic link lists the same paths as its target.</p>
 </div></td>
 </tr>
 </tbody>
@@ -308,7 +310,9 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="highlight-yaml+jinja notranslate"><div class="highlight"><pre><span></span><span class="c1"># Run it on its own before an upgrade or a restore: it reads files on the controller and sends nothing to a cluster.</span>
 <span class="c1"># From a shell, the same call is</span>
 <span class="c1">#   ansible localhost -m qumulo.cluster.replication_restore_info -a path=artifacts</span>
-<span class="c1"># A restore reads only its host's own artifact directory, so list each directory the inventory's hosts use.</span>
+<span class="c1"># A restore keeps its records under one directory of its host, and its lock under each it can write, so list each</span>
+<span class="c1"># directory the inventory's hosts use: replication_pair_artifact_dir, edge_rebuild_artifact_dir and artifacts beside the</span>
+<span class="c1"># inventory.</span>
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">List the restore files beside the inventory</span>
 <span class="w">  </span><span class="nt">qumulo.cluster.replication_restore_info</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">ansible_inventory_sources</span> <span class="o">|</span> <span class="nf">qumulo</span><span class="nv">.cluster.artifact_dir</span><span class="o">(</span><span class="nv">inventory_file</span><span class="o">)</span> <span class="cp">}}</span><span class="s">"</span>
@@ -355,7 +359,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </div></td>
 <td><div class="ansible-option-cell"><p>Each restore lock, by host.</p>
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
-<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[{&quot;age_seconds&quot;:</span> <span class="pre">90000,</span> <span class="pre">&quot;controller&quot;:</span> <span class="pre">&quot;ctl01&quot;,</span> <span class="pre">&quot;holder&quot;:</span> <span class="pre">&quot;restore&quot;,</span> <span class="pre">&quot;host&quot;:</span> <span class="pre">&quot;edge01&quot;,</span> <span class="pre">&quot;lease_expiry&quot;:</span> <span class="pre">&quot;2026-11-06T10:14:02.000Z&quot;,</span> <span class="pre">&quot;liveness&quot;:</span> <span class="pre">&quot;gone&quot;,</span> <span class="pre">&quot;path&quot;:</span> <span class="pre">&quot;/srv/ansible/artifacts/edge01/restore/lock&quot;,</span> <span class="pre">&quot;pid&quot;:</span> <span class="pre">41872,</span> <span class="pre">&quot;start_time&quot;:</span> <span class="pre">&quot;2026-11-05T09:14:02.000Z&quot;}]</span></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[{&quot;age_seconds&quot;:</span> <span class="pre">90000,</span> <span class="pre">&quot;artifact_dir&quot;:</span> <span class="pre">&quot;/srv/ansible/artifacts&quot;,</span> <span class="pre">&quot;controller&quot;:</span> <span class="pre">&quot;ctl01&quot;,</span> <span class="pre">&quot;holder&quot;:</span> <span class="pre">&quot;restore&quot;,</span> <span class="pre">&quot;host&quot;:</span> <span class="pre">&quot;edge01&quot;,</span> <span class="pre">&quot;lease_expiry&quot;:</span> <span class="pre">&quot;2026-11-06T10:14:02.000Z&quot;,</span> <span class="pre">&quot;liveness&quot;:</span> <span class="pre">&quot;gone&quot;,</span> <span class="pre">&quot;path&quot;:</span> <span class="pre">&quot;/srv/ansible/artifacts/edge01/restore/lock&quot;,</span> <span class="pre">&quot;pid&quot;:</span> <span class="pre">41872,</span> <span class="pre">&quot;start_time&quot;:</span> <span class="pre">&quot;2026-11-05T09:14:02.000Z&quot;}]</span></code></p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
@@ -367,6 +371,14 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </div></td>
 </tr>
 <tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-locks/artifact_dir"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-artifact-dir"><strong>artifact_dir</strong></p>
+<a class="ansibleOptionLink" href="#return-locks/artifact_dir" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The artifact directory the run that took the lock keeps its restore records under, resolved as its take wrote it; null when the lock names none, as an upgrade’s lock and a lock of version 0.1.0.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-locks/controller"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-controller"><strong>controller</strong></p>
 <a class="ansibleOptionLink" href="#return-locks/controller" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -374,7 +386,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-locks/holder"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-holder"><strong>holder</strong></p>
 <a class="ansibleOptionLink" href="#return-locks/holder" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -382,7 +394,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-locks/host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-host"><strong>host</strong></p>
 <a class="ansibleOptionLink" href="#return-locks/host" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -390,7 +402,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-locks/lease_expiry"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-lease-expiry"><strong>lease_expiry</strong></p>
 <a class="ansibleOptionLink" href="#return-locks/lease_expiry" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -398,7 +410,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-locks/liveness"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-liveness"><strong>liveness</strong></p>
 <a class="ansibleOptionLink" href="#return-locks/liveness" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -413,7 +425,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-locks/path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-path"><strong>path</strong></p>
 <a class="ansibleOptionLink" href="#return-locks/path" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -421,7 +433,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-locks/pid"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-pid"><strong>pid</strong></p>
 <a class="ansibleOptionLink" href="#return-locks/pid" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -429,7 +441,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-locks/start_time"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-locks-start-time"><strong>start_time</strong></p>
 <a class="ansibleOptionLink" href="#return-locks/start_time" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -437,7 +449,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-msg"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-msg"><strong>msg</strong></p>
 <a class="ansibleOptionLink" href="#return-msg" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -446,7 +458,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">&quot;Could</span> <span class="pre">not</span> <span class="pre">list</span> <span class="pre">/srv/ansible/artifacts:</span> <span class="pre">[Errno</span> <span class="pre">13]</span> <span class="pre">Permission</span> <span class="pre">denied:</span> <span class="pre">'/srv/ansible/artifacts'&quot;</span></code></p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-path"><strong>path</strong></p>
 <a class="ansibleOptionLink" href="#return-path" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -455,7 +467,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">&quot;/srv/ansible/artifacts&quot;</span></code></p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records"><strong>records</strong></p>
 <a class="ansibleOptionLink" href="#return-records" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
 </div></td>
@@ -464,7 +476,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[{&quot;age_seconds&quot;:</span> <span class="pre">86400,</span> <span class="pre">&quot;host&quot;:</span> <span class="pre">&quot;edge01&quot;,</span> <span class="pre">&quot;hosts&quot;:</span> <span class="pre">[&quot;edge01&quot;,</span> <span class="pre">&quot;dr01&quot;],</span> <span class="pre">&quot;key&quot;:</span> <span class="pre">{&quot;source_path&quot;:</span> <span class="pre">&quot;/edge01&quot;,</span> <span class="pre">&quot;target_cluster_uuid&quot;:</span> <span class="pre">&quot;7c2a9f4e-1b3d-4e5f-8a6b-9c0d1e2f3a4b&quot;,</span> <span class="pre">&quot;target_host&quot;:</span> <span class="pre">&quot;dr01&quot;,</span> <span class="pre">&quot;target_path&quot;:</span> <span class="pre">&quot;/replicas/edge01&quot;},</span> <span class="pre">&quot;path&quot;:</span> <span class="pre">&quot;/srv/ansible/artifacts/edge01/restore/0c1f9a7e4b2d8c6a3e5f7b9d1c3a5e7f9b1d3c5a7e9f1b3d5c7a9e1f3b5d7c9a.yml&quot;,</span> <span class="pre">&quot;r_id&quot;:</span> <span class="pre">&quot;12&quot;,</span> <span class="pre">&quot;reconnected&quot;:</span> <span class="pre">false,</span> <span class="pre">&quot;written_at&quot;:</span> <span class="pre">&quot;2026-11-05T09:14:02Z&quot;}]</span></code></p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records/age_seconds"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records-age-seconds"><strong>age_seconds</strong></p>
 <a class="ansibleOptionLink" href="#return-records/age_seconds" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -472,7 +484,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records/host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records-host"><strong>host</strong></p>
 <a class="ansibleOptionLink" href="#return-records/host" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -480,7 +492,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records/hosts"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records-hosts"><strong>hosts</strong></p>
 <a class="ansibleOptionLink" href="#return-records/hosts" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
 </div></td>
@@ -488,7 +500,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records/key"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records-key"><strong>key</strong></p>
 <a class="ansibleOptionLink" href="#return-records/key" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
 </div></td>
@@ -496,7 +508,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records/path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records-path"><strong>path</strong></p>
 <a class="ansibleOptionLink" href="#return-records/path" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -504,7 +516,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records/r_id"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records-r-id"><strong>r_id</strong></p>
 <a class="ansibleOptionLink" href="#return-records/r_id" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -512,7 +524,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records/reconnected"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records-reconnected"><strong>reconnected</strong></p>
 <a class="ansibleOptionLink" href="#return-records/reconnected" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -520,7 +532,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-records/written_at"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-records-written-at"><strong>written_at</strong></p>
 <a class="ansibleOptionLink" href="#return-records/written_at" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -528,7 +540,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-unreadable"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-unreadable"><strong>unreadable</strong></p>
 <a class="ansibleOptionLink" href="#return-unreadable" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
 </div></td>
@@ -537,7 +549,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[{&quot;host&quot;:</span> <span class="pre">&quot;edge02&quot;,</span> <span class="pre">&quot;path&quot;:</span> <span class="pre">&quot;/srv/ansible/artifacts/edge02/restore/lock&quot;,</span> <span class="pre">&quot;reason&quot;:</span> <span class="pre">&quot;it</span> <span class="pre">is</span> <span class="pre">empty</span> <span class="pre">or</span> <span class="pre">holds</span> <span class="pre">no</span> <span class="pre">whole</span> <span class="pre">JSON</span> <span class="pre">document&quot;}]</span></code></p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-unreadable/host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-unreadable-host"><strong>host</strong></p>
 <a class="ansibleOptionLink" href="#return-unreadable/host" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -545,7 +557,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-unreadable/path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-unreadable-path"><strong>path</strong></p>
 <a class="ansibleOptionLink" href="#return-unreadable/path" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -553,7 +565,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="return-unreadable/reason"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-info-module-return-unreadable-reason"><strong>reason</strong></p>
 <a class="ansibleOptionLink" href="#return-unreadable/reason" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>

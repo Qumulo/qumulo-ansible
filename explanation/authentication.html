@@ -127,9 +127,16 @@
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="architecture.html">Architecture of the collection</a></li>
 <li class="toctree-l1 current"><a class="current reference internal" href="#">Authentication, trust and secrets</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="#how-a-module-connects">How a module connects</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#how-a-module-connects">How a module connects</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#one-cluster-or-several">One cluster or several</a></li>
+</ul>
+</li>
 <li class="toctree-l2"><a class="reference internal" href="#password-or-token">Password or token</a></li>
-<li class="toctree-l2"><a class="reference internal" href="#the-identity-guard">The identity guard</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#the-identity-guard">The identity guard</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#what-a-wait-polls-past">What a wait polls past</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#how-long-a-role-s-wait-takes">How long a role’s wait takes</a></li>
+</ul>
+</li>
 <li class="toctree-l2"><a class="reference internal" href="#tls">TLS</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#the-factory-certificate">The factory certificate</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#why-not-e-qumulo-validate-certs-false">Why not <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">qumulo_validate_certs=false</span></code></a></li>
@@ -168,6 +175,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -207,7 +215,7 @@ SPDX-License-Identifier: MIT
 it does, and why the collection treats certificates and secrets the way it does.
 It does not list the connection variables or give steps. The variables are in <a class="reference internal" href="../reference/variables.html#connection"><span class="std std-ref">Inventory variables</span></a>,
 and the steps are in the pages linked at the end.</p>
-<p>A module sends a credential only to a cluster it has identified, and the identity guard is how it identifies one.
+<p>A module sends its password only to a cluster it has identified, and the identity guard is how it identifies one.
 A module sends a credential only over a connection it has verified, unless you turn verification off for a stated reason.
 A secret lives outside the inventory’s plain text, in the places that can keep it.</p>
 <section id="how-a-module-connects">
@@ -218,27 +226,78 @@ The modules run on the controller and call the cluster’s REST API (<a class="r
 options describe one HTTPS connection: <code class="docutils literal notranslate"><span class="pre">api_host</span></code>, <code class="docutils literal notranslate"><span class="pre">api_port</span></code>, a login (<code class="docutils literal notranslate"><span class="pre">api_username</span></code> with <code class="docutils literal notranslate"><span class="pre">api_password</span></code>, or <code class="docutils literal notranslate"><span class="pre">api_token</span></code>),
 <code class="docutils literal notranslate"><span class="pre">validate_certs</span></code>, <code class="docutils literal notranslate"><span class="pre">ca_path</span></code>, two timeouts, and <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code>.</p>
 <p>In a playbook of the collection the options come from the inventory.
-The header every playbook starts with sets them once for the whole play with <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for
-<code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code>, reading each from a <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> inventory variable, so that no task repeats them.
-Without the header, a module reads each option’s <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variable when the task leaves the option out.
-The two sources do not mix for one option.
-The header passes <code class="docutils literal notranslate"><span class="pre">api_password</span></code> and <code class="docutils literal notranslate"><span class="pre">api_token</span></code> even when the variable is unset, as an empty string, and an option that
-a task passes, empty or not, is never replaced by its environment variable.
-In a play that uses the header, the environment variables therefore do nothing for the options the header sets.
-The exception is <code class="docutils literal notranslate"><span class="pre">ca_path</span></code>, which the header omits when <code class="docutils literal notranslate"><span class="pre">qumulo_ca_path</span></code> is unset.
-This is why the client counts an empty password or token as unset: the header would otherwise make “exactly one of the two”
-impossible to satisfy.</p>
+A task that names no <code class="docutils literal notranslate"><span class="pre">cluster</span></code> and gives no <code class="docutils literal notranslate"><span class="pre">api_host</span></code> takes each option from a <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variable of the play host, so
+that no task repeats them and no play needs a <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> header
+(<a class="reference internal" href="../reference/variables.html#a-task-that-names-no-cluster"><span class="std std-ref">when it does</span></a>).
+Where a task gives <code class="docutils literal notranslate"><span class="pre">api_host</span></code>, or the play host has none of the variables, a module reads each option’s <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code>
+environment variable when the task leaves the option out.
+Where the plugin fills the connection, it gives the module each setting the host sets and leaves out each one the host
+leaves unset, so the module reads that one from its <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variable, or takes its default, as it does
+for any option a task leaves out, when the inventory holds one cluster (<a class="reference internal" href="#one-cluster-or-several">One cluster or several</a>).
+The address is the exception: a host the plugin fills needs <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>, and <code class="docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> never stands in.
+The two sources do not mix for one option, and a module never replaces an option it is given, empty or not, with its
+environment variable.
+Of the password and the token, a host that sets one gets the other as an empty string, which keeps the environment’s
+out, so a password and a token never meet from the two sources.
+This is why the client counts an empty password or token as unset.
+The plugin reads the environment only to decide whether to refuse a host, or to give the module a default in its
+place; the module reads the values.
+Where a result holds the module’s invocation, it holds the settings the module read there as it holds given ones; which
+results hold it, and whether the password and the token are masked there, depends on the ansible-core version
+(<a class="reference internal" href="../reference/variables.html#what-the-host-s-variables-give"><span class="std std-ref">What the host’s variables give</span></a>).
+A task that gives <code class="docutils literal notranslate"><span class="pre">cluster</span></code> takes the connection from the named inventory host’s variables in the same way
+(<a class="reference internal" href="../reference/variables.html#the-cluster-option"><span class="std std-ref">The <code class="docutils literal notranslate"><span class="pre">cluster</span></code> option</span></a>).
+A task of one of the collection’s roles that names no <code class="docutils literal notranslate"><span class="pre">cluster</span></code> and gives no <code class="docutils literal notranslate"><span class="pre">api_host</span></code> is refused on a play host with
+none of the variables, so a role never connects to the cluster the environment names, even in a run that skips a
+playbook’s own check of the address.</p>
 <p>A module given a password logs in once per run, with <code class="docutils literal notranslate"><span class="pre">POST</span> <span class="pre">/v1/session/login</span></code>, and sends the session token it gets with
 each later request.
 A module given an access token sends that token instead and never logs in.
 Sessions expire, so when the cluster answers 401 to a request, a module that logged in with a password logs in again
-and sends that request once more.
+and sends that request once more, after the identity guard has read the cluster’s UUID again
+(<a class="reference internal" href="#the-identity-guard">the identity guard</a>).
 A module that was given an access token cannot do that, because a token is not renewed by logging in, and it fails on
 the first 401.</p>
-<p><code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code> bounds how long a module keeps retrying a request that is safe to resend, after a lost connection or an
-HTTP 502, 503 or 504, and the identity check and the login are retried under the same limit.
+<p>The identity check and the login that a request makes first count against the request’s own <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code>, whose
+description in the connection options says which requests are resent and for how long.
 A write that may already have been applied is not resent after a lost connection, which
 <a class="reference internal" href="state-management.html#maybe-applied"><span class="std std-ref">Maybe applied</span></a> explains.</p>
+<section id="one-cluster-or-several">
+<h3>One cluster or several<a class="headerlink" href="#one-cluster-or-several" title="Link to this heading"></a></h3>
+<p>The <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variables describe one cluster: one address, one password, one expected UUID.
+An inventory of one cluster can lean on them, and an inventory of several cannot without sending one cluster’s password
+to another, or guarding every cluster against one UUID.
+So the plugin lets them fill a host’s unset port, user, password, token, certificate setting and expected UUID only when
+the run can reach one cluster. The clusters are the inventory’s hosts whose <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> or
+<code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_api_host</span></code> is set, together with every host of the play when the address in use for the host being
+filled is not one those show, as one a play, role, block or task variable gives, each host counted once.
+With several, a host that leaves one of those settings unset while its variable is exported is refused before its
+module runs, and the refusal names the host and the variables, never a value.
+The inventory’s hosts count whatever the play and <code class="docutils literal notranslate"><span class="pre">--limit</span></code> name, so a run cannot widen what one exported value
+reaches by naming fewer hosts.</p>
+<p>An inventory of one cluster, <code class="docutils literal notranslate"><span class="pre">edge01</span></code>, can give only its address, with the password exported for the run:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># host_vars/edge01.yml</span>
+<span class="nt">qumulo_api_host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">edge01.example.test</span>
+</pre></div>
+</div>
+<p>An inventory of a hub and an edge gives each host its own password, from a vault or an environment variable of its own:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># host_vars/hub01.yml</span>
+<span class="nt">qumulo_api_host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">hub01.example.test</span>
+<span class="nt">qumulo_api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">vault_hub01_password</span><span class="nv"> </span><span class="s">}}"</span>
+</pre></div>
+</div>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># host_vars/edge01.yml</span>
+<span class="nt">qumulo_api_host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">edge01.example.test</span>
+<span class="nt">qumulo_api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">lookup('ansible.builtin.env',</span><span class="nv"> </span><span class="s">'EDGE01_PASSWORD')</span><span class="nv"> </span><span class="s">}}"</span>
+</pre></div>
+</div>
+<p>With one cluster, nothing is shared: the environment reaches that cluster’s host alone.
+A shared value is still possible, written where a reader of the inventory sees it, as
+<code class="docutils literal notranslate"><span class="pre">qumulo_api_password:</span> <span class="pre">&quot;{{</span> <span class="pre">lookup('ansible.builtin.env',</span> <span class="pre">'QUMULO_API_PASSWORD')</span> <span class="pre">}}&quot;</span></code> in <code class="docutils literal notranslate"><span class="pre">group_vars/all</span></code>.
+<code class="docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> and the two timeouts are not covered: a CA bundle names whom to trust, not what to send, and one bundle
+can hold every cluster’s CA.
+<a class="reference internal" href="../reference/variables.html#one-cluster-or-several"><span class="std std-ref">One cluster or several</span></a> gives the whole rule and its message.</p>
+</section>
 </section>
 <section id="password-or-token">
 <h2>Password or token<a class="headerlink" href="#password-or-token" title="Link to this heading"></a></h2>
@@ -256,29 +315,97 @@ That is why the collection recommends a password for an edge.</p>
 </section>
 <section id="the-identity-guard">
 <h2>The identity guard<a class="headerlink" href="#the-identity-guard" title="Link to this heading"></a></h2>
-<p>Before a module first sends a credential, it asks the cluster at <code class="docutils literal notranslate"><span class="pre">api_host</span></code> which cluster it is.
+<p>A module asks the cluster at <code class="docutils literal notranslate"><span class="pre">api_host</span></code> which cluster it is before it first sends a credential, and a module given a
+password asks again before each later login, whether a 401 or a login that got no session token sent it to log in
+again.
 <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/node/state</span></code> answers without a login, and reports the cluster’s UUID.
-The module compares that UUID with <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code>, which the header fills from the host’s <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>.
-When they differ, the module stops with a message that names both UUIDs and says that no credentials were sent.
-A node that is not yet part of a cluster reports an empty UUID, and the message calls it <code class="docutils literal notranslate"><span class="pre">UNCONFIGURED</span></code>.</p>
+The module compares that UUID, ignoring case, with <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code>, which the connection fills from the host’s <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>, or, for a host without one, from <code class="docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> when that is exported and the inventory holds one cluster.
+When they differ, the module stops with a message that names both UUIDs and says that no credentials were sent, or,
+once a login has been tried, that the password was not sent again.
+A node that is not yet part of a cluster reports an empty UUID, which never matches, and the message calls it
+<code class="docutils literal notranslate"><span class="pre">UNCONFIGURED</span></code>.</p>
 <p>The UUID is read before the login for this reason.
 An address can come to answer for a different cluster than the one you wrote down, for example when a rebuilt edge takes
 the old edge’s address or a name is repointed.
 A module that logged in first would send the <code class="docutils literal notranslate"><span class="pre">admin</span></code> password to a cluster it was never meant to configure, and
 could then change that cluster.
-Reading the identity first turns every such mistake into a failure that has sent nothing.
-Each module run checks once, before it first sends a credential, so no credential reaches a cluster that has not passed.</p>
-<p>The guard compares an identity that the connection reports, so it catches mistakes and does not authenticate the cluster.
-It reads the UUID over the same connection that <a class="reference internal" href="#tls">TLS</a> protects, and it has no more protection than that connection
-does.
-It is a safeguard against the wrong cluster, and TLS is the safeguard against an impostor.</p>
+Reading the identity first turns every such mistake into a failure that has sent nothing.</p>
+<p><code class="docutils literal notranslate"><span class="pre">network_config</span></code> moves its connection to <code class="docutils literal notranslate"><span class="pre">api_host_after</span></code> after it writes a network document that differs from the
+cluster’s. With <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code> set, the first request at the new address reads the node state there before any
+token goes there, whether an access token or the session token of the login made at <code class="docutils literal notranslate"><span class="pre">api_host</span></code>, and a mismatch stops the
+task with the same message and sends nothing. Without <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code> nothing is read.</p>
+<p>The address can also change hands in the middle of a task, such as the wait of an upgrade, which runs for a long time.
+A request there can be answered with a 401, because the session expired or because another cluster now answers, and a
+module that logged in again would send the password to whatever answers now.
+A wait in a module also polls past a login that failed, such as one that got no answer or that a gateway or a starting
+node answered with a 404 or a 5xx, and logs in again perhaps minutes later.
+So the module reads the UUID again before each such login.
+One read covers the login the module starts: when the client resends that login after a lost connection or a 502, 503
+or 504, until <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code> runs out, it does not read the UUID again.
+When the UUID still matches, the module logs in and goes on.
+When it differs, the module stops.
+When the read fails, the request fails without a login.
+When the cluster did not answer the read, or answered it with any HTTP status but 401, 403 or 407, such as a gateway’s
+404 while a node restarts, the read is taken for a cluster that is not ready, before the first login as before a later one.
+A wait in the module polls on, and a module that is not waiting fails on it.
+Qumulo Core serves the read without a login and never answers it 401, 403 or 407, even while a node restarts.
+Those come from a reverse proxy or a load balancer at <code class="docutils literal notranslate"><span class="pre">api_host</span></code> that wants its own authentication, which polling
+cannot clear, so the read fails with that status, and a wait ends on it (<a class="reference internal" href="#what-a-wait-polls-past">What a wait polls past</a>).
+A read that got no answer carries <code class="docutils literal notranslate"><span class="pre">cluster_unanswered</span></code>, and a read the client takes for a cluster that is not ready carries <code class="docutils literal notranslate"><span class="pre">cluster_not_ready</span></code>;
+no read carries both. <a class="reference internal" href="../reference/README.html#return-values"><span class="std std-ref">Return values</span></a> lists the keys.
+<a class="reference internal" href="replication.html#why-a-failover-goes-on-without-the-source"><span class="std std-ref">Why a failover goes on without the source</span></a> says what the
+replication failover takes for a source that is gone.
+After a 401 the session token has already reached whatever answered it, and only the password is held back.</p>
+<p>The login and the identity read are not the only requests a 404 can answer this way.
+Qumulo Core names an error class in every 404 of its own, the one for a missing object and the one for a route its
+release lacks (<code class="docutils literal notranslate"><span class="pre">http_not_found_error</span></code>) alike, so a 404 with no class is not Core’s answer.
+It is a gateway’s page while a node restarts, or the answer of another server at <code class="docutils literal notranslate"><span class="pre">api_host</span></code>.
+For every request the client takes such a 404 for a cluster that is not ready.
+<a class="reference internal" href="../reference/troubleshooting.html#connecting"><span class="std std-ref">Troubleshooting</span></a> gives the message, and
+<a class="reference internal" href="../reference/README.html#return-values"><span class="std std-ref">Return values</span></a> the result’s keys.
+A wait in the module polls past it, as it does past a 5xx.
+Outside a wait the task fails, and nothing reads that 404 as the object being missing or the route being absent: a
+resource module does not create an object that exists, a delete does not report the object as already gone, and an info
+subset fails instead of being listed as unavailable, so a run during a restart fails where it used to report the subset
+missing, and a rerun once the node is back clears it.
+Every rule that reads a 404 as a missing object, or as a route the release lacks, still applies to Qumulo Core’s own
+404, which always carries a class.</p>
+<p>The node-state read, which a request sends with no login, is read the same way.
+The waits that read it poll past such a 404 until their timeout: step 1’s wait for a reboot under way in the
+<code class="docutils literal notranslate"><span class="pre">cluster_upgrade</span></code> role, which ends at <code class="docutils literal notranslate"><span class="pre">cluster_upgrade_reboot_timeout</span></code>, and the waits of <code class="docutils literal notranslate"><span class="pre">cluster_guard</span></code> with <code class="docutils literal notranslate"><span class="pre">wait</span></code>, of
+<code class="docutils literal notranslate"><span class="pre">unprotected_edge_create</span></code> with <code class="docutils literal notranslate"><span class="pre">wait</span></code> and of <code class="docutils literal notranslate"><span class="pre">capacity_clamp</span></code> after its write, which end at <code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code>.
+A host that is not a Qumulo cluster, such as a web server at a wrong <code class="docutils literal notranslate"><span class="pre">api_host</span></code>, answers the same way, and nothing in
+the answer tells it from a gateway in front of a restarting node.
+Those waits therefore poll it until their timeout too, and the message they end with quotes the 404, which names
+<code class="docutils literal notranslate"><span class="pre">api_host</span></code>.
+A module that is not waiting still fails at once.
+A wait that runs out says what it last polled past: <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">ready</span></code> for a failure with <code class="docutils literal notranslate"><span class="pre">cluster_not_ready</span></code> or a 5xx status,
+and <code class="docutils literal notranslate"><span class="pre">unreachable</span></code> or <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">answering</span></code> when nothing answered (<a class="reference internal" href="../reference/README.html#return-values"><span class="std std-ref">Return values</span></a> lists
+the keys).</p>
+<p>A 2xx answer whose body is not JSON is read the same way when the module asked for JSON.
+Qumulo Core answers every route the collection reads as JSON with JSON, and the one text route is asked for as text, so
+such an answer is not Core’s either.
+It is a cluster that is not ready, whatever request it answers, the identity read and the login included, and a wait
+polls past it.
+The message does not quote the body, as a page can be long and a login’s answer could hold a secret;
+<a class="reference internal" href="../reference/troubleshooting.html#connecting"><span class="std std-ref">Troubleshooting</span></a> gives it, and
+<a class="reference internal" href="../reference/README.html#return-values"><span class="std std-ref">Return values</span></a> the result’s keys.</p>
+<p>The guard catches a mistaken target, an address or a name that now answers for another cluster.
+It does not authenticate the cluster: TLS verification is what stops an impostor.
+The read and the login are separate HTTPS requests on separate connections, so a match does not prove that the login
+reaches the machine that answered the read.
+<a class="reference internal" href="#tls">TLS</a> says what that verification covers.</p>
 <p>An empty <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code> switches the guard off.
-A module that goes on to log in then warns that the identity guard is disabled, on every run.
+A module that goes on to log in then warns that the identity guard is disabled, on every run, and says that credentials
+and a login again after a 401 go to whatever cluster answers.
 The guard has no consent flag; the only way past it is to change or, for a single task, empty the expected UUID.
-<code class="docutils literal notranslate"><span class="pre">cluster_guard</span></code> itself refuses an empty expected UUID, and the baseline runs it first, so the baseline does not run
-against a host with no <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>; only a module run on its own warns and goes on.
+<code class="docutils literal notranslate"><span class="pre">cluster_guard</span></code> itself refuses an empty expected UUID, and the baseline runs it before its first request to the
+cluster, so the baseline does not run against a host with no <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code> unless <code class="docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code>
+is exported in an inventory of one cluster, which then gives the expected UUID; only a module run on its own warns and
+goes on.
 <a class="reference internal" href="refusals-and-guards.html"><span class="std std-doc">Refusals and guards</span></a> explains why no consent lifts it.
-The UUID is an inventory fact that you, the Terraform plugin or a capture supply.
+The UUID is an inventory fact that you, the Terraform plugin or a capture supply; the roles that match clusters by UUID,
+for a portal, replication and the rebuild, read it from the inventory alone.
 A rebuilt edge has a new UUID, so the guard stops a play that still names the old one, and the rebuild report gives the
 patch to apply.
 The rebuild checks the old edge’s UUID during its pre-destroy phase and the new edge’s after formation.</p>
@@ -290,6 +417,67 @@ root directory’s attributes can be read, so that the tasks after it do not rac
 A UUID that differs fails at once, and the module does not wait for a cluster it should not be talking to.
 It reads only, and never reports a change.
 With <code class="docutils literal notranslate"><span class="pre">wait:</span> <span class="pre">false</span></code> it checks the UUID once and logs in to nothing.</p>
+<section id="what-a-wait-polls-past">
+<h3>What a wait polls past<a class="headerlink" href="#what-a-wait-polls-past" title="Link to this heading"></a></h3>
+<p>A wait reads the cluster again and again, and the result’s keys tell a failed read that polling can clear from one it cannot.
+A read that got no answer (<code class="docutils literal notranslate"><span class="pre">cluster_unanswered:</span> <span class="pre">true</span></code>), a read the client took for a cluster that is not ready
+(<code class="docutils literal notranslate"><span class="pre">cluster_not_ready:</span> <span class="pre">true</span></code>) and a read answered with a 5xx status are one more poll: the cluster is down, or a node is
+restarting behind a gateway, or the controller’s resolver failed for now, and the next read may succeed.
+Any other failed read ends the wait at once with that read’s own message, because polling does not change it: a 401, a
+403 to the request, a 401, 403 or 407 to the identity read, the identity guard’s finding another cluster at the address,
+a certificate that does not verify, a name that does not resolve for good, or an answer to the node-state read that is
+not a node state.
+The <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/plugins/test/polled_past.yml"><code class="docutils literal notranslate"><span class="pre">qumulo.cluster.polled_past</span></code></a> test says this of a registered result, and every wait of a role that tests a failed
+read uses it, so the rule has this one statement and the test’s own documentation.
+A module’s own wait that polled to its timeout says what it last polled past, as above.
+<code class="docutils literal notranslate"><span class="pre">replication_failover</span></code> takes a source as down by a narrower rule, which <a class="reference internal" href="replication.html#why-a-failover-goes-on-without-the-source"><span class="std std-ref">Why a failover goes on without the
+source</span></a> gives; a read with <code class="docutils literal notranslate"><span class="pre">cluster_not_ready</span></code> meets it only
+when its <code class="docutils literal notranslate"><span class="pre">status</span></code> is 502, 503 or 504.</p>
+<p>The waits of the roles follow this rule, so a run that cannot recover ends with the read’s message instead of at the
+wait’s timeout, and one that can recover is not ended early by a gateway’s 404:</p>
+<ul class="simple">
+<li><p>step 1 of the <code class="docutils literal notranslate"><span class="pre">cluster_upgrade</span></code> role, which waits out a reboot and then the upgrade’s preflight, and the peer waits of
+its steps 6 and 8;</p></li>
+<li><p>the waits of the <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> role for the spoke, in a pairing and in a decommission’s drain;</p></li>
+<li><p>the wait of the <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> role for the source’s record after the authorize, and the polls and rounds of its
+restore;</p></li>
+<li><p>the polls by id and the failback’s wait for the recovery points in the <code class="docutils literal notranslate"><span class="pre">replication_failover</span></code> role.</p></li>
+</ul>
+<p>What a read that ended its wait does differs by wait.
+The peer wait of the upgrade reports it and never fails the hop, a restore’s poll fails that relationship, a restore’s
+round read fails the edge, and each of the other waits fails its task with the read’s message.
+In a looped poll, the failover’s polls by id and the restore’s polls, a refused read ends only its own poll at once; the
+step’s other polls go on to their end before the step fails.</p>
+<p>A wait that ran to its timeout on reads it polled past says so, with the last such read’s failure, where one that ended
+on a refused read gives that read’s message alone.
+<a class="reference internal" href="../reference/troubleshooting.html"><span class="std std-doc">Troubleshooting</span></a> lists the messages of each wait.</p>
+</section>
+<section id="how-long-a-role-s-wait-takes">
+<h3>How long a role’s wait takes<a class="headerlink" href="#how-long-a-role-s-wait-takes" title="Link to this heading"></a></h3>
+<p>Each read of a role’s wait is sent once, with <code class="docutils literal notranslate"><span class="pre">retry_timeout:</span> <span class="pre">0</span></code>, so the wait’s own retries and delay set its timing, as
+the waits inside the modules do, and a read does not also retry for <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code> (300 seconds by default) at each
+poll.
+A poll whose connection hangs still takes up to <code class="docutils literal notranslate"><span class="pre">request_timeout</span></code>, 60 seconds by default.
+Every wait of the roles also ends by the clock, so a poll that hangs cannot stretch it past a fixed bound.
+Four end once their timeout has passed since they started: the <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> waits for the spoke, after the accept and
+in a decommission’s drain, the peer wait of the <code class="docutils literal notranslate"><span class="pre">cluster_upgrade</span></code> role’s steps 6 and 8, and the restore’s round read.
+They take at most the timeout plus one delay and the poll after it, which takes up to one <code class="docutils literal notranslate"><span class="pre">request_timeout</span></code> when its connection hangs.
+The other six poll until their retries run out, which the role takes from the timeout and the delay, rounded up to a
+whole delay: step 1’s two waits, the <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> wait for the source’s record, the restore’s polls, the
+failover’s polls by id and the failback’s wait for the recovery points.
+Each poll runs the module once, which takes about a second when the cluster answers, so these six take their timeout
+plus the time their polls take.
+Their clock gives each poll its delay and 10 seconds more, so it ends no wait whose polls answer within 10 seconds
+sooner than its retries would, and a poll whose connection hangs cannot stretch the wait past it.
+Step 1’s reboot wait, for example, with <code class="docutils literal notranslate"><span class="pre">cluster_upgrade_reboot_timeout</span></code> at 43200 seconds and a delay of 30, makes at
+most 1440 retries and ends within 16 hours (1440 times 40 seconds), plus one delay and the poll after it.
+Step 1’s two waits and the <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> wait for the source’s record start their clock for every host at once,
+while a host past the first batch of <code class="docutils literal notranslate"><span class="pre">forks</span></code> waits for a fork, so each host’s clock is one clock for each batch up to
+its own, and step 1 takes up to one clock for each batch.
+In the failover’s polls by id and the restore’s polls, which read one record after another, each record still makes
+its one read once the clock has passed.
+Each role’s page names the variable that sets each wait’s timeout.</p>
+</section>
 </section>
 <section id="tls">
 <h2>TLS<a class="headerlink" href="#tls" title="Link to this heading"></a></h2>
@@ -327,7 +515,7 @@ it has just rebuilt, which serves its factory certificate, within the run that r
 The replay starts with <code class="docutils literal notranslate"><span class="pre">qumulo_validate_certs:</span> <span class="pre">false</span></code>.
 The baseline’s certificate step installs the declared certificate, and then sets <code class="docutils literal notranslate"><span class="pre">qumulo_ca_path</span></code> to <code class="docutils literal notranslate"><span class="pre">ca_path_after</span></code> and
 <code class="docutils literal notranslate"><span class="pre">qumulo_validate_certs</span></code> to <code class="docutils literal notranslate"><span class="pre">true</span></code>, for the rest of the run.
-It sets them as facts under their inventory names, because the header reads those variables for every task that follows.
+It sets them as facts under their inventory names, because each task that follows reads those variables.
 Every later step, including those that send passwords such as an Active Directory join, therefore goes over verified TLS.
 In a check run that would change the certificate, the old certificate is still served, so the step leaves the switch alone.
 Verification is off only for the steps before the certificate step, and it comes back by itself.
@@ -350,6 +538,8 @@ The same applies to a renewal signed by a different CA, where <code class="docut
 <p><code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">qumulo_validate_certs=false</span></code> does not have the same effect.
 An extra variable applies to every host of the play, and the baseline reads a portal’s hub connection from the hub’s
 variables, so the hub is then unverified too.
+An exported <code class="docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS=false</span></code> does not reach the hub: an inventory with a hub holds two clusters, so the
+plugin refuses a host that leaves <code class="docutils literal notranslate"><span class="pre">qumulo_validate_certs</span></code> to it.
 An extra variable also outranks the facts a run sets, so the certificate step cannot turn verification back on.
 Every password the run sends after the certificate, the domain join’s among them, would go over unverified TLS.
 <a class="reference internal" href="../reference/variables.html#precedence"><span class="std std-ref">Inventory variables</span></a> gives the precedence rule that causes this.</p>
@@ -387,6 +577,8 @@ Active Directory join password, the keytab of a standalone Kerberos KDC, the lic
 credentials.
 <a class="reference internal" href="../how-to/store-secrets.html"><span class="std std-doc">Keep secrets out of the inventory</span></a> shows how to encrypt each with Ansible Vault or look it up
 when a run starts.
+<a class="reference internal" href="identity.html#the-join-account"><span class="std std-ref">The join account</span></a> says why the account in <code class="docutils literal notranslate"><span class="pre">qumulo_ad.join_user</span></code> should hold only the
+rights a join and a leave need.
 A capture writes no secret either. It reads one: the <code class="docutils literal notranslate"><span class="pre">kerberos</span></code> area reads the keytab’s keys with its entries, to name
 the principals, registers them for masking and never writes them. It names each secret the inventory must supply, in
 comments in the file it writes (<a class="reference internal" href="../reference/capture-and-clone.html"><span class="std std-doc">What capture and clone read and write</span></a>), and it does

@@ -92,6 +92,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#join-the-domain">Join the domain</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#variants">Variants</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#if-the-join-is-refused">If the join is refused</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#if-the-answer-to-the-join-the-change-or-the-leave-was-lost">If the answer to the join, the change or the leave was lost</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#change-the-join-in-place">Change the join in place</a></li>
@@ -165,6 +166,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -206,7 +208,7 @@ The baseline applies all of them with the <code class="docutils literal notransl
 (<a class="reference internal" href="../explanation/identity.html#why-the-name-is-set-before-the-join"><span class="std std-ref">why</span></a>).</p>
 <section id="before-you-start">
 <h2>Before you start<a class="headerlink" href="#before-you-start" title="Link to this heading"></a></h2>
-<ul class="simple">
+<ul>
 <li><p>Set up the inventory: <a class="reference internal" href="set-up-inventory.html"><span class="std std-doc">Set up an inventory for your clusters</span></a>.
 The cluster needs a host entry with a working connection.</p></li>
 <li><p>Declare what the join needs, in the same inventory.
@@ -219,8 +221,21 @@ The name is its computer account in the domain, and a rename later needs a leave
 (<a class="reference internal" href="#rejoin-active-directory">Rejoin Active Directory</a>).
 Check that no other cluster or machine uses a computer account of that name, because a join under an existing name
 takes the account over (<a class="reference internal" href="../explanation/identity.html#what-the-collection-can-and-cannot-see"><span class="std std-ref">why</span></a>).</p></li>
-<li><p>Have the password of a domain user that may join machines.
-Keep it in a vault, as <a class="reference internal" href="store-secrets.html"><span class="std std-doc">Store secrets</span></a> shows.</p></li>
+<li><p>Have a domain account for the join, and its password.
+Delegate to it these rights over computer objects in the organizational unit in <code class="docutils literal notranslate"><span class="pre">ou</span></code>:</p>
+<ul class="simple">
+<li><p>for a join, to create them, reset their passwords and write their properties;</p></li>
+<li><p>for a leave with credentials, to delete them.</p></li>
+</ul>
+<p>When <code class="docutils literal notranslate"><span class="pre">ou</span></code> is unset, delegate them on the domain’s default container for computers, <code class="docutils literal notranslate"><span class="pre">CN=Computers</span></code> unless the domain
+has redirected it.
+Do not use a domain admin (<a class="reference internal" href="../explanation/identity.html#the-join-account"><span class="std std-ref">why</span></a>).
+Clusters that share one join account but have their computer accounts in different organizational units need the
+delegation on each of those organizational units.
+Keep the password in a vault, as <a class="reference internal" href="store-secrets.html"><span class="std std-doc">Store secrets</span></a> shows.
+If you rotate it, update the vaulted <code class="docutils literal notranslate"><span class="pre">join_password</span></code> too, since a later join and every leave with credentials use it,
+including the leave in an edge rebuild’s predestroy phase.</p>
+</li>
 </ul>
 </section>
 <section id="join-the-domain">
@@ -307,6 +322,43 @@ Outside the baseline, run <a class="reference internal" href="../collections/qum
 without <code class="docutils literal notranslate"><span class="pre">qumulo_ad</span></code>.</p></li>
 </ul>
 </section>
+<section id="if-the-answer-to-the-join-the-change-or-the-leave-was-lost">
+<h3>If the answer to the join, the change or the leave was lost<a class="headerlink" href="#if-the-answer-to-the-join-the-change-or-the-leave-was-lost" title="Link to this heading"></a></h3>
+<p>When the connection was lost after the request was sent, or a gateway answered it with HTTP 502 or 504, the module
+does not send it again.
+With <code class="docutils literal notranslate"><span class="pre">wait</span></code>, which is the default, it waits for the cluster’s AD operation to end, and the task fails with
+<code class="docutils literal notranslate"><span class="pre">changed:</span> <span class="pre">true</span></code> and <code class="docutils literal notranslate"><span class="pre">maybe_applied:</span> <span class="pre">true</span></code> when the read of the operation or of the membership after it fails, or the
+wait runs out.
+The message starts with the lost request’s, and goes on <code class="docutils literal notranslate"><span class="pre">reading</span> <span class="pre">back</span> <span class="pre">failed:</span></code> with the read’s error and
+<code class="docutils literal notranslate"><span class="pre">;</span> <span class="pre">run</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">again</span> <span class="pre">once</span> <span class="pre">the</span> <span class="pre">cluster</span> <span class="pre">answers</span></code>, or <code class="docutils literal notranslate"><span class="pre">&lt;operation&gt;</span> <span class="pre">is</span> <span class="pre">still</span> <span class="pre">&lt;state&gt;</span> <span class="pre">after</span> <span class="pre">&lt;n&gt;s</span></code>.
+With <code class="docutils literal notranslate"><span class="pre">wait:</span> <span class="pre">false</span></code>, a lost answer fails at once with <code class="docutils literal notranslate"><span class="pre">maybe_applied:</span> <span class="pre">true</span></code>.
+With <code class="docutils literal notranslate"><span class="pre">wait</span></code>, the module also compares the AD monitor’s <code class="docutils literal notranslate"><span class="pre">last_action_time</span></code>, <code class="docutils literal notranslate"><span class="pre">status</span></code> and <code class="docutils literal notranslate"><span class="pre">domain</span></code> with the read it made
+before the request, and reads the monitor once more after a poll interval when none changed.
+When none changed, the request may not have reached the cluster, and the task fails with <code class="docutils literal notranslate"><span class="pre">changed:</span> <span class="pre">true</span></code> and
+<code class="docutils literal notranslate"><span class="pre">maybe_applied:</span> <span class="pre">true</span></code>; so does a join or a change that the monitor shows failed after the request
+(<a class="reference internal" href="../explanation/state-management.html#maybe-applied"><span class="std std-ref">Maybe applied</span></a> says why).
+When the operation ran and did not fail, the module compares the membership it reads after the wait with what the task
+declared, and fails with <code class="docutils literal notranslate"><span class="pre">reading</span> <span class="pre">back</span> <span class="pre">did</span> <span class="pre">not</span> <span class="pre">confirm</span> <span class="pre">it</span></code>, <code class="docutils literal notranslate"><span class="pre">maybe_applied:</span> <span class="pre">true</span></code>, and <code class="docutils literal notranslate"><span class="pre">expected</span></code> and <code class="docutils literal notranslate"><span class="pre">observed</span></code> when
+the read does not show it.
+A leave warns that the computer account could not be deleted only when an operation ended after the read before the
+leave.
+A new <code class="docutils literal notranslate"><span class="pre">last_action_time</span></code> can also come from another client’s join, change or leave, a cancel, or a dismissal of the AD
+error, so the module takes it for this task’s operation only when the read after it shows what the task declared.
+A request still on its way when the monitor is last read may yet run after the task fails.
+With <code class="docutils literal notranslate"><span class="pre">wait</span></code>, the returned <code class="docutils literal notranslate"><span class="pre">ad_domain</span></code> is the membership read after the wait, so it shows whether the leave or the change
+took effect.
+<a class="reference internal" href="../reference/troubleshooting.html#a-change-that-may-or-may-not-have-been-applied"><span class="std std-ref">Troubleshooting</span></a> lists the messages.</p>
+<ol class="arabic simple">
+<li><p>Read the membership, as <a class="reference internal" href="#join-the-domain">Join the domain</a> does, once the cluster answers again.</p></li>
+<li><p>Run the baseline, or the task, again.
+It waits for an operation that is still running, then reads the membership and sends only what the cluster still
+lacks, so it sends nothing when the request took.</p></li>
+</ol>
+<p>When the cluster answered the request and a read after it failed, the message ends with <code class="docutils literal notranslate"><span class="pre">this</span> <span class="pre">task</span> <span class="pre">had</span> <span class="pre">already</span> <span class="pre">asked</span> <span class="pre">the</span> <span class="pre">cluster</span> <span class="pre">to</span> <span class="pre">join</span> <span class="pre">&lt;domain&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">to</span> <span class="pre">change</span> <span class="pre">the</span> <span class="pre">settings</span> <span class="pre">of</span> <span class="pre">&lt;domain&gt;</span></code> or <code class="docutils literal notranslate"><span class="pre">to</span> <span class="pre">leave</span> <span class="pre">&lt;domain&gt;</span></code>, and the result has
+<code class="docutils literal notranslate"><span class="pre">changed:</span> <span class="pre">true</span></code> without <code class="docutils literal notranslate"><span class="pre">maybe_applied</span></code>.
+Run the task again once the cluster answers.
+<a class="reference internal" href="../reference/troubleshooting.html#a-failure-after-a-write-that-took-effect"><span class="std std-ref">Troubleshooting</span></a> lists the message.</p>
+</section>
 </section>
 <section id="change-the-join-in-place">
 <h2>Change the join in place<a class="headerlink" href="#change-the-join-in-place" title="Link to this heading"></a></h2>
@@ -323,7 +375,7 @@ These keys change on a joined cluster without credentials:
 </pre></div>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">domain_netbios</span></code>, <code class="docutils literal notranslate"><span class="pre">ou</span></code> and <code class="docutils literal notranslate"><span class="pre">domain</span></code> are set only by a join.
-A different value for any of them on a joined cluster fails the task.
+A different value for any of them on a joined cluster fails the task, but an empty <code class="docutils literal notranslate"><span class="pre">domain_netbios</span></code> matches any name.
 Leave the domain and join again (<a class="reference internal" href="#rejoin-active-directory">Rejoin Active Directory</a>;
 <a class="reference internal" href="../explanation/identity.html#settings-only-a-join-can-set"><span class="std std-ref">why</span></a>).</p>
 <p>If the result’s notes say the domain controllers were not compared (<a class="reference internal" href="../reference/gaps.html"><span class="std std-doc">G-AD-DCS</span></a>), they were not
@@ -336,8 +388,9 @@ To set them, leave and join again (<a class="reference internal" href="#rejoin-a
 <p>Do this to move the cluster to another domain, to change <code class="docutils literal notranslate"><span class="pre">domain_netbios</span></code> or <code class="docutils literal notranslate"><span class="pre">ou</span></code>, or to rename a joined cluster.
 The baseline never leaves a domain, so you leave with a task of your own and then let the baseline join again.</p>
 <ol class="arabic">
-<li><p>Write the play that leaves, under the collection’s play header.
-With <code class="docutils literal notranslate"><span class="pre">join_user</span></code> and <code class="docutils literal notranslate"><span class="pre">join_password</span></code> the leave deletes the computer account.
+<li><p>Write the play that leaves, with the <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> header from
+<a class="reference internal" href="set-up-inventory.html#check-the-connection"><span class="std std-ref">Set up an inventory for your clusters</span></a>.
+With <code class="docutils literal notranslate"><span class="pre">join_user</span></code> and <code class="docutils literal notranslate"><span class="pre">join_password</span></code>, neither empty nor null, the leave deletes the computer account.
 Without them it leaves the account in Active Directory and warns, so a cluster joined without credentials can use the
 same play.</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># leave-domain.yml</span>
@@ -352,7 +405,7 @@ same play.</p>
 <span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(omit)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Leave the domain, deleting the computer account when the credentials are given</span>
@@ -363,7 +416,6 @@ same play.</p>
 <span class="w">        </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
 </pre></div>
 </div>
-<p>The header is the one <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/playbooks/baseline.yml">playbooks/baseline.yml</a> carries; a play of your own copies it.</p>
 </li>
 <li><p>Leave.
 Run the leave play before you edit the inventory, because it reads the domain from <code class="docutils literal notranslate"><span class="pre">qumulo_ad</span></code>.</p>
@@ -531,14 +583,15 @@ again under the same name.
 The leave deletes the old computer account, so grant the new account the group memberships and delegations the old one
 had, in Active Directory.
 Without credentials the leave keeps the computer account, and the replay refuses to join under the old name unless a
-predestroy record shows the old edge left with credentials, or you set <code class="docutils literal notranslate"><span class="pre">edge_rebuild_old_edge_destroyed:</span> <span class="pre">true</span></code> to say
+predestroy record shows the old edge left with credentials, or you pass <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">edge_rebuild_old_edge_destroyed=true</span></code> to say
 the old edge is gone (<a class="reference internal" href="edge-rebuild.html#if-the-old-edge-was-lost"><span class="std std-ref">Rebuild an unprotected edge</span></a>).</p>
 </section>
 <section id="see-also">
 <h2>See also<a class="headerlink" href="#see-also" title="Link to this heading"></a></h2>
 <ul class="simple">
 <li><p><a class="reference internal" href="../explanation/identity.html"><span class="std std-doc">Identity and Active Directory</span></a>: why the name is the computer account, what a join
-sets, what the collection cannot see, and why mappings and SAML follow the join.</p></li>
+sets, what the collection cannot see, why the join account should hold only the rights a join and a leave need, and
+why mappings and SAML follow the join.</p></li>
 <li><p><a class="reference internal" href="../reference/variables.html#active-directory"><span class="std std-ref">Inventory variables</span></a>: <code class="docutils literal notranslate"><span class="pre">qumulo_ad</span></code>;
 <a class="reference internal" href="../reference/variables.html#mappings-home-directories-and-saml"><span class="std std-ref">mappings, home directories and SAML</span></a>.</p></li>
 <li><p><a class="reference internal" href="../reference/troubleshooting.html#the-inventory-and-the-cluster-disagree"><span class="std std-ref">Troubleshooting</span></a>: the Active Directory

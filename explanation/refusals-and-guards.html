@@ -159,6 +159,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -284,8 +285,7 @@ formation does not create. A clone must never claim to be another cluster. A nam
 account in the domain, so a reused name would collide with another cluster’s account. A target that holds a local
 user other than <code class="docutils literal notranslate"><span class="pre">admin</span></code> and <code class="docutils literal notranslate"><span class="pre">guest</span></code>, a domain join, a share or export other than the factory ones, or an S3 bucket or
 key is a cluster already in use, not a fresh one.</p></li>
-<li><p>Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants through it on those releases, and a later Qumulo Core release may change it.
-<a class="reference internal" href="../collections/qumulo/cluster/tenant_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">tenant</span></code></span></a> and <code class="docutils literal notranslate"><span class="pre">network_config</span></code> apply the continuity rule, and step 2 of the baseline
+<li><p><a class="reference internal" href="../collections/qumulo/cluster/tenant_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">tenant</span></code></span></a> and <code class="docutils literal notranslate"><span class="pre">network_config</span></code> apply the continuity rule, and step 2 of the baseline
 applies it to every judged write of the run before the first write: a tenant create, a change of a REST or web UI
 switch, a delete, or a network write that would leave the network the play connects on in no tenant that serves REST,
 or leave no tenant. The rule is a guard because a write that breaks it cuts off the controller that made it, and the
@@ -308,13 +308,19 @@ loss. A consent is an option of the module that refused, so its name says what i
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">allow_management_disruption</span></code> accepts a change that would cut the play off from the cluster.
 <a class="reference internal" href="../collections/qumulo/cluster/network_config_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">network_config</span></code></span></a> refuses a network document that drops the address in
-<code class="docutils literal notranslate"><span class="pre">api_host</span></code> from the static or floating ranges. <a class="reference internal" href="../collections/qumulo/cluster/ssl_certificate_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">ssl_certificate</span></code></span></a> refuses a
-chain that would not verify against <code class="docutils literal notranslate"><span class="pre">ca_path</span></code> for <code class="docutils literal notranslate"><span class="pre">api_host</span></code> when <code class="docutils literal notranslate"><span class="pre">validate_certs</span></code> is true. It checks by serving the
-new chain to itself before installing it. <a class="reference internal" href="../collections/qumulo/cluster/local_user_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">local_user</span></code></span></a> refuses a password
-change for the user the task connects as. In each case later tasks must connect differently, so each tells the play
-how to go on: <code class="docutils literal notranslate"><span class="pre">network_config</span></code> needs <code class="docutils literal notranslate"><span class="pre">api_host_after</span></code>; after <code class="docutils literal notranslate"><span class="pre">ssl_certificate</span></code>, later tasks set <code class="docutils literal notranslate"><span class="pre">ca_path</span></code> to the new
-chain’s authority, which the baseline does from <code class="docutils literal notranslate"><span class="pre">qumulo_ssl.ca_path_after</span></code>; and <code class="docutils literal notranslate"><span class="pre">local_user</span></code> returns
-<code class="docutils literal notranslate"><span class="pre">connection_password_changed:</span> <span class="pre">true</span></code> so that the play switches to the new password.
+<code class="docutils literal notranslate"><span class="pre">api_host</span></code>, an IP address, from the static or floating ranges. The flag does not lift two refusals beside it: of a
+document that drops any address of a name in <code class="docutils literal notranslate"><span class="pre">api_host</span></code> while <code class="docutils literal notranslate"><span class="pre">api_host_after</span></code> is unset, and of one that drops an
+address of <code class="docutils literal notranslate"><span class="pre">api_host_after</span></code>, where the module reads its write back.
+<a class="reference internal" href="../collections/qumulo/cluster/ssl_certificate_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">ssl_certificate</span></code></span></a> refuses a chain that would not verify against <code class="docutils literal notranslate"><span class="pre">ca_path</span></code>
+for <code class="docutils literal notranslate"><span class="pre">api_host</span></code> when <code class="docutils literal notranslate"><span class="pre">validate_certs</span></code> is true. It checks by serving the new chain to itself before installing it.
+<a class="reference internal" href="../collections/qumulo/cluster/local_user_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">local_user</span></code></span></a> refuses a password
+change for, or the delete of, the user the task connects as. In each case later tasks must connect differently, so
+each tells the play how to go on: <code class="docutils literal notranslate"><span class="pre">network_config</span></code> needs <code class="docutils literal notranslate"><span class="pre">api_host_after</span></code>; after <code class="docutils literal notranslate"><span class="pre">ssl_certificate</span></code>, later tasks set
+<code class="docutils literal notranslate"><span class="pre">ca_path</span></code> to the new chain’s authority, which the baseline does from <code class="docutils literal notranslate"><span class="pre">qumulo_ssl.ca_path_after</span></code>; and <code class="docutils literal notranslate"><span class="pre">local_user</span></code>
+returns <code class="docutils literal notranslate"><span class="pre">connection_password_changed:</span> <span class="pre">true</span></code> after a password change so that the play switches to the new password.
+A delete has nothing to hand over, so later tasks connect as another user, as the refusal says; the baseline, whose
+later tasks need that connection, refuses the delete of the user it connects as whatever
+<code class="docutils literal notranslate"><span class="pre">qumulo_allow_management_disruption</span></code> says.
 <a class="reference internal" href="../collections/qumulo/cluster/access_token_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">access_token</span></code></span></a> refuses to remove, disable or expire the token the task
 connects with, and, when it removed that token, reports <code class="docutils literal notranslate"><span class="pre">connection_token_changed</span></code> so that later tasks connect with a
 password or with the new token’s <code class="docutils literal notranslate"><span class="pre">bearer_token</span></code>. <a class="reference internal" href="../collections/qumulo/cluster/role_member_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">role_member</span></code></span></a> refuses to
@@ -324,7 +330,8 @@ only a direct assignment of that user, not one through a group.</p></li>
 baseline, accepts a tenant or network write that the continuity rule would refuse, and skips the rule for the whole
 run. It does not lift the refusals that the cluster itself would make, the cloud refusal, the second tenant while a
 tenant holds a backend network, the delete of a tenant that holds a network, share or export, or a write that would
-leave no tenant.</p></li>
+leave no tenant. A rebuild’s preflight does not let a cut through on an edge that forms host-managed again (<a class="reference internal" href="rebuilds.html#step-2-on-the-edge-the-pass-leaves"><span class="std std-ref">Step 2 on
+the edge the pass leaves</span></a>).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">allow_admin_password_change</span></code> accepts a change to the password of <code class="docutils literal notranslate"><span class="pre">admin</span></code>. The server also applies it to the operating
 system’s console and SSH password of every node (G-ADMIN-OS), which is a larger change than one cluster user’s
 password. <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/playbooks/admin_password_rotate.yml"><code class="docutils literal notranslate"><span class="pre">playbooks/admin_password_rotate.yml</span></code></a> sets it for the run that
@@ -332,7 +339,25 @@ rotates the password.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> accepts a delete that discards writes. A DISCONNECTED portal cannot be drained, so deleting it
 discards the spoke writes the hub has not received, and on the hub a delete that is not forced never finishes.
 <a class="reference internal" href="../collections/qumulo/cluster/portal_hub_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">portal_hub</span></code></span></a> and <a class="reference internal" href="../collections/qumulo/cluster/portal_spoke_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">portal_spoke</span></code></span></a>
-therefore fail before any request that changes the cluster until the operator accepts the loss.
+therefore fail before any request that changes the cluster until the operator accepts the loss. Below Qumulo Core
+7.10.3 <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> takes a DEGRADED hub portal as a spoke the hub cannot reach. Qumulo Core 7.10.0.3 has no
+DISCONNECTED status and reads a spoke it cannot reach DEGRADED, as it reads a reachable spoke in trouble, so there
+whether the spoke is lost is not known. A Qumulo Core 7.10.0.3 hub also reads a record DEGRADED for a few seconds
+after a forced delete of a reachable spoke’s portal, so below 7.10.3 <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code>, without <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> and with
+<code class="docutils literal notranslate"><span class="pre">wait</span></code>, first waits while the record reads DEGRADED: 60 seconds at most (<code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> if that is shorter) for a
+record that is not DELETING, and <code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> for a DELETING one, counting only polls that read the record. If
+it still reads DEGRADED, the module refuses it the same way and says that whether the spoke is lost is not known.
+Without <code class="docutils literal notranslate"><span class="pre">wait</span></code>, or in check mode, it refuses at once.
+A paused or suspended portal loses nothing to the forced delete, since the pause or the suspension drained the spoke
+into the hub. Each side reads such a portal DISCONNECTED for a few seconds as the pause starts and as it settles, so
+both modules, without <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> and with <code class="docutils literal notranslate"><span class="pre">wait</span></code>, first wait for a portal that reads paused or suspended to
+stop reading DISCONNECTED, up to 60 seconds of polls that read the record (<code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> if that is shorter), and up to
+<code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> for a record that is DELETING, as the hub’s record reads after the spoke’s delete. If it still reads
+DISCONNECTED, they refuse it, saying that the other side may be lost and that a forced delete loses no spoke writes.
+Without <code class="docutils literal notranslate"><span class="pre">wait</span></code>, or in check mode, they refuse at once. The wait keys on the type the portal reads: a portal still
+PAUSING or SUSPENDING from read-write reads <code class="docutils literal notranslate"><span class="pre">read_only</span></code> within seconds of the change while the link is up, and
+<code class="docutils literal notranslate"><span class="pre">read_write</span></code> with it down, so one that reads DISCONNECTED is refused at once, as any DISCONNECTED portal is. A settled
+suspended hub record reads INACTIVE, not DISCONNECTED, so it does not produce this refusal.
 <a class="reference internal" href="../collections/qumulo/cluster/file_acl_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">file_acl</span></code></span></a> uses the same name for a path inside a spoke root: the spoke passes
 the write through to the hub, so it replaces the hub’s ACL, which the hub’s own inventory may declare, and the two
 would then undo each other. Declaring the ACL on the hub is the better answer where it is possible. The same name
@@ -343,9 +368,11 @@ baseline therefore refuses the run, before it writes anything, when a declared <
 the edge rebuild refuses it before the predestroy changes anything, in either form of the rebuild. With the flag, the
 baseline’s step 20 applies the policy without the key and lists it in <code class="docutils literal notranslate"><span class="pre">cluster_baseline_policy_lock_key_hand_offs</span></code>.
 The loss it accepts is that the policy’s snapshots are not locked until a later run sets the key: the key goes on once
-it is registered with <code class="docutils literal notranslate"><span class="pre">security_key</span></code> and the baseline runs again. The roles set the flag <code class="docutils literal notranslate"><span class="pre">false</span></code> in their vars, which
-outrank group_vars and host_vars, so a value in the inventory has no effect: give it with <code class="docutils literal notranslate"><span class="pre">-e</span></code>, for the run that needs
-it. The edge rebuild’s report lists each such policy.</p></li>
+it is registered with <code class="docutils literal notranslate"><span class="pre">security_key</span></code> and the baseline runs again. <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> and <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> set the flag
+<code class="docutils literal notranslate"><span class="pre">false</span></code> in their vars, which outrank group_vars and host_vars, so a value in the inventory has no effect: give it with
+<code class="docutils literal notranslate"><span class="pre">-e</span></code>, for the run that needs it. <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> and <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> also refuse, at their start, a run whose
+inventory gives it, as the paragraphs after this list say. The edge rebuild’s
+report lists each such policy.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">allow_decrease</span></code> accepts lowering the capacity clamp. Lowering the clamp never shrinks the capacity already
 provisioned (G-CLAMP-SHRINK), so it cannot do what it looks like. <a class="reference internal" href="../collections/qumulo/cluster/capacity_clamp_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">capacity_clamp</span></code></span></a>
 refuses it, and even with the flag the cluster only stops provisioning more. To make an edge’s cache smaller, rebuild
@@ -361,11 +388,42 @@ directory that already holds entries, and that the first job deletes whatever th
 <p>How long a consent lasts depends on what it names. A run-level flag, such as <code class="docutils literal notranslate"><span class="pre">qumulo_allow_management_disruption</span></code> in
 the baseline or <code class="docutils literal notranslate"><span class="pre">edge_rebuild_allow_data_loss</span></code> in a rebuild, applies to whatever that run meets. Left in the inventory
 it would apply to the next run as well, which may hold a different change that the operator never looked at, so it goes
-to the run that needs it with <code class="docutils literal notranslate"><span class="pre">-e</span></code>. An item-level consent names one object and stays with it while the decision stands:
-<code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> on a <code class="docutils literal notranslate"><span class="pre">qumulo_file_acls</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_s3_buckets</span></code> entry, or <code class="docutils literal notranslate"><span class="pre">allow_non_empty_target</span></code> on a replication
-entry. <code class="docutils literal notranslate"><span class="pre">allow_admin_password_change</span></code> comes out of the inventory afterwards because it accepts one change, not a
-standing state. <a class="reference internal" href="../how-to/pipeline.html"><span class="std std-doc">Run the playbooks from a pipeline</span></a> shows how a pipeline passes a run-level
-consent to a single job.</p>
+to the run that needs it with <code class="docutils literal notranslate"><span class="pre">-e</span></code>.</p>
+<p>Some roles enforce that. <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_cache_resize</span></code>, <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code>, <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> and
+<code class="docutils literal notranslate"><span class="pre">replication_failover</span></code> set their consents in their own vars, which outrank group_vars and host_vars, so a value there
+has no effect. Anything a playbook sets closer to the role or during the run, such as <code class="docutils literal notranslate"><span class="pre">-e</span></code>, outranks them, so the
+consent still goes to the one run that gives it. <a class="reference internal" href="../reference/variables.html#run-level-variables"><span class="std std-ref">Run-level variables</span></a>
+lists which variables <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_cache_resize</span></code>, <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code>, <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> and
+<code class="docutils literal notranslate"><span class="pre">replication_failover</span></code> set.</p>
+<p>Limit a run that gives a consent with <code class="docutils literal notranslate"><span class="pre">-e</span></code> to the edge or cluster the consent is for (<code class="docutils literal notranslate"><span class="pre">-l</span></code>), or a consent reaches every
+host the play runs (<a class="reference internal" href="../reference/variables.html#precedence"><span class="std std-ref">Precedence</span></a>).</p>
+<p>Most of the roles that set their own consents also refuse, at their start, before they change anything, a run whose
+inventory gives one of theirs (<a class="reference internal" href="../reference/variables.html#run-level-variables"><span class="std std-ref">Run-level variables</span></a> says which, and
+which playbooks and settings the check covers or leaves out); the baseline does it before its guard reads the cluster,
+so an inventory that gives one is refused even when no cluster answers. An ignored value would otherwise pass
+unnoticed, and an operator who left a consent there would believe it still lifted the refusal. The playbooks hold the
+flags that belong to one run the same way. One start check, a task file of <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code>, serves all of them, and
+the same section says what a playbook of your own that includes <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code> with <code class="docutils literal notranslate"><span class="pre">tasks_from</span></code> a later task file
+gets. The refusal does not depend on what the run gives. An inventory value beside an <code class="docutils literal notranslate"><span class="pre">-e</span></code> of the same
+name would be neither used nor refused if the check read the variable as the run sees it, and it would stay in the
+inventory for the next run that gave no <code class="docutils literal notranslate"><span class="pre">-e</span></code>. So the check reads the inventory’s own value, apart from <code class="docutils literal notranslate"><span class="pre">-e</span></code>
+(<a class="reference internal" href="../collections/qumulo/cluster/stored_vars_filter.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">stored_vars</span></code></span></a>), and refuses it even when <code class="docutils literal notranslate"><span class="pre">-e</span></code> gives the same.
+<code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code> is the one of the baseline’s that its vars hold null, as the vars of the second pass’s
+license, restore and report plays do, because those plays read it at play level, where role vars do not reach, and the
+two reads must agree. So of those and <code class="docutils literal notranslate"><span class="pre">-e</span></code>, only <code class="docutils literal notranslate"><span class="pre">-e</span></code> gives a release: a value in a play’s <code class="docutils literal notranslate"><span class="pre">vars</span></code> or <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, or in
+the inventory, has no effect. The baseline refuses it from the inventory, and so does the second pass in each edge’s
+license play. The play of <code class="docutils literal notranslate"><span class="pre">replication_restore.yml</span></code> holds it null too, since the restore takes no release, and its
+start check refuses one the inventory gives; a non-empty release given to it with <code class="docutils literal notranslate"><span class="pre">-e</span></code> still refuses the run, since
+the restore reads it as a run that carries one. An empty list or an empty string, given with <code class="docutils literal notranslate"><span class="pre">-e</span></code> or stored, is no
+release: the baseline, the second pass and <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code>’s restore read it so. <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> and
+<code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> do not refuse: the baseline includes both, and a rebuild’s drain <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code>, partway through
+their runs, and a refusal at that point would stop a run that has already written, so the decommission of
+<code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> refuses as if the consent were unset, and <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> refuses a release as if none were given.</p>
+<p>An item-level consent names one object and stays with it while the decision stands: <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> on a
+<code class="docutils literal notranslate"><span class="pre">qumulo_file_acls</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_s3_buckets</span></code> entry, or <code class="docutils literal notranslate"><span class="pre">allow_non_empty_target</span></code> on a replication entry.
+<code class="docutils literal notranslate"><span class="pre">allow_admin_password_change</span></code> comes out of the inventory afterwards because it accepts one change, not a standing
+state. <a class="reference internal" href="../how-to/pipeline.html"><span class="std std-doc">Run the playbooks from a pipeline</span></a> shows how a pipeline passes a run-level consent to a
+single job.</p>
 </section>
 <section id="a-declaration">
 <h3>A declaration<a class="headerlink" href="#a-declaration" title="Link to this heading"></a></h3>
@@ -378,7 +436,7 @@ so it waits until <code class="docutils literal notranslate"><span class="pre">-
 inventory has to say which one applies: remove the variables, or take the area off <code class="docutils literal notranslate"><span class="pre">qumulo_terraform_owned_areas</span></code>.
 <a class="reference internal" href="terraform-ownership.html"><span class="std std-doc">Terraform ownership</span></a> explains who owns what. For the areas that can be handed back,
 <code class="docutils literal notranslate"><span class="pre">qumulo_take_over_from_terraform</span></code> is the declaration.</p>
-<p>The continuity rule, which Qumulo’s preview multitenancy REST API makes necessary, asks for two more declarations, because only the operator knows what lies between the play and the
+<p>The continuity rule asks for two more declarations, because only the operator knows what lies between the play and the
 cluster. <code class="docutils literal notranslate"><span class="pre">qumulo_management_network</span></code> names the network a play behind NAT or a load balancer reaches the cluster on, and
 <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_port</span></code> the port the cluster listens on for a play whose port a balancer or tunnel maps. Without them the
 collection refuses a write it cannot judge, and the message names the variable to set; a play at port 443 with no
@@ -419,14 +477,27 @@ account’s password, which cuts a live old edge off from the domain. In a rebui
 with the join credentials stands in for the record, and the check comes before the drain.</p></li>
 <li><p>The hub’s record of the old UUID is deleted before the edge forms, so that a refusal leaves the node UNCONFIGURED
 and the replay can run again. A PENDING record holds no writes and goes at once, and so does a DELETING one whose
-predestroy record shows the portal was drained. A DISCONNECTED one needs <code class="docutils literal notranslate"><span class="pre">edge_rebuild_allow_data_loss</span></code>. One the
-hub still reaches means the old edge is up, and the replay stops.</p></li>
+predestroy record shows the portal was drained, and so does an ACCEPTED one that is paused or suspended, since the
+pause or the suspension drained the old edge into the hub. A DISCONNECTED one needs <code class="docutils literal notranslate"><span class="pre">edge_rebuild_allow_data_loss</span></code>, and so does a
+DEGRADED one on a hub below Qumulo Core 7.10.3, where the collection takes DEGRADED as an edge the hub cannot reach.
+Qumulo Core 7.10.0.3 has no DISCONNECTED status and reads an old edge DEGRADED both when it cannot reach it and when
+it reaches it in trouble; there the flag and the reader’s check that the old edge is gone are the only guards. Any
+other accepted record, such as an ACTIVE one, means the hub still reaches the old edge, so it is up, and the replay
+stops. A suspended record is the exception: it reads ACCEPTED, suspended and INACTIVE whether the old edge is up or
+down, so the replay deletes it whatever its status and says that it cannot tell a lost old edge from a live one, and
+the check that the old edge is gone is the reader’s.</p></li>
 <li><p>The replay refuses an edge whose UUID is the one the inventory names as the old edge. Once <code class="docutils literal notranslate"><span class="pre">host_vars</span></code> holds the new
 UUID, a replay would retire the new edge in Nexus and report it as replaced. <code class="docutils literal notranslate"><span class="pre">playbooks/baseline.yml</span></code> finishes such
 an edge.</p></li>
 <li><p>The replay takes neither <code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code> nor <code class="docutils literal notranslate"><span class="pre">qumulo_replication_restore</span></code>, because both belong to later
 runs. After the edge forms, its source directories are new and empty, and a relationship whose replica may be the only
-copy of their data is held and reported, not overwritten.</p></li>
+copy of their data is held and reported, not overwritten. <code class="docutils literal notranslate"><span class="pre">edge_cache_resize</span></code> makes the same refusal on its rebuild
+route, once it has read the edge and before the rebuild starts, so that it ends that edge’s run and not the
+playbook’s for every later edge.</p></li>
+<li><p>A rebuild takes no <code class="docutils literal notranslate"><span class="pre">portal_pair_state</span></code> given with <code class="docutils literal notranslate"><span class="pre">-e</span></code>, <code class="docutils literal notranslate"><span class="pre">absent</span></code> included. It would outrank the <code class="docutils literal notranslate"><span class="pre">absent</span></code> that the
+drain passes <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> and the <code class="docutils literal notranslate"><span class="pre">present</span></code> that the replay’s step 16 passes it, so the drain would pair the edge
+where it should drain and delete the portal, or step 16 would decommission where it should pair the new edge. An
+inventory value or a <code class="docutils literal notranslate"><span class="pre">set_fact</span></code> reaches neither step, so a rebuild passes it.</p></li>
 </ul>
 <p>The <a class="reference internal" href="../collections/qumulo/cluster/edge_rebuild_role.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code></span></a> role carries these checks. <a class="reference internal" href="rebuilds.html"><span class="std std-doc">Rebuilds</span></a> explains what a
 formation takes with it.</p>

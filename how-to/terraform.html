@@ -167,6 +167,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -349,7 +350,7 @@ The hosts are REST endpoints and have no <code class="docutils literal notransla
 </tr>
 </tbody>
 </table>
-<ul class="simple">
+<ul>
 <li><p>A root that uses one store sets <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> to that one lookup.</p></li>
 <li><p>For <code class="docutils literal notranslate"><span class="pre">hashicorp_vault</span></code>, the secret holds a map; <code class="docutils literal notranslate"><span class="pre">.secret.password</span></code> reads its <code class="docutils literal notranslate"><span class="pre">password</span></code> field, so change it to the
 field your root writes.
@@ -359,11 +360,44 @@ Read its <code class="docutils literal notranslate"><span class="pre">password</
 <li><p>Which type the output names depends on where the root keeps the password: the legacy CNQ modules use AWS Secrets
 Manager, Azure Key Vault or GCP Secret Manager, and the provider uses Azure Key Vault on Azure.
 Elsewhere the provider takes the password as an argument and the root decides.</p></li>
+<li><p>Before ansible-core 2.21, <code class="docutils literal notranslate"><span class="pre">ansible-galaxy</span></code> installs the newest release of each of these collections whatever
+ansible-core it needs, so on a controller running 2.16 to 2.20 name a release that declares your ansible-core.
+The table is for 2.16. Each lookup above is in the newest release listed for its collection:</p>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Collection</p></th>
+<th class="head"><p>Releases that declare 2.16</p></th>
+<th class="head"><p>Releases that do not</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">amazon.aws</span></code></p></td>
+<td><p>10.3.0 to 10.3.2; 10.3.2 is the newest that runs on 2.16</p></td>
+<td><p>10.0.0 to 10.2.0 and every 11.x need 2.17, and 12.x needs 2.18</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">azure.azcollection</span></code></p></td>
+<td><p>Every release from 3.12.0 to 4.3.0, the newest checked</p></td>
+<td><p>None from 3.12.0 on; earlier releases were not checked</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">google.cloud</span></code></p></td>
+<td><p>Every release checked but 1.10.1, the newest being 1.16.0</p></td>
+<td><p>1.10.1, which needs 2.17</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">community.hashi_vault</span></code></p></td>
+<td><p>6.2.1, the newest on 2.16 (it declares 2.14)</p></td>
+<td><p>7.0.0 and 7.1.0 need 2.17</p></td>
+</tr>
+</tbody>
+</table>
+<p>For example, for the AWS and Vault lookups:
+<code class="docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">'amazon.aws:&gt;=10.3.0,&lt;10.4.0'</span> <span class="pre">'community.hashi_vault:&gt;=6.2.1,&lt;7.0.0'</span></code>.
+On ansible-core 2.17 name an <code class="docutils literal notranslate"><span class="pre">amazon.aws</span></code> release below 12.0.0; on 2.18 and later the newest releases install.</p>
+</li>
 </ul>
 </li>
 <li><p>If the store throttles, read each password once.
-The play header of the collection’s playbooks, such as <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/playbooks/baseline.yml"><code class="docutils literal notranslate"><span class="pre">baseline.yml</span></code></a>, passes
-<code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> to every module through <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code>, so the lookup runs once for each task on each host.
+The collection’s playbooks read <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> again for each task that talks to a cluster, so the lookup runs
+once for each such task on each host.
 A baseline run makes dozens of requests to the store, and a store that throttles, as SSM’s <code class="docutils literal notranslate"><span class="pre">GetParameter</span></code> does, can
 fail a large run.
 Either export the passwords into the environment before the run and use the <code class="docutils literal notranslate"><span class="pre">env</span></code> type, or wrap the playbook in

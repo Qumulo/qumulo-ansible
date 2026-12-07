@@ -158,6 +158,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -215,7 +216,7 @@ The collection does not manage the KMS key store itself, its host or its certifi
 <p>This section is for a cluster with its own key store.
 With a KMS key store, use <a class="reference internal" href="#rotate-a-kms-key">Rotate a KMS key</a> instead.</p>
 <p>Save this play as <code class="docutils literal notranslate"><span class="pre">rotate-key.yml</span></code> in the project directory.
-The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block is the header every playbook of the collection starts with
+The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block hands the inventory’s connection variables to each module
 (<a class="reference internal" href="set-up-inventory.html#check-the-connection"><span class="std std-ref">Check the connection</span></a> shows it).</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># rotate-key.yml</span>
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Rotate the encryption key</span>
@@ -229,7 +230,7 @@ The <code class="docutils literal notranslate"><span class="pre">module_defaults
 <span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(omit)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Rotate the encryption key when it is older than 90 days</span>
@@ -323,15 +324,15 @@ from the configuration.</p>
 <section id="if-a-run-stops">
 <h2>If a run stops<a class="headerlink" href="#if-a-run-stops" title="Link to this heading"></a></h2>
 <p>The module never sends a rotation twice.
-When the connection is lost after the module sent it, the module reads the key store again.
+When the connection is lost after the module sent it, or a gateway answers it with HTTP 502 or 504, the module reads the key store again.
 If the key store shows the rotation, the task succeeds and <code class="docutils literal notranslate"><span class="pre">notes</span></code> says it was confirmed by reading back.
-If it does not, the task fails with <code class="docutils literal notranslate"><span class="pre">maybe_applied:</span> <span class="pre">true</span></code>.</p>
+If it does not, or the read fails, the task fails with <code class="docutils literal notranslate"><span class="pre">maybe_applied:</span> <span class="pre">true</span></code>.</p>
 <p>Run the check again and read what it says.
 If the key is still due, run the play again.
 <a class="reference internal" href="respond-to-a-refusal.html#a-run-that-stopped-in-the-middle"><span class="std std-ref">A run that stopped in the middle</span></a> says what to do with
 <code class="docutils literal notranslate"><span class="pre">maybe_applied</span></code>, and <a class="reference internal" href="../explanation/state-management.html#maybe-applied"><span class="std std-ref">why</span></a> the module never resends.</p>
-<p>If the cluster accepts the rotation but the key store still shows the old rotation time (or the old key), the task fails
-with <code class="docutils literal notranslate"><span class="pre">changed:</span> <span class="pre">true</span></code>.
+<p>If the cluster accepts the rotation but the key store still shows the old rotation time (or the old key), or the read of
+the key store after the rotation fails, the task fails with <code class="docutils literal notranslate"><span class="pre">changed:</span> <span class="pre">true</span></code>.
 Run the check again before you retry.</p>
 </section>
 <section id="what-next">

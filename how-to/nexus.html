@@ -163,6 +163,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -279,18 +280,16 @@ edge needs a new one.</p>
 </div>
 </li>
 </ol>
-<p>A host that declares its own <code class="docutils literal notranslate"><span class="pre">qumulo_monitoring</span></code> ignores the group’s, so put <code class="docutils literal notranslate"><span class="pre">nexus_join_key</span></code> inside that dict, as an
-encrypted value
+<p>A host that declares its own <code class="docutils literal notranslate"><span class="pre">qumulo_monitoring</span></code> ignores the group’s, so put <code class="docutils literal notranslate"><span class="pre">nexus_join_key</span></code> inside that dict, as a
+reference to the host’s <code class="docutils literal notranslate"><span class="pre">vault_nexus_join_key</span></code>
 (<a class="reference internal" href="store-secrets.html#encrypt-a-value-inside-a-dict-or-a-list-item"><span class="std std-ref">Keep secrets out of the inventory</span></a>).</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># inventory/host_vars/edge01.yml</span>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># inventory/host_vars/edge01.yml, beside the vault_nexus_join_key of step 2</span>
 <span class="nt">qumulo_monitoring</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
 <span class="w">  </span><span class="nt">nexus</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">nexus_enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
 <span class="w">    </span><span class="nt">nexus_capability_remote_support</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">  </span><span class="nt">nexus_join_key</span><span class="p">:</span><span class="w"> </span><span class="kt">!vault</span><span class="w"> </span><span class="p p-Indicator">|</span>
-<span class="w">    </span><span class="no">$ANSIBLE_VAULT;1.1;AES256</span>
-<span class="w">    </span><span class="no">...</span>
+<span class="w">  </span><span class="nt">nexus_join_key</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">vault_nexus_join_key</span><span class="nv"> </span><span class="s">}}"</span>
 </pre></div>
 </div>
 </section>
@@ -298,15 +297,16 @@ encrypted value
 <h3>Register with an API token<a class="headerlink" href="#register-with-an-api-token" title="Link to this heading"></a></h3>
 <p>With a token, the registration mints a single-use join key for each cluster, so no key is kept in the inventory.</p>
 <ol class="arabic">
-<li><p>Encrypt the token, giving <code class="docutils literal notranslate"><span class="pre">qumulo_nexus_api_token</span></code> at the variable name prompt, and paste the output into the group
-file.</p>
+<li><p>Encrypt the token, giving <code class="docutils literal notranslate"><span class="pre">vault_qumulo_nexus_api_token</span></code> at the variable name prompt, and paste the output into
+the group file, with a line that sets <code class="docutils literal notranslate"><span class="pre">qumulo_nexus_api_token</span></code> to refer to it.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible-vault<span class="w"> </span>encrypt_string<span class="w"> </span>--prompt
 </pre></div>
 </div>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># inventory/group_vars/qumulo_clusters.yml</span>
-<span class="nt">qumulo_nexus_api_token</span><span class="p">:</span><span class="w"> </span><span class="kt">!vault</span><span class="w"> </span><span class="p p-Indicator">|</span>
+<span class="nt">vault_qumulo_nexus_api_token</span><span class="p">:</span><span class="w"> </span><span class="kt">!vault</span><span class="w"> </span><span class="p p-Indicator">|</span>
 <span class="w">  </span><span class="no">$ANSIBLE_VAULT;1.1;AES256</span>
 <span class="w">  </span><span class="no">...</span>
+<span class="nt">qumulo_nexus_api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">vault_qumulo_nexus_api_token</span><span class="nv"> </span><span class="s">}}"</span>
 </pre></div>
 </div>
 </li>
@@ -365,7 +365,7 @@ Save this as <code class="docutils literal notranslate"><span class="pre">nexus-
 <span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(omit)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Read the Nexus connection and registration</span>
@@ -390,6 +390,12 @@ Then run the baseline again with <code class="docutils literal notranslate"><spa
 A join key in the inventory is always tried before the token.
 <a class="reference internal" href="../reference/troubleshooting.html#a-change-that-may-or-may-not-have-been-applied"><span class="std std-ref">Troubleshooting</span></a> lists the message
 for a registration whose answer was lost.</p>
+<p>When a read of the registration status fails after a write that took effect, the task fails with <code class="docutils literal notranslate"><span class="pre">changed:</span> <span class="pre">true</span></code> and
+a message that ends with what it had already done, such as <code class="docutils literal notranslate"><span class="pre">this</span> <span class="pre">task</span> <span class="pre">had</span> <span class="pre">already</span> <span class="pre">stored</span> <span class="pre">the</span> <span class="pre">join</span> <span class="pre">key,</span> <span class="pre">sent</span> <span class="pre">rotate</span></code>
+(<a class="reference internal" href="../reference/troubleshooting.html#a-failure-after-a-write-that-took-effect"><span class="std std-ref">the messages</span></a>).
+After a rotate whose answer was lost, the message is the one the paragraph above links to.
+Run <code class="docutils literal notranslate"><span class="pre">nexus-check.yml</span></code> as above: at <code class="docutils literal notranslate"><span class="pre">REGISTERED</span></code>, a rerun changes nothing; at <code class="docutils literal notranslate"><span class="pre">PENDING_REGISTRATION</span></code>, go on as the
+previous paragraph says.</p>
 </section>
 <section id="variants">
 <h2>Variants<a class="headerlink" href="#variants" title="Link to this heading"></a></h2>
@@ -447,7 +453,7 @@ The token’s user needs a Nexus role that may decommission clusters in the clus
 <span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(omit)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Retire the UUID the edge had before its rebuild</span>

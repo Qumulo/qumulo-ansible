@@ -163,6 +163,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -247,13 +248,14 @@ step 9 undoes what step 8 did.</p>
 <ul class="simple">
 <li><p>a Qumulo cluster that is already formed and that you can reach: an edge, a CNQ cluster or a hardware cluster. This
 tutorial does not form one;</p></li>
-<li><p>Qumulo Core 7.10.3 or later on the cluster. <a class="reference internal" href="../reference/tested-versions.html"><span class="std std-doc">Tested Qumulo Core versions</span></a> lists the
-builds the collection has passed against. On an older release the baseline in step 7 warns and goes on;</p></li>
+<li><p>Qumulo Core 7.10.0.3 or later on the cluster. <a class="reference internal" href="../reference/tested-versions.html"><span class="std std-doc">Tested Qumulo Core versions</span></a> says which
+builds were tested and how to read their results. On an older release the baseline in step 7 warns and goes on;</p></li>
 <li><p>the cluster’s address (a name or an IP address that serves its REST API) and the port, 8000 unless you changed it;</p></li>
 <li><p>the password of the cluster’s <code class="docutils literal notranslate"><span class="pre">admin</span></code> user, or an access token that the cluster issued. A user other than <code class="docutils literal notranslate"><span class="pre">admin</span></code>
 works only if its role grants every privilege the calls need, and a missing one fails with HTTP 403;</p></li>
-<li><p>a control host that reaches the address and port over HTTPS, reaches Ansible Galaxy, and has ansible-core 2.20 or
-later and <code class="docutils literal notranslate"><span class="pre">curl</span></code>. The modules need no Python package beyond what ansible-core installs;</p></li>
+<li><p>a control host that reaches the address and port over HTTPS, reaches Ansible Galaxy, and has ansible-core 2.16 or
+later and <code class="docutils literal notranslate"><span class="pre">curl</span></code>. The modules need no Python package beyond what ansible-core installs, and the Python that
+ansible-core runs on must be <a class="reference internal" href="../reference/tested-versions.html#controller-python"><span class="std std-ref">one the collection supports</span></a>;</p></li>
 <li><p>the certificate of the CA that signed the cluster’s TLS certificate, as a file, or that CA already trusted by the
 control host. The cluster’s certificate must name the address you use, as a DNS name or an IP address in its subject
 alternative names, or verification fails. If the cluster still serves its factory certificate, read
@@ -263,7 +265,7 @@ alternative names, or verification fails. If the cluster still serves its factor
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible<span class="w"> </span>--version<span class="w"> </span><span class="p">|</span><span class="w"> </span>head<span class="w"> </span>-n<span class="w"> </span><span class="m">1</span>
 </pre></div>
 </div>
-<p>The output starts <code class="docutils literal notranslate"><span class="pre">ansible</span> <span class="pre">[core</span> <span class="pre">2.20</span></code> or a later version.</p>
+<p>The output starts <code class="docutils literal notranslate"><span class="pre">ansible</span> <span class="pre">[core</span> <span class="pre">2.16</span></code> or a later version.</p>
 <section id="where-the-cluster-types-differ">
 <h3>Where the cluster types differ<a class="headerlink" href="#where-the-cluster-types-differ" title="Link to this heading"></a></h3>
 <ul class="simple">
@@ -437,7 +439,7 @@ a secret store afterwards.</p>
 <span class="s">      api_password: "{{ qumulo_api_password | default('') }}"</span>
 <span class="s">      api_token: "{{ qumulo_api_token | default('') }}"</span>
 <span class="s">      validate_certs: "{{ qumulo_validate_certs | default(true) }}"</span>
-<span class="s">      ca_path: "{{ qumulo_ca_path | default(omit) }}"</span>
+<span class="s">      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"</span>
 <span class="s">      expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"</span>
 <span class="s">  tasks:</span>
 <span class="s">    - name: Read the cluster's identity, version, license, capacity and nodes</span>
@@ -468,8 +470,8 @@ a secret store afterwards.</p>
 <span class="s">EOF</span>
 </pre></div>
 </div>
-<p>The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block is the header every playbook in the collection starts with. It hands the inventory’s
-connection variables to every module, so no task repeats them. The tasks use
+<p>The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block hands the inventory’s connection variables to every module, so no task repeats them.
+The tasks use
 <a class="reference internal" href="../collections/qumulo/cluster/cluster_info_module.html"><span class="std std-doc">cluster_info</span></a>, which reads the cluster’s identity and settings, and
 <a class="reference internal" href="../collections/qumulo/cluster/portal_info_module.html"><span class="std std-doc">portal_info</span></a>, which reads the roots of the cluster’s spoke portals. Both send
 only <code class="docutils literal notranslate"><span class="pre">GET</span></code> requests after their login. Step 8 uses the roots. Run it:</p>
@@ -674,8 +676,6 @@ the values it holds now. If the directory’s diff shows values before, remove t
 <li><p>The path lies outside every spoke root that step 3 printed, because the data in a spoke root belongs to the hub. If
 <code class="docutils literal notranslate"><span class="pre">/qumulo-tutorial</span></code> lies under one, stop at step 7.</p></li>
 </ul>
-<p>Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.</p>
 <p>Open <code class="docutils literal notranslate"><span class="pre">inventory/host_vars/cluster01.yml</span></code>. Adoption already wrote <code class="docutils literal notranslate"><span class="pre">qumulo_directories</span></code> there, with an item for each
 directory that a share, export, quota, snapshot policy or bucket uses, and it wrote the cluster’s shares under its
 tenant, in <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>: each tenant is an entry, and a tenant’s shares are its <code class="docutils literal notranslate"><span class="pre">smb_shares</span></code>. Every cluster has a

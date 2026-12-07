@@ -21,7 +21,7 @@
       <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../../_static/js/theme.js"></script>
     <link rel="search" title="Search" href="../../../search.html" />
-    <link rel="next" title="qumulo.cluster.tenancy_first_pass filter – What the edge_rebuild replay declares in its tenant 1 pass, before the baseline" href="tenancy_first_pass_filter.html" />
+    <link rel="next" title="qumulo.cluster.seconds_since filter – The whole seconds from a timestamp to now" href="seconds_since_filter.html" />
     <link rel="prev" title="qumulo.cluster.restore_key_hash filter – The digest that names a relationship’s restore record and restore stamp" href="restore_key_hash_filter.html" /><!-- extra head elements for Ansible beyond RTD Sphinx Theme -->
 
 
@@ -156,6 +156,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -192,7 +193,7 @@
 <h1>qumulo.cluster.restore_report_claims filter – The rebuild report’s claim on a host’s relationships, read on the controller<a class="headerlink" href="#qumulo-cluster-restore-report-claims-filter-the-rebuild-report-s-claim-on-a-host-s-relationships-read-on-the-controller" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This filter plugin is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.1.0).</p>
+<p>This filter plugin is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -210,8 +211,9 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <section id="synopsis">
 <h2><a class="toc-backref" href="#id1" role="doc-backlink">Synopsis</a><a class="headerlink" href="#synopsis" title="Link to this heading"></a></h2>
 <ul class="simple">
-<li><p>Reads the host’s directory under the artifact directory, <code class="docutils literal notranslate"><span class="pre">&lt;artifact</span> <span class="pre">dir&gt;/&lt;host&gt;</span></code>, on the controller.</p></li>
-<li><p>The newest <code class="docutils literal notranslate"><span class="pre">rebuild-*.yml</span></code> there by name claims each key of its <code class="docutils literal notranslate"><span class="pre">held</span></code> list that no restore stamp naming that report retires. A stamp is <code class="docutils literal notranslate"><span class="pre">restore/done-&lt;digest&gt;.yml</span></code>, named by the digest of <a class="reference internal" href="restore_key_hash_filter.html#ansible-collections-qumulo-cluster-restore-key-hash-filter"><span class="std std-ref">qumulo.cluster.restore_key_hash</span></a>, of format 1, whose <code class="docutils literal notranslate"><span class="pre">report</span></code> is the newest report’s file name.</p></li>
+<li><p>Reads the host’s directory under the artifact directory, <code class="docutils literal notranslate"><span class="pre">&lt;artifact</span> <span class="pre">dir&gt;/&lt;host&gt;</span></code>, on the controller, or each of several, given as a list.</p></li>
+<li><p>The newest <code class="docutils literal notranslate"><span class="pre">rebuild-*.yml</span></code> by name in any of them, read from the first directory in the list that holds that name, claims each key of its <code class="docutils literal notranslate"><span class="pre">held</span></code> list that no restore stamp naming that report retires. A stamp is <code class="docutils literal notranslate"><span class="pre">restore/done-&lt;digest&gt;.yml</span></code> under any of the directories, named by the digest of <a class="reference internal" href="restore_key_hash_filter.html#ansible-collections-qumulo-cluster-restore-key-hash-filter"><span class="std std-ref">qumulo.cluster.restore_key_hash</span></a>, of format 1, whose <code class="docutils literal notranslate"><span class="pre">report</span></code> is the newest report’s file name.</p></li>
+<li><p>The <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> role writes the report, and the baseline its stamp, under <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, while the restore writes its stamps under <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code>.</p></li>
 <li><p>A report with no <code class="docutils literal notranslate"><span class="pre">held</span></code> list, as one written before the restore, claims nothing, and so do no report, a report that cannot be read as YAML, a <code class="docutils literal notranslate"><span class="pre">held</span></code> entry without a key of the restore record’s shape, and an empty or missing directory.</p></li>
 <li><p>A directory that cannot be listed fails the filter, naming it.</p></li>
 </ul>
@@ -228,9 +230,9 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <tbody>
 <tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-_input"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-restore-report-claims-filter-parameter-input"><strong>Input</strong></p>
-<a class="ansibleOptionLink" href="#parameter-_input" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+<a class="ansibleOptionLink" href="#parameter-_input" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">any</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p>The host’s directory under the artifact directory, or an empty string for a host with none.</p>
+<td><div class="ansible-option-cell"><p>The host’s directory under the artifact directory, or a list of the host’s directories under several. A null input, an empty string for a host with none, and an empty or null entry of a list are skipped and claim nothing.</p>
 </div></td>
 </tr>
 </tbody>
@@ -243,6 +245,17 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <span class="w">    </span><span class="nt">artifact_dir</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">ansible_inventory_sources</span> <span class="o">|</span> <span class="nf">qumulo</span><span class="nv">.cluster.artifact_dir</span><span class="o">(</span><span class="nv">inventory_file</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="s1">''</span><span class="o">))</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">  </span><span class="nt">ansible.builtin.debug</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">msg</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="o">(</span><span class="nv">artifact_dir</span> <span class="o">~</span> <span class="s1">'/edge01'</span><span class="o">)</span> <span class="o">|</span> <span class="nf">qumulo</span><span class="nv">.cluster.restore_report_claims</span> <span class="cp">}}</span><span class="s">"</span>
+
+<span class="c1"># The restore's files may be under replication_pair_artifact_dir while the rebuild report is under</span>
+<span class="c1"># edge_rebuild_artifact_dir, so a caller that knows both gives both.</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Show the claim on edge01's relationships from the rebuild report's directory and the restore's</span>
+<span class="w">  </span><span class="nt">vars</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">rebuild_dir</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">&gt;-</span>
+<span class="w">      </span><span class="cp">{{</span> <span class="nv">edge_rebuild_artifact_dir</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="nv">ansible_inventory_sources</span>
+         <span class="o">|</span> <span class="nf">qumulo</span><span class="nv">.cluster.artifact_dir</span><span class="o">(</span><span class="nv">inventory_file</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="s1">''</span><span class="o">)),</span> <span class="kp">true</span><span class="o">)</span> <span class="cp">}}</span>
+<span class="w">    </span><span class="nt">restore_dir</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">replication_pair_artifact_dir</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="nv">rebuild_dir</span><span class="o">,</span> <span class="kp">true</span><span class="o">)</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">  </span><span class="nt">ansible.builtin.debug</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">msg</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="o">[</span><span class="nv">rebuild_dir</span> <span class="o">~</span> <span class="s1">'/edge01'</span><span class="o">,</span> <span class="nv">restore_dir</span> <span class="o">~</span> <span class="s1">'/edge01'</span><span class="o">]</span> <span class="o">|</span> <span class="nf">qumulo</span><span class="nv">.cluster.restore_report_claims</span> <span class="cp">}}</span><span class="s">"</span>
 
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">List the relationships the newest rebuild report still holds for edge01</span>
 <span class="w">  </span><span class="nt">vars</span><span class="p">:</span>
@@ -331,7 +344,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 
 <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
         <a href="restore_key_hash_filter.html" class="btn btn-neutral float-left" title="qumulo.cluster.restore_key_hash filter – The digest that names a relationship’s restore record and restore stamp" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
-        <a href="tenancy_first_pass_filter.html" class="btn btn-neutral float-right" title="qumulo.cluster.tenancy_first_pass filter – What the edge_rebuild replay declares in its tenant 1 pass, before the baseline" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+        <a href="seconds_since_filter.html" class="btn btn-neutral float-right" title="qumulo.cluster.seconds_since filter – The whole seconds from a timestamp to now" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
   <hr/>

@@ -146,6 +146,7 @@
 <li class="toctree-l3"><a class="reference internal" href="#settings-only-a-join-can-set">Settings only a join can set</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#what-the-collection-can-and-cannot-see">What the collection can and cannot see</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#a-clone-and-a-rebuilt-edge">A clone and a rebuilt edge</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#the-join-account">The join account</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#mappings-home-directories-and-the-identity-cache">Mappings, home directories and the identity cache</a><ul>
@@ -172,6 +173,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -208,8 +210,9 @@ SPDX-License-Identifier: MIT
 <section id="identity-and-active-directory">
 <h1>Identity and Active Directory<a class="headerlink" href="#identity-and-active-directory" title="Link to this heading"></a></h1>
 <p>This page explains the model behind the collection’s identity areas: how it names a user or a group, why a cluster’s name
-is also its Active Directory computer account, why mappings, home directories and SAML follow the join, and what the
-collection cannot see of a domain.
+is also its Active Directory computer account, why the account that joins the cluster should hold only the rights a
+join and a leave need, why mappings, home directories and SAML follow the join, and what the collection cannot see of a
+domain.
 The steps are in the pages under Learn more, and the options are in <a class="reference internal" href="../reference/variables.html"><span class="std std-doc">Inventory variables</span></a> and
 in each module’s <code class="docutils literal notranslate"><span class="pre">ansible-doc</span></code> page.</p>
 <p>Three ideas run through it.
@@ -305,7 +308,9 @@ Creating a group with its members in one step would fail for any member that is 
 <p>Every user whose primary group is a group counts as a member of it, and the server keeps that membership itself.
 <code class="docutils literal notranslate"><span class="pre">local_group</span></code> never adds or removes it, and it never counts as an extra member when a task lists the membership with
 <code class="docutils literal notranslate"><span class="pre">purge</span></code>.
-Users and groups share one set of names on a cluster, so a user and a group cannot have the same name.</p>
+Users and groups share one set of names on a cluster, and the cluster compares those names without regard to letter
+case, so a user and a group cannot share a name in any letter case.
+The baseline refuses such a pair at step 2.</p>
 </section>
 <section id="roles-and-why-members-go-before-a-delete">
 <h2>Roles, and why members go before a delete<a class="headerlink" href="#roles-and-why-members-go-before-a-delete" title="Link to this heading"></a></h2>
@@ -354,13 +359,14 @@ The baseline applies both before the join, so the join finds them already in pla
 <h3>Settings only a join can set<a class="headerlink" href="#settings-only-a-join-can-set" title="Link to this heading"></a></h3>
 <p><code class="docutils literal notranslate"><span class="pre">domain_netbios</span></code> and <code class="docutils literal notranslate"><span class="pre">ou</span></code> are set when the account is created and cannot be changed in place.
 A different value for either on a joined cluster fails the task, and so does a different domain.
+An empty <code class="docutils literal notranslate"><span class="pre">domain_netbios</span></code> matches any name, since a join given one lets the cluster derive the name from the domain.
 <code class="docutils literal notranslate"><span class="pre">search_trusted_domains</span></code>, <code class="docutils literal notranslate"><span class="pre">use_ad_posix_attributes</span></code>, <code class="docutils literal notranslate"><span class="pre">base_dn</span></code> and <code class="docutils literal notranslate"><span class="pre">domain_controllers</span></code> change in place, and <code class="docutils literal notranslate"><span class="pre">ad_domain</span></code>
 changes them.</p>
 <p><code class="docutils literal notranslate"><span class="pre">ad_domain</span></code> never leaves a domain to join another, or to change what only a join sets.
 It fails and names the step to run.
-The reason is what a leave does. A leave with <code class="docutils literal notranslate"><span class="pre">join_user</span></code> and <code class="docutils literal notranslate"><span class="pre">join_password</span></code> deletes the computer account together with
-its group memberships and delegations in the domain, and a leave without them leaves the account in Active Directory and
-warns.
+The reason is what a leave does. A leave with <code class="docutils literal notranslate"><span class="pre">join_user</span></code> and <code class="docutils literal notranslate"><span class="pre">join_password</span></code>, neither empty nor null, deletes the
+computer account together with its group memberships and delegations in the domain, and a leave without them leaves
+the account in Active Directory and warns.
 A baseline run that did either as a side effect of a changed <code class="docutils literal notranslate"><span class="pre">ou</span></code> would remove access in the domain that nothing in the
 inventory describes.</p>
 </section>
@@ -396,12 +402,21 @@ joins as a new account and the cluster keeps neither.</p>
 Formation gives the edge a new UUID, so the new edge is a different cluster that carries the old edge’s name.
 It joins under that name, and a join under the old name resets the password of an account that a live old edge may still
 use.
-The <a class="reference internal" href="../collections/qumulo/cluster/edge_rebuild_role.html"><span class="std std-doc">edge_rebuild</span></a> role therefore leaves the domain in its predestroy phase, which deletes the
-account only when <code class="docutils literal notranslate"><span class="pre">join_user</span></code> and <code class="docutils literal notranslate"><span class="pre">join_password</span></code> are in the inventory, and records that it did.
-The replay refuses to join under the old name unless that record shows the leave, or <code class="docutils literal notranslate"><span class="pre">edge_rebuild_old_edge_destroyed</span></code>
-says the old edge is gone.
+The <a class="reference internal" href="../collections/qumulo/cluster/edge_rebuild_role.html"><span class="std std-doc">edge_rebuild</span></a> role therefore leaves the domain in its predestroy phase, which deletes
+the account only when <code class="docutils literal notranslate"><span class="pre">join_user</span></code> and <code class="docutils literal notranslate"><span class="pre">join_password</span></code> are in the inventory and neither is empty or null, and records
+that it did.
+The replay refuses to join under the old name unless that record shows the leave, or
+<code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">edge_rebuild_old_edge_destroyed=true</span></code> says the old edge is gone.
 <a class="reference internal" href="rebuilds.html#a-computer-account-that-outlives-the-edge"><span class="std std-ref">Rebuilds</span></a> explains what a leave with and without credentials
 leaves behind, and <a class="reference internal" href="../how-to/edge-rebuild.html"><span class="std std-doc">Rebuild an unprotected edge</span></a> has the steps.</p>
+</section>
+<section id="the-join-account">
+<h3>The join account<a class="headerlink" href="#the-join-account" title="Link to this heading"></a></h3>
+<p>The account in <code class="docutils literal notranslate"><span class="pre">join_user</span></code> should hold only the rights over computer objects that
+<a class="reference internal" href="../how-to/active-directory.html#before-you-start"><span class="std std-ref">Join a cluster to Active Directory</span></a> lists, and never be a domain admin.
+Its password is used at every join and at every leave with credentials, which is why it is kept in a vault, and those
+two operations are all the account needs rights for.
+If the password is ever disclosed, the account’s rights are what limit the damage.</p>
 </section>
 </section>
 <section id="mappings-home-directories-and-the-identity-cache">

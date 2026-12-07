@@ -162,6 +162,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -248,15 +249,19 @@ A <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_*<
 A host that declares its own <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_images</span></code> replaces the group’s list whole.</p>
 </li>
 <li><p>Look for an unfinished restore before the run.
-Open <code class="docutils literal notranslate"><span class="pre">&lt;edge_rebuild_artifact_dir&gt;/&lt;host&gt;/restore/</span></code> for each host the run moves and for each source that replicates
-to one.
-By default that is <code class="docutils literal notranslate"><span class="pre">artifacts/&lt;host&gt;/restore/</span></code> beside the inventory.
+Open <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;/restore/</span></code> for each host the run moves and for each source that replicates to one, under each of the
+directories that are set (<code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> and <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>) and under <code class="docutils literal notranslate"><span class="pre">artifacts</span></code>
+beside the inventory.
+The run scans the same ones, so it finds a restore started before <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> was set, but not
+one under a directory that no variable names any more.
+Give the directories as absolute paths: a relative one resolves against each run’s working directory.
 A file named by 64 hexadecimal digits and <code class="docutils literal notranslate"><span class="pre">.yml</span></code> is a restore that has not finished.
 Finish that restore before the run, or remove the file if you reconnected the relationship by hand.
 <a class="reference internal" href="restore-replica.html#find-and-clear-restore-records-and-locks"><span class="std std-ref">Find and clear restore records and locks</span></a> lists them
 all at once.
 The plan, the check run of the next step included, warns of each open record that names a host it moves or
-reboots (W1), and goes on.</p></li>
+reboots (W1), and goes on.
+A live lock of a host the run locks, in any of those directories, fails that host (F22) instead.</p></li>
 <li><p>Check:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible-playbook<span class="w"> </span>qumulo.cluster.upgrade<span class="w"> </span>-i<span class="w"> </span>inventory<span class="w"> </span>--check
 </pre></div>
@@ -268,7 +273,8 @@ Fix every refusal, and read each warning before you go on.
 The plan is in the report, <code class="docutils literal notranslate"><span class="pre">artifacts/upgrade-&lt;UTC&gt;.yml</span></code> beside the inventory.
 It holds each hop’s release, the clusters it moves, and each cluster’s round, wave and step.
 A cluster already part of the way joins at the hop it needs.
-A list that leaves a quarter out is refused before anything is sent (F4), with the quarter and the clusters it strands.</p>
+A list that leaves a quarter out is refused before anything is sent (F4), with the quarter and the clusters it strands.
+When the check run refuses every cluster at its prediction, as it does a Qumulo Core container from 7.11.1 (F8), it writes no report; the refusals are in its output.</p>
 <p>A check run does not verify the images, since verify downloads the whole image on every node.
 Add <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">qumulo_upgrade_verify_in_check_mode=true</span></code> to run verify too, which installs nothing.</p>
 </li>
@@ -344,11 +350,11 @@ Only a platform upgrade reboots, so these settings change only a platform upgrad
 The plan still checks them on every hop, and refuses the values below on any upgrade.</p>
 <ul class="simple">
 <li><p>Leave <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_reboot</span></code> unset or <code class="docutils literal notranslate"><span class="pre">rolling</span></code> to reboot the hosts in groups.
-Leave <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_reboot_set_size</span></code> unset: Qumulo Core then sizes each group itself.
-A declared size above the configured node fault tolerance is refused before anything is sent (F20).
-A declared size above the current tolerance is waited for.
-With any declared size, a drop in the tolerance after the last check can leave every node armed and nothing restarted
-(G-UPGRADE-COUNT, in <a class="reference internal" href="../reference/gaps.html"><span class="std std-doc">Gaps</span></a>), so leave it unset.</p></li>
+Qumulo Core sizes its groups once, when the commit sets the reboot up, at the current node fault tolerance minus one,
+at least one, and the run cannot change that size.
+A run that sets <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_reboot_set_size</span></code>, which <code class="docutils literal notranslate"><span class="pre">qumulo.cluster</span></code> 0.1.0 accepted, fails at its start
+(<a class="reference internal" href="../reference/troubleshooting.html#refusals-before-anything-is-sent"><span class="std std-ref">Troubleshooting</span></a>), so remove it wherever the run
+sets it.</p></li>
 <li><p>Set <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_reboot:</span> <span class="pre">all</span></code> to reboot every host together, which is one longer outage.
 On a platform upgrade, the run first waits for the cluster to reprotect fully, up to <code class="docutils literal notranslate"><span class="pre">cluster_upgrade_wait_timeout</span></code>.</p></li>
 <li><p>Do not set <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_reboot:</span> <span class="pre">aggressive</span></code> or pass <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">qumulo_upgrade_aggressive=true</span></code>.
@@ -360,7 +366,7 @@ Both are refused (F11).</p></li>
 </div>
 <p>A cluster whose configured node fault tolerance is 0, such as an unprotected edge, reboots every host at once whatever
 you declare, and the plan warns where it ignores a declaration.
-Why a set size is checked late, and what rolling costs, is in
+What rolling costs, and why it takes Qumulo Core’s own group size, is in
 <a class="reference internal" href="../explanation/upgrades.html#rolling-reboots-and-all-at-once"><span class="std std-ref">Rolling reboots, and all at once</span></a>.</p>
 </section>
 <section id="choose-where-an-image-lives">
@@ -399,7 +405,7 @@ Give such a host a node’s address for this playbook alone:</p>
 <span class="nt">qumulo_upgrade_api_host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10.0.1.21</span>
 </pre></div>
 </div>
-<p>The playbook connects to <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_api_host</span></code> in place of <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>.
+<p>The playbook connects to <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_api_host</span></code> in place of <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>, with the host’s own credentials and <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>.
 A NAT gateway or a firewall between the controller and the cluster can close an idle connection the same way.</p>
 <p>A Cloud Native Qumulo cluster otherwise upgrades like any other, with the cloud image.
 The Terraform provider’s <code class="docutils literal notranslate"><span class="pre">cluster_version</span></code> is the version it deployed, and an upgrade does not change it.</p>
@@ -458,8 +464,11 @@ in the group’s list:</p>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://mirror.example.com/qumulo/qumulo_core_7.10.3.qimg</span>
 </pre></div>
 </div>
-<p>A letter release is never an intermediate hop, and may be a host’s final target.
-What the waiver lifts at each source version is in <a class="reference internal" href="../reference/upgrade.html#a-limited-release"><span class="std std-ref">A limited release</span></a>.</p>
+<p>A letter release is never an intermediate hop, and may be a host’s final target.</p>
+<p>Remove <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_allow_limited_release</span></code> from the host’s <code class="docutils literal notranslate"><span class="pre">host_vars</span></code> once the host has left the letter release.
+It is a standing setting of that host, not a consent for one run, so nothing takes it out after the upgrade, and left
+there it would waive the rule for a later letter release on that host without Qumulo Care’s direction.</p>
+<p>What the waiver lifts at each source version is in <a class="reference internal" href="../reference/upgrade.html#a-limited-release"><span class="std std-ref">A limited release</span></a>.</p>
 </section>
 </section>
 <section id="see-also">

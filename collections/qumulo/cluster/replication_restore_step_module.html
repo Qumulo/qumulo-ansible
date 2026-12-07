@@ -156,6 +156,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -192,7 +193,7 @@
 <h1>qumulo.cluster.replication_restore_step module – Choose the next step of a rebuilt source’s restore from its replica, from fresh reads of both clusters<a class="headerlink" href="#qumulo-cluster-replication-restore-step-module-choose-the-next-step-of-a-rebuilt-source-s-restore-from-its-replica-from-fresh-reads-of-both-clusters" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.1.0).</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -246,7 +247,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="parameter-artifact_dir"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-replication-restore-step-module-parameter-artifact-dir"><strong>artifact_dir</strong></p>
 <a class="ansibleOptionLink" href="#parameter-artifact_dir" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
-<td><div class="ansible-option-cell"><p><code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>. The restore’s files live under <code class="docutils literal notranslate"><span class="pre">&lt;artifact_dir&gt;/&lt;edge&gt;/restore/</span></code>, and an empty one refuses step 1 and stops step 7, since no restore record could be written.</p>
+<td><div class="ansible-option-cell"><p>The restore’s artifact directory, <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code>, else <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, else <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> beside the inventory file. The restore’s records live under <code class="docutils literal notranslate"><span class="pre">&lt;artifact_dir&gt;/&lt;edge&gt;/restore/</span></code>, and an empty one refuses step 1 and stops step 7, since no restore record could be written.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">&quot;&quot;</span></code></p>
 </div></td>
 </tr>
@@ -283,6 +284,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-directories" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>The edge’s <code class="docutils literal notranslate"><span class="pre">qumulo_directories</span></code>. Step 1 creates the source path and its missing declared ancestors.</p>
+<p>An entry whose <code class="docutils literal notranslate"><span class="pre">state</span></code> is set and is neither <code class="ansible-value docutils literal notranslate"><span class="pre">present</span></code> nor <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code>, null included, fails the module.</p>
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">[]</span></code></p>
 </div></td>
 </tr>
@@ -454,6 +456,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-relationships" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>For the run’s choice, the edge’s <code class="docutils literal notranslate"><span class="pre">qumulo_replication_relationships</span></code>.</p>
+<p>An entry whose <code class="docutils literal notranslate"><span class="pre">state</span></code> is set and is neither <code class="ansible-value docutils literal notranslate"><span class="pre">present</span></code> nor <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code>, null included, fails the module.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-cell">
@@ -690,7 +693,10 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <span class="w">    </span><span class="nt">edge_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">qumulo_cluster_uuid</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">previous_cluster_uuids</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">qumulo_previous_cluster_uuids</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">entry_point</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">playbook</span>
-<span class="w">    </span><span class="nt">artifact_dir</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">edge_rebuild_artifact_dir</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="nt">artifact_dir</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">&gt;-</span>
+<span class="w">      </span><span class="cp">{{</span> <span class="nv">replication_pair_artifact_dir</span> <span class="k">if</span> <span class="nv">replication_pair_artifact_dir</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="kp">none</span><span class="o">)</span> <span class="k">is</span> <span class="k">not</span> <span class="nf">none</span>
+         <span class="k">else</span> <span class="nv">edge_rebuild_artifact_dir</span> <span class="k">if</span> <span class="nv">edge_rebuild_artifact_dir</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="kp">none</span><span class="o">)</span> <span class="k">is</span> <span class="k">not</span> <span class="nf">none</span>
+         <span class="k">else</span> <span class="nv">ansible_inventory_sources</span> <span class="o">|</span> <span class="nf">qumulo</span><span class="nv">.cluster.artifact_dir</span><span class="o">(</span><span class="nv">inventory_file</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="s1">''</span><span class="o">))</span> <span class="cp">}}</span>
 <span class="w">    </span><span class="nt">relationship</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">qumulo_replication_relationships</span><span class="o">[</span><span class="m">0</span><span class="o">]</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">target_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">hostvars</span><span class="o">[</span><span class="s1">'dr01'</span><span class="o">]</span><span class="nv">.qumulo_cluster_uuid</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">edge_relationships</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">edge_read.replication</span> <span class="cp">}}</span><span class="s">"</span>
@@ -706,7 +712,10 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <span class="w">    </span><span class="nt">edge_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">qumulo_cluster_uuid</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">previous_cluster_uuids</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">qumulo_previous_cluster_uuids</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">entry_point</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">playbook</span>
-<span class="w">    </span><span class="nt">artifact_dir</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">edge_rebuild_artifact_dir</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="nt">artifact_dir</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">&gt;-</span>
+<span class="w">      </span><span class="cp">{{</span> <span class="nv">replication_pair_artifact_dir</span> <span class="k">if</span> <span class="nv">replication_pair_artifact_dir</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="kp">none</span><span class="o">)</span> <span class="k">is</span> <span class="k">not</span> <span class="nf">none</span>
+         <span class="k">else</span> <span class="nv">edge_rebuild_artifact_dir</span> <span class="k">if</span> <span class="nv">edge_rebuild_artifact_dir</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="kp">none</span><span class="o">)</span> <span class="k">is</span> <span class="k">not</span> <span class="nf">none</span>
+         <span class="k">else</span> <span class="nv">ansible_inventory_sources</span> <span class="o">|</span> <span class="nf">qumulo</span><span class="nv">.cluster.artifact_dir</span><span class="o">(</span><span class="nv">inventory_file</span> <span class="o">|</span> <span class="nf">default</span><span class="o">(</span><span class="s1">''</span><span class="o">))</span> <span class="cp">}}</span>
 <span class="w">    </span><span class="nt">relationship</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">qumulo_replication_relationships</span><span class="o">[</span><span class="m">0</span><span class="o">]</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">target_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">hostvars</span><span class="o">[</span><span class="s1">'dr01'</span><span class="o">]</span><span class="nv">.qumulo_cluster_uuid</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">edge_relationships</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">edge_read.replication</span> <span class="cp">}}</span><span class="s">"</span>

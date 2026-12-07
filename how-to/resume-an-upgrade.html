@@ -157,6 +157,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -203,10 +204,12 @@ When you finish, the fleet is on its target and a further run changes nothing.</
 The report is <code class="docutils literal notranslate"><span class="pre">artifacts/upgrade-&lt;UTC&gt;.yml</span></code> beside the inventory, or in <code class="docutils literal notranslate"><span class="pre">cluster_upgrade_artifact_dir</span></code> when you set it.
 It holds the plan and every hop so far, a failed hop included (<a class="reference internal" href="../reference/upgrade.html#the-report"><span class="std std-ref">The report</span></a>).</p></li>
 <li><p>Run from the controller that ran the upgrade, with the same <code class="docutils literal notranslate"><span class="pre">cluster_upgrade_artifact_dir</span></code> (commit records and
-reports) and <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code> (restore locks).
-Both default to <code class="docutils literal notranslate"><span class="pre">artifacts/</span></code> beside the inventory.
-Another controller, or a run with either directory moved, doesn’t see the records or locks, so keep one artifact
-directory that every controller running the upgrade shares.</p></li>
+reports) and the same restore directory, <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> or else <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code> (restore
+locks).
+<code class="docutils literal notranslate"><span class="pre">cluster_upgrade_artifact_dir</span></code> and <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code> default to <code class="docutils literal notranslate"><span class="pre">artifacts/</span></code> beside the inventory, and
+<code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code>, when set, comes first.
+Another controller, or a run with a directory that no variable names any more, doesn’t see the records or locks, so
+keep one artifact directory that every controller running the upgrade shares.</p></li>
 <li><p>A refusal from the plan carries its code in the report’s <code class="docutils literal notranslate"><span class="pre">plan.refusals</span></code>, and a warning its code in <code class="docutils literal notranslate"><span class="pre">plan.warnings</span></code>.
 A failure during a hop carries only its message.
 Find the message in <a class="reference internal" href="../reference/troubleshooting.html#upgrades"><span class="std std-ref">Troubleshooting</span></a>, whose tables give each code, <code class="docutils literal notranslate"><span class="pre">F</span></code> for a
@@ -393,11 +396,16 @@ If the wait runs out, the run ends with F24: let the reboot finish, then run aga
 </section>
 <section id="a-restore-lock-another-run-holds">
 <h2>A restore lock another run holds<a class="headerlink" href="#a-restore-lock-another-run-holds" title="Link to this heading"></a></h2>
-<p>The run takes each host’s restore lock, <code class="docutils literal notranslate"><span class="pre">&lt;edge_rebuild_artifact_dir&gt;/&lt;host&gt;/restore/lock</span></code>, for every host it moves or
-reboots and every host whose replication targets one of them.
-By default that directory is <code class="docutils literal notranslate"><span class="pre">artifacts/</span></code> beside the inventory.
-A lock held by a restore or by another upgrade run fails that host (F22), and the run holds that host and every host it
-replicates to, in every hop that moves them.
+<p>The run takes each host’s restore lock, <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;/restore/lock</span></code>, for every host it moves or reboots and every host whose
+replication targets one of them.
+The lock is one file under each directory of the host’s list, the files the host’s restore takes.
+A lock held by a restore or by another upgrade run fails that host (F22), in any directory the scan reads: a live lock
+of the host at none of the paths the run takes, as a restore holds that started under an earlier setting of its
+directory, fails it too, with a message that says so.
+Wait for that run to end or its lease to run out, or, if it was a restore that stopped, resume it with
+<code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> set to the directory where that run keeps its records, which the refusal of a lock away
+from the run’s paths names, from the controller that ran it.
+The run holds that host and every host it replicates to, in every hop that moves them.
 The rest of the fleet goes on, and the run ends after the first hop that moves one of those hosts.
 <a class="reference internal" href="../reference/upgrade.html#restore-locks"><span class="std std-ref">Restore locks</span></a> gives the path and the takeover rules, and
 <a class="reference internal" href="../explanation/upgrades.html#restore-locks"><span class="std std-ref">why a lock is taken</span></a> the reason.</p>
@@ -405,8 +413,14 @@ The rest of the fleet goes on, and the run ends after the first hop that moves o
 <li><p>Read the refusal.
 It names the holder, the <code class="docutils literal notranslate"><span class="pre">ansible-playbook</span></code> process, the controller and the lease’s end.</p></li>
 <li><p>Wait for that run to end or its lease to run out, then run the upgrade again.
-Remove the lock file only if that process is gone from the controller the refusal names.</p>
+Remove the lock file only if that process is gone from the controller the refusal names.
+That run locked the host under each of its directories, so it left one file under each, except under a directory it
+could not write.
+List the locks under each artifact directory with <code class="docutils literal notranslate"><span class="pre">replication_restore_info</span></code>, as
+<a class="reference internal" href="restore-replica.html#find-and-clear-restore-records-and-locks"><span class="std std-ref">Find and clear restore records and locks</span></a> shows, and
+remove that process’s <code class="docutils literal notranslate"><span class="pre">lock</span></code> under each directory:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>rm<span class="w"> </span>artifacts/edge02/restore/lock
+rm<span class="w"> </span>&lt;other-directory&gt;/edge02/restore/lock
 </pre></div>
 </div>
 </li>

@@ -160,6 +160,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -386,8 +387,8 @@ It removes the old key, makes a new one and writes the secret to its file.</p></
 <section id="make-the-keys-again-after-an-edge-rebuild">
 <h2>Make the keys again after an edge rebuild<a class="headerlink" href="#make-the-keys-again-after-an-edge-rebuild" title="Link to this heading"></a></h2>
 <p>A rebuilt cluster holds none of the old keys, and no route imports one.
-The rebuild preflight refuses to destroy a cluster that holds any key unless <code class="docutils literal notranslate"><span class="pre">s3_keys</span></code> is in <code class="docutils literal notranslate"><span class="pre">edge_rebuild_acknowledge</span></code>
-(<a class="reference internal" href="edge-rebuild.html"><span class="std std-doc">Rebuild an unprotected edge</span></a>).</p>
+The rebuild preflight refuses to destroy a cluster that holds any key unless the run passes
+<code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">edge_rebuild_acknowledge=s3_keys</span></code> (<a class="reference internal" href="edge-rebuild.html"><span class="std std-doc">Rebuild an unprotected edge</span></a>).</p>
 <ol class="arabic simple">
 <li><p>Spell the user the same way in every entry, and give every entry an id.
 A rebuild restores only the keys whose entries declare an id, and counts <code class="docutils literal notranslate"><span class="pre">local:svc</span></code> and <code class="docutils literal notranslate"><span class="pre">LOCAL:svc</span></code> as two users
@@ -431,7 +432,7 @@ Declare by hand any policy capture left out because its principals could not be 
 </section>
 <section id="if-a-run-stops">
 <h2>If a run stops<a class="headerlink" href="#if-a-run-stops" title="Link to this heading"></a></h2>
-<ul class="simple">
+<ul>
 <li><p>A bucket whose directory is missing fails before it writes.
 Declare the directory in <code class="docutils literal notranslate"><span class="pre">qumulo_directories</span></code>, or set <code class="docutils literal notranslate"><span class="pre">create_fs_path:</span> <span class="pre">true</span></code>.</p></li>
 <li><p>A bucket under a spoke root fails before anything is written, in step 2, and the module refuses it too.
@@ -444,6 +445,31 @@ versioning <code class="docutils literal notranslate"><span class="pre">Enabled<
 Create the user first, and write the principal as a trustee.</p></li>
 <li><p>A key entry that failed does not stop the others.
 The step fails after its last entry and names each entry that failed.</p></li>
+<li><p>A key whose create lost its connection, or was answered by a gateway with HTTP 502 or 504, and whose follow-up
+listing then failed, fails its entry.
+The step’s message for it ends with the next step: it names the keys the user held before the create, or says the user
+held none, and says that any other key was made by the create and nobody holds its secret.
+To find the stray key’s id, list the user’s keys with <code class="docutils literal notranslate"><span class="pre">qumulo.cluster.s3_info</span></code> and <code class="docutils literal notranslate"><span class="pre">gather_subset:</span> <span class="pre">access_keys</span></code>
+(<code class="docutils literal notranslate"><span class="pre">ansible-doc</span> <span class="pre">qumulo.cluster.s3_info</span></code> shows how to read a user’s key ids): the key the message does not name, if there
+is one, is the one to remove.
+Remove it with <code class="docutils literal notranslate"><span class="pre">DELETE</span> <span class="pre">/v1/s3/access-keys/&lt;id&gt;</span></code>, or with a task of your own, then run the baseline again:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Remove a key whose secret was lost</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.s3_access_key</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">user</span><span class="p">:</span><span class="w"> </span><span class="s">'local:svc-photos'</span>
+<span class="w">    </span><span class="nt">access_key_id</span><span class="p">:</span><span class="w"> </span><span class="s">'{{</span><span class="nv"> </span><span class="s">stray_key_id</span><span class="nv"> </span><span class="s">}}'</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
+</pre></div>
+</div>
+<p>A run without <code class="docutils literal notranslate"><span class="pre">access_key_id</span></code> keeps the newest key, which may be that one.</p>
+</li>
+<li><p>An entry that removes all of a user’s keys, with <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> and no <code class="docutils literal notranslate"><span class="pre">access_key_id</span></code>, deletes them one at a time.
+When the cluster refuses the delete of a key after the delete of an earlier one, or does not answer, the step’s
+message for the entry ends with <code class="docutils literal notranslate"><span class="pre">this</span> <span class="pre">task</span> <span class="pre">had</span> <span class="pre">already</span> <span class="pre">deleted</span> <span class="pre">&lt;id&gt;[,</span> <span class="pre">deleted</span> <span class="pre">&lt;id&gt;...]</span></code>, naming the keys this entry’s
+task deleted, not a key that another client deleted first.
+When each earlier key was one another client had deleted, the message has no such ending.
+Once the cause is fixed, or the cluster answers again, run the baseline again to remove the rest.
+A delete whose answer was lost fails as <code class="docutils literal notranslate"><span class="pre">maybe_applied</span></code>, as
+<a class="reference internal" href="respond-to-a-refusal.html#a-run-that-stopped-in-the-middle"><span class="std std-ref">Respond to a refusal</span></a> says.</p></li>
 <li><p>A key entry that would make a key fails when the run has no artifact directory.
 A host that comes from no inventory file or directory on disk, as one given with <code class="docutils literal notranslate"><span class="pre">-i</span> <span class="pre">hub01,</span></code>, has none: set
 <code class="docutils literal notranslate"><span class="pre">cluster_baseline_artifact_dir</span></code> to a directory, or <code class="docutils literal notranslate"><span class="pre">secret_destination</span></code> on the entry.</p></li>

@@ -156,6 +156,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -192,7 +193,7 @@
 <h1>qumulo.cluster.edge_cache_route module – Choose how to bring a Qumulo edge’s cache to a target size<a class="headerlink" href="#qumulo-cluster-edge-cache-route-module-choose-how-to-bring-a-qumulo-edge-s-cache-to-a-target-size" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.1.0).</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -357,8 +358,12 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Choose the route to a 4 TB cache</span>
 <span class="w">  </span><span class="nt">qumulo.cluster.edge_cache_route</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4TB</span>
-<span class="w">    </span><span class="nt">stored</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">info.cluster.capacity_clamp</span> <span class="cp">}}</span><span class="s">"</span>
-<span class="w">    </span><span class="nt">license_cap</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">info.cluster.license.usable_capacity_cap</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="c1"># An edge with no stored clamp or no license cap reads null. Leave the option out then, which the module reads as</span>
+<span class="w">    </span><span class="c1"># null: passed as a template, the null reaches the module as "" on ansible-core 2.16, which an int option refuses.</span>
+<span class="w">    </span><span class="nt">stored</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">omit</span> <span class="k">if</span> <span class="nv">info.cluster.capacity_clamp</span> <span class="k">is</span> <span class="nf">none</span> <span class="k">else</span> <span class="nv">info.cluster.capacity_clamp</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="nt">license_cap</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">&gt;-</span>
+<span class="w">      </span><span class="cp">{{</span> <span class="nv">omit</span> <span class="k">if</span> <span class="nv">info.cluster.license.usable_capacity_cap</span> <span class="k">is</span> <span class="nf">none</span>
+         <span class="k">else</span> <span class="nv">info.cluster.license.usable_capacity_cap</span> <span class="cp">}}</span>
 <span class="w">    </span><span class="nt">total</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">info.cluster.filesystem.total_size_bytes</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">    </span><span class="nt">unprotected_edge</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">info.cluster.product.unprotected_edge</span> <span class="cp">}}</span><span class="s">"</span>
 <span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">plan</span>

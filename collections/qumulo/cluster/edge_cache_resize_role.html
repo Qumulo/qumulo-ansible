@@ -156,6 +156,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -192,7 +193,7 @@
 <h1>qumulo.cluster.edge_cache_resize role – Bring a Qumulo edge’s cache to a target size, by the least disruptive route<a class="headerlink" href="#qumulo-cluster-edge-cache-resize-role-bring-a-qumulo-edge-s-cache-to-a-target-size-by-the-least-disruptive-route" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This role is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.1.0).</p>
+<p>This role is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -225,7 +226,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <li><p>On every route that does not fail, applies <code class="docutils literal notranslate"><span class="pre">qumulo_capacity.free_threshold</span></code> when it is declared.</p></li>
 <li><p>With <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-edge-cache-resize-role-parameter-main-edge-cache-resize-plan-only"><span class="std std-ref"><span class="pre">edge_cache_resize_plan_only</span></span></a></strong></code>, and so under <code class="docutils literal notranslate"><span class="pre">--check</span></code>, it only reports the route and its inputs.</p></li>
 <li><p>Sets the facts <code class="docutils literal notranslate"><span class="pre">edge_cache_resize_route</span></code>, the route taken, and <code class="docutils literal notranslate"><span class="pre">edge_cache_resize_plan</span></code>, the result of <a class="reference internal" href="edge_cache_route_module.html#ansible-collections-qumulo-cluster-edge-cache-route-module"><span class="std std-ref">qumulo.cluster.edge_cache_route</span></a>, which holds the route, the reason, and T, R, L, C, the margin and the floor in bytes.</p></li>
-<li><p>Connects through the play’s <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code>, as <code class="docutils literal notranslate"><span class="pre">playbooks/edge_cache_resize.yml</span></code> sets them. It runs no <a class="reference internal" href="cluster_guard_module.html#ansible-collections-qumulo-cluster-cluster-guard-module"><span class="std std-ref">qumulo.cluster.cluster_guard</span></a> itself; <code class="docutils literal notranslate"><span class="pre">playbooks/edge_cache_resize.yml</span></code> runs one first.</p></li>
+<li><p>Takes the play host’s connection from its <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables, as any task that names no <code class="docutils literal notranslate"><span class="pre">cluster</span></code> does. On a play host with none of them, its tasks fail instead of taking the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variables. See <code class="docutils literal notranslate"><span class="pre">docs/reference/variables.md</span></code>. It runs no <a class="reference internal" href="cluster_guard_module.html#ansible-collections-qumulo-cluster-cluster-guard-module"><span class="std std-ref">qumulo.cluster.cluster_guard</span></a> itself; <code class="docutils literal notranslate"><span class="pre">playbooks/edge_cache_resize.yml</span></code> runs one first.</p></li>
 </ul>
 </section>
 <section id="parameters">
@@ -242,6 +243,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-main--edge_cache_resize_allow_rebuild" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>On the <code class="docutils literal notranslate"><span class="pre">rebuild</span></code> route, rebuild the edge with the edge_rebuild role, phase <code class="docutils literal notranslate"><span class="pre">all</span></code>, instead of failing with the plan. Needs <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-edge-cache-resize-role-parameter-main-edge-rebuild-reinstall-tasks"><span class="std std-ref"><span class="pre">edge_rebuild_reinstall_tasks</span></span></a></strong></code>, and the replay’s own variables, <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">qumulo_rebuild=true</span></code> among them.</p>
+<p>The role sets it in its own <code class="docutils literal notranslate"><span class="pre">vars/main.yml</span></code>, so a value in <code class="docutils literal notranslate"><span class="pre">group_vars</span></code>, <code class="docutils literal notranslate"><span class="pre">host_vars</span></code>, a play’s <code class="docutils literal notranslate"><span class="pre">vars</span></code> or <code class="docutils literal notranslate"><span class="pre">vars_files</span></code> is ignored, and the role refuses, at its start, a run whose inventory gives it. Give it with <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">edge_cache_resize_allow_rebuild=true</span></code> for the run that needs it. A run that gives it also has the role refuse, right after, an inventory value of the edge_rebuild role’s consents and of <code class="docutils literal notranslate"><span class="pre">qumulo_rebuild</span></code>, a true <code class="docutils literal notranslate"><span class="pre">portal_pair_allow_data_loss</span></code> from any source, and any <code class="docutils literal notranslate"><span class="pre">portal_pair_state</span></code> given with <code class="docutils literal notranslate"><span class="pre">-e</span></code>, before it reads the edge and in a check run too; that fails the edge, and the playbook goes on to the next. On the rebuild route only, after it has read the edge and before the rebuild starts, the role refuses <code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_replication_restore</span></code> from any source the same way; the other routes read neither.</p>
 <p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
 <ul class="simple">
 <li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">false</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
@@ -306,6 +308,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-main--qumulo_capacity/clamp" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">any</span> / <span class="ansible-option-required">required</span></p>
 </div></td>
 <td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The target clamp T, in bytes or as a size with a unit, such as <code class="docutils literal notranslate"><span class="pre">4TB</span></code> (10^12 bytes) or <code class="docutils literal notranslate"><span class="pre">4TiB</span></code> (2^40 bytes).</p>
+<p>Null passes the argument check, since the key is present and a <code class="docutils literal notranslate"><span class="pre">raw</span></code> option takes null, so the role refuses it before it reads the edge.</p>
 </div></td>
 </tr>
 <tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
@@ -322,6 +325,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </div></td>
 <td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>What the inventory expects of the license, <code class="docutils literal notranslate"><span class="pre">pending</span></code> or <code class="docutils literal notranslate"><span class="pre">required</span></code>, or <code class="docutils literal notranslate"><span class="pre">none</span></code> for an edge that runs without a license, within the capacity its formation gave it (G-EDGE-FLOOR). The license step of a baseline writes a <code class="docutils literal notranslate"><span class="pre">none</span></code> edge’s clamp with no license. It then limits a license that arrives later, and a clamp above 1 TB provisions nothing more until a license arrives.</p>
 <p>Read by the license step of a baseline, not by this role.</p>
+<p>The argument check refuses null.</p>
 <p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
 <ul class="simple">
 <li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;pending&quot;</span></code></p></li>
@@ -334,7 +338,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="parameter-main--qumulo_capacity/license_document"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-edge-cache-resize-role-parameter-main-qumulo-capacity-license-document"><strong>license_document</strong></p>
 <a class="ansibleOptionLink" href="#parameter-main--qumulo_capacity/license_document" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">any</span></p>
 </div></td>
-<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The license document issued for the edge’s UUID, encrypted with ansible-vault.</p>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The license document issued for the edge’s UUID, encrypted with ansible-vault in a <code class="docutils literal notranslate"><span class="pre">vault_</span></code> variable that this option refers to.</p>
 <p>Applied by the license step of a baseline and by <code class="docutils literal notranslate"><span class="pre">playbooks/edge_license_complete.yml</span></code>, not by this role.</p>
 </div></td>
 </tr>

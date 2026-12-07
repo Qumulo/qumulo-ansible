@@ -165,6 +165,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -231,8 +232,9 @@ forms of a pin.</p></li>
 </ol>
 <p>When you change the pin, rebuild the image or add <code class="docutils literal notranslate"><span class="pre">--force</span></code> to the install, or a cached image or a long-lived runner
 keeps the installed copy.
-The runner needs ansible-core 2.20 or later, and the clusters need Qumulo Core 7.10.3 or later;
-<a class="reference internal" href="../reference/tested-versions.html"><span class="std std-doc">Tested Qumulo Core versions</span></a> lists the builds the collection has passed against.</p>
+The runner needs ansible-core 2.16 or later, running on <a class="reference internal" href="../reference/tested-versions.html#controller-python"><span class="std std-ref">Python 3.11 or later</span></a>,
+and the clusters need Qumulo Core 7.10.0.3 or later;
+<a class="reference internal" href="../reference/tested-versions.html"><span class="std std-doc">Tested Qumulo Core versions</span></a> says which builds were tested and how to read their results.</p>
 </section>
 <section id="give-the-jobs-their-secrets">
 <h2>Give the jobs their secrets<a class="headerlink" href="#give-the-jobs-their-secrets" title="Link to this heading"></a></h2>
@@ -264,7 +266,10 @@ file when the job ends:</p>
 <a class="reference internal" href="store-secrets.html#from-the-environment"><span class="std std-ref">From the environment</span></a> shows.</p></li>
 <li><p>Have the pipeline set those variables from its secret store before the playbook starts.
 A variable that is unset reads as an empty string, and the first task that connects fails with
-<code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">exactly</span> <span class="pre">one</span> <span class="pre">of</span> <span class="pre">api_password</span> <span class="pre">or</span> <span class="pre">api_token</span> <span class="pre">for</span> <span class="pre">&lt;host&gt;</span></code>.</p></li>
+<code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">exactly</span> <span class="pre">one</span> <span class="pre">of</span> <span class="pre">api_password</span> <span class="pre">or</span> <span class="pre">api_token</span> <span class="pre">for</span> <span class="pre">&lt;host&gt;</span></code>. If the pipeline also exports <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code> or
+<code class="docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code>, an inventory of one cluster sends that host the exported one, when exactly one is exported, and
+an inventory of several refuses the task, naming the host and the variable
+(<a class="reference internal" href="../reference/variables.html#one-cluster-or-several"><span class="std std-ref">One cluster or several</span></a>).</p></li>
 </ol>
 </section>
 <section id="passwords-that-a-terraform-output-names">
@@ -317,7 +322,9 @@ A refusal names the flag it needs (<a class="reference internal" href="respond-t
 pipeline first learns which flag a change needs.</p>
 <ul class="simple">
 <li><p>A run-level flag or variable, such as <code class="docutils literal notranslate"><span class="pre">qumulo_allow_management_disruption</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_rebuild_allow_data_loss</span></code> or a
-<code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code> entry, goes on both jobs’ command lines with <code class="docutils literal notranslate"><span class="pre">-e</span></code>. Never put one in the inventory.</p></li>
+<code class="docutils literal notranslate"><span class="pre">qumulo_replication_release</span></code> entry, goes on both jobs’ command lines with <code class="docutils literal notranslate"><span class="pre">-e</span></code>. Never put one in the inventory:
+most of the roles and playbooks that hold one refuse a run whose inventory gives it, and the others ignore it
+(<a class="reference internal" href="../reference/variables.html#run-level-variables"><span class="std std-ref">Run-level variables</span></a> says which).</p></li>
 <li><p>A flag that is a key of an inventory item, such as <code class="docutils literal notranslate"><span class="pre">allow_admin_password_change</span></code> on a local user, goes in the
 inventory for both jobs and comes out once the apply is done.</p></li>
 <li><p>Pass consents with <code class="docutils literal notranslate"><span class="pre">-e</span></code>, never connection variables such as <code class="docutils literal notranslate"><span class="pre">qumulo_validate_certs</span></code>: an extra variable reaches every
@@ -362,13 +369,16 @@ To run the license play alone, add <code class="docutils literal notranslate"><s
 defines the host, never inside it.
 With <code class="docutils literal notranslate"><span class="pre">-i</span> <span class="pre">inventory</span></code>, that is <code class="docutils literal notranslate"><span class="pre">artifacts/</span></code> next to the <code class="docutils literal notranslate"><span class="pre">inventory</span></code> directory.
 Set <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code> to move it.
+<code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code>, when you set it, is where the restore keeps its record and stamps, and one of the directories it locks the edge under.
+The rebuild report, and the baseline’s stamp, stay under <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, and the restore reads the report
+and the stamps under both, so the two need not be the same directory.
 A host given on the command line, as in <code class="docutils literal notranslate"><span class="pre">-i</span> <span class="pre">edge01,</span></code>, has no default directory: set <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code> and
 <code class="docutils literal notranslate"><span class="pre">cluster_baseline_artifact_dir</span></code> for it.</p>
 <ol class="arabic simple">
-<li><p>Put the directory on storage that persists between jobs: a cache, a volume or a path on a long-lived runner.</p></li>
-<li><p>Make every job that runs the replay, the baseline or the second pass of that edge use the same directory.
-Those runs read the predestroy record, the rebuild report, the restore stamps in <code class="docutils literal notranslate"><span class="pre">artifacts/&lt;edge&gt;/restore/</span></code>, the
-restore record and the restore’s lock.
+<li><p>Put the directories on storage that persists between jobs: a cache, a volume or a path on a long-lived runner.</p></li>
+<li><p>Make every job that runs the replay, the baseline or the second pass of that edge use the same directories.
+Those runs read the predestroy record, the rebuild report, the restore stamps in <code class="docutils literal notranslate"><span class="pre">&lt;edge&gt;/restore/</span></code> under either
+directory, the restore record and the restore’s lock.
 A rebuild in one run (<code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">edge_rebuild_phase=all</span></code> with <code class="docutils literal notranslate"><span class="pre">edge_rebuild_reinstall_tasks</span></code>, as in
 <a class="reference internal" href="edge-rebuild.html#rebuild-in-one-run"><span class="std std-ref">Rebuild in one run</span></a>) removes only the hand-over of the predestroy record between
 jobs.
@@ -399,8 +409,10 @@ Either keep that storage readable only by the pipeline’s jobs and never upload
 A pipeline job in a fresh container or on a fresh runner is therefore always another controller.
 After a kill, its next run refuses until the killed run’s lease runs out, which is more than 24 hours with the
 defaults.
-Once you know the killed job is gone, remove <code class="docutils literal notranslate"><span class="pre">artifacts/&lt;edge&gt;/restore/lock</span></code> by hand and the next job goes on.
-The lock protects only runs that share the directory, so keep to one restore per edge at a time.
+Once you know the killed job is gone, remove its <code class="docutils literal notranslate"><span class="pre">artifacts/&lt;edge&gt;/restore/lock</span></code> by hand, and the same file under
+<code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> and <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code> when they are set
+(<a class="reference internal" href="../reference/upgrade.html#restore-locks"><span class="std std-ref">Restore locks</span></a> lists the directories), and the next job goes on.
+The lock protects only runs that share a directory, so keep to one restore per edge at a time.
 <a class="reference internal" href="restore-replica.html#a-lock-another-run-holds"><span class="std std-ref">A lock another run holds</span></a> has the rest of the lock rules.</p>
 </section>
 <section id="the-license-after-a-rebuild">
@@ -427,7 +439,8 @@ It should report <code class="docutils literal notranslate"><span class="pre">ch
 <li><p>For a pipeline that rebuilds edges, list <code class="docutils literal notranslate"><span class="pre">artifacts/edge01/</span></code> (or <code class="docutils literal notranslate"><span class="pre">&lt;edge_rebuild_artifact_dir&gt;/edge01/</span></code>) from a job on
 a fresh runner.
 It should hold the <code class="docutils literal notranslate"><span class="pre">predestroy-*.yml</span></code> record and, after the replay, the <code class="docutils literal notranslate"><span class="pre">rebuild-*.yml</span></code> report, with <code class="docutils literal notranslate"><span class="pre">restore/</span></code> once
-the baseline or the second pass has run.</p></li>
+the baseline or the second pass has run.
+With <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> set elsewhere, the second pass’s restore files are under that directory.</p></li>
 </ol>
 </section>
 <section id="see-also">

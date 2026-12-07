@@ -159,6 +159,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -258,9 +259,9 @@ below explain.</p>
 <p>The plugin checks that each name looks like an area name, and that a <code class="docutils literal notranslate"><span class="pre">cnq</span></code> entry with <code class="docutils literal notranslate"><span class="pre">terraform_provider</span></code> lists
 <code class="docutils literal notranslate"><span class="pre">network.floating_ips</span></code>.
 It does not check a name against the baseline’s areas.
-A name the baseline does not know matches nothing in a baseline run, and <code class="docutils literal notranslate"><span class="pre">capture_info</span></code> fails on it, because its
-<code class="docutils literal notranslate"><span class="pre">leave_out</span></code> accepts only the areas and parts it knows.
-A misspelt area therefore protects nothing, and a capture or a clone is where it shows.</p>
+A name the baseline does not know protects nothing, and is ignored with a warning, so a name from a newer Terraform
+wrapper does not stop a run, and a misspelt area shows; <a class="reference internal" href="../reference/variables.html#ownership"><span class="std std-ref">Inventory variables</span></a> says
+which runs warn and when.</p>
 </section>
 <section id="everything-that-is-not-listed-is-the-collection-s">
 <h2>Everything that is not listed is the collection’s<a class="headerlink" href="#everything-that-is-not-listed-is-the-collection-s" title="Link to this heading"></a></h2>
@@ -391,7 +392,7 @@ defaults to <code class="docutils literal notranslate"><span class="pre">false</
 <h2>Adoption and cloning leave the owned areas out<a class="headerlink" href="#adoption-and-cloning-leave-the-owned-areas-out" title="Link to this heading"></a></h2>
 <p>A capture writes the variables the baseline would read, so a capture of an owned area would write a file that the
 baseline then refuses.
-The capture playbook therefore passes the owned areas to <code class="docutils literal notranslate"><span class="pre">capture_info</span></code> as <code class="docutils literal notranslate"><span class="pre">leave_out</span></code>, and the file notes each area
+The capture playbook therefore passes the owned areas it knows to <code class="docutils literal notranslate"><span class="pre">capture_info</span></code> as <code class="docutils literal notranslate"><span class="pre">leave_out</span></code>, and the file notes each area
 that was left out.
 With <code class="docutils literal notranslate"><span class="pre">network.floating_ips</span></code> owned, the network document is written without its floating address ranges.
 With <code class="docutils literal notranslate"><span class="pre">dns.fqdn</span></code> owned, the authoritative DNS settings are written without <code class="docutils literal notranslate"><span class="pre">enabled</span></code> and <code class="docutils literal notranslate"><span class="pre">fqdn</span></code>.
@@ -417,8 +418,6 @@ Terraform or you declare the target’s.
 </section>
 <section id="tenants-and-the-network-document">
 <h2>Tenants and the network document<a class="headerlink" href="#tenants-and-the-network-document" title="Link to this heading"></a></h2>
-<p>Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.</p>
 <p>A tenant’s networks are part of the network document, so the ownership check reads the keys inside <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> as it
 reads the variables outside it.
 A tenant’s <code class="docutils literal notranslate"><span class="pre">networks</span></code> is in the area <code class="docutils literal notranslate"><span class="pre">network</span></code>, and the <code class="docutils literal notranslate"><span class="pre">floating_ip_ranges</span></code> of those networks are in

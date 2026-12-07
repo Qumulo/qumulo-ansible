@@ -183,6 +183,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -289,13 +290,13 @@ The reasons are in <a class="reference internal" href="../explanation/state-mana
 <td><p>with <code class="docutils literal notranslate"><span class="pre">qumulo_adopt=true</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">host_vars/&lt;host&gt;.yml</span></code> beside the inventory source that defines the host</p></td>
 <td><p>file 0644, a new <code class="docutils literal notranslate"><span class="pre">host_vars</span></code> directory 0755</p></td>
-<td><p>Every captured variable the host does not already have, with the same trailing comments.</p></td>
+<td><p>Every captured variable the inventory does not define, a null counting as undefined, with the same trailing comments.</p></td>
 </tr>
 </tbody>
 </table>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">qumulo_capture_dir</span></code> defaults to a <code class="docutils literal notranslate"><span class="pre">captures</span></code> directory beside the inventory source that defines the host: in the
-source’s parent when the source is a directory, in the file’s directory when it is a file.
+<li><p><code class="docutils literal notranslate"><span class="pre">qumulo_capture_dir</span></code>, unset or null, defaults to a <code class="docutils literal notranslate"><span class="pre">captures</span></code> directory beside the inventory source that defines the
+host: in the source’s parent when the source is a directory, in the file’s directory when it is a file.
 When several sources define the host, the first in sorted order is used.
 A host that comes from no inventory file or directory needs <code class="docutils literal notranslate"><span class="pre">qumulo_capture_dir</span></code>.</p></li>
 <li><p>The default capture directory is never inside a directory given to <code class="docutils literal notranslate"><span class="pre">-i</span></code> in that run, because Ansible reads every
@@ -306,6 +307,14 @@ With a file source such as <code class="docutils literal notranslate"><span clas
 <code class="docutils literal notranslate"><span class="pre">host_vars</span></code> fails first (see <a class="reference internal" href="#adoption-refusals">Adoption refusals</a>).</p></li>
 <li><p>The capture file holds <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>.
 The host file does not when the inventory defines it, as <code class="docutils literal notranslate"><span class="pre">hosts.yml</span></code> does.</p></li>
+<li><p>A variable the inventory sets to null does not count as one the inventory defines, so the host file holds the captured
+value, which outranks the null. A group’s <code class="docutils literal notranslate"><span class="pre">qumulo_quotas:</span> <span class="pre">~</span></code>, meant as “leave quotas alone”, therefore gets the
+captured quotas in the host file, and the baseline manages them from then on.
+The file’s header ends by naming each such variable and saying that deleting one from the file leaves it unset, and
+the run prints one line that names them and the file (<a class="reference internal" href="#shape-of-the-files">Shape of the files</a>). Nothing is added
+or printed when no variable the file holds is null in the inventory. When adoption writes the ownership pair because
+the inventory defines neither <code class="docutils literal notranslate"><span class="pre">qumulo_managed_by</span></code> nor <code class="docutils literal notranslate"><span class="pre">qumulo_terraform_owned_areas</span></code>, it names the one the inventory
+sets to null, or both, the same way.</p></li>
 <li><p>Capture uses the connection variables (<code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> and the rest) to reach the cluster
 and never writes them, so no file holds one.</p></li>
 <li><p>When the host defines <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>, the capture fails on a cluster with another UUID (the identity guard).</p></li>
@@ -323,7 +332,7 @@ and never writes them, so no file holds one.</p></li>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">qumulo_adopt</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">false</span></code></p></td>
-<td><p>When true, also write the host file.</p></td>
+<td><p>When true, also write the host file. A flag of the run that adopts the host: the play holds it <code class="docutils literal notranslate"><span class="pre">false</span></code> and refuses a value the inventory gives, so give it with <code class="docutils literal notranslate"><span class="pre">-e</span></code> on a run limited to the host.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">qumulo_capture_dir</span></code></p></td>
 <td><p>see above</p></td>
@@ -395,7 +404,9 @@ cluster.</p></li>
 A shared entry of the file, in a flat list, loses only the tenants the inventory declares it for.
 When it sets <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code>, it is written as the list of the present tenants that remain, and its comment says so:
 “its tenants: all is written as the list of the other tenants, which does not cover a tenant added to the inventory
-later”.</p>
+later”.
+Beside the captured tenants of <a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">the next section</a>, the list also names the
+tenants the inventory removes that the cluster holds.</p>
 <section id="when-the-inventory-defines-qumulo-tenants">
 <h5>When the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code><a class="headerlink" href="#when-the-inventory-defines-qumulo-tenants" title="Link to this heading"></a></h5>
 <p>The file cannot hold the captured <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> then, so adoption judges what each captured tenant holds against the
@@ -404,18 +415,31 @@ inventory’s, entry by entry, and writes what the inventory does not declare.</
 captured tenants:</p>
 <ul class="simple">
 <li><p>Tenant 1 is the cluster’s: the captured tenant renamed from <code class="docutils literal notranslate"><span class="pre">Default</span></code>, else the captured <code class="docutils literal notranslate"><span class="pre">Default</span></code>.
-An inventory entry with <code class="docutils literal notranslate"><span class="pre">previous_name:</span> <span class="pre">Default</span></code> renames it only when the cluster still holds <code class="docutils literal notranslate"><span class="pre">Default</span></code>, since the
-baseline renames a tenant only from a name the cluster holds.</p></li>
+A present inventory entry with <code class="docutils literal notranslate"><span class="pre">previous_name:</span> <span class="pre">Default</span></code> renames it only when the cluster still holds <code class="docutils literal notranslate"><span class="pre">Default</span></code>,
+since the baseline renames a tenant only from a name the cluster holds.</p></li>
 <li><p>The one tenant that a flat entry with no <code class="docutils literal notranslate"><span class="pre">tenants</span></code> names is the one tenant the run holds, which counts a tenant the
 inventory removes, as the baseline counts it until it deletes the tenant.</p></li>
-<li><p>A captured tenant that the inventory renames is matched to the inventory’s entry by <code class="docutils literal notranslate"><span class="pre">previous_name</span></code>, and written
+<li><p>A captured tenant that a present inventory entry renames is matched to that entry by <code class="docutils literal notranslate"><span class="pre">previous_name</span></code>, and written
 under the new name.
 The match applies only when the cluster does not already hold the entry’s name, as the baseline renames nothing
-then.</p></li>
+then.
+An entry that renames a tenant is that tenant’s entry before an entry under its old name, as the baseline reads
+them: beside <code class="docutils literal notranslate"><span class="pre">[{name:</span> <span class="pre">Corp,</span> <span class="pre">previous_name:</span> <span class="pre">Default},</span> <span class="pre">{name:</span> <span class="pre">Default}]</span></code> the cluster’s <code class="docutils literal notranslate"><span class="pre">Default</span></code> becomes <code class="docutils literal notranslate"><span class="pre">Corp</span></code>, and the
+entry named <code class="docutils literal notranslate"><span class="pre">Default</span></code> is a tenant the baseline creates.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code> means the captured tenants, not the tenants the inventory declares.
-A captured shared entry with <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code> is rewritten as the list of the cluster’s tenants, with a comment that
-says why, only when the inventory’s present tenants differ from the captured ones after its renames and removals;
-when it declares them, <code class="docutils literal notranslate"><span class="pre">all</span></code> means the same and is left as it is.</p></li>
+A captured shared entry with <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code> is rewritten as the list of the captured tenants under their names after
+the inventory’s renames, with a comment that says why, only when the inventory’s present tenants differ from the
+captured ones after its renames and removals; when it declares them, <code class="docutils literal notranslate"><span class="pre">all</span></code> means the same and is left as it is.
+The list names a tenant the inventory declares <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> too when the cluster holds it, as the list of a listed
+entry does, since the baseline reads a removed tenant in a shared entry as its claim of that tenant’s copy, and
+otherwise refuses to delete the tenant.
+Adoption’s cluster holds every captured tenant, so adoption lists each one, and an inventory that removes every
+captured tenant gets the entry written with them all.
+The comment names the removed tenants and says why they stay.
+A clone’s target is a new cluster that holds no copy of a source tenant it lacks, so its list leaves out a removed
+tenant the target does not hold, and, when no tenant is left in the list, the entry is left out, with the comment
+“its tenants: all would mean the tenants the inventory declares, and every tenant that holds it is one the inventory
+removes”.</p></li>
 </ul>
 <p>What adoption does for each captured tenant:</p>
 <ul class="simple">
@@ -452,10 +476,47 @@ A comment says that a rebuild deletes the <code class="docutils literal notransl
 <code class="docutils literal notranslate"><span class="pre">qumulo_tenants:</span> <span class="pre">[]</span></code> adoption refuses a cluster whose frontend networks belong to a tenant, as a single-tenant cluster’s
 belong to <code class="docutils literal notranslate"><span class="pre">Default</span></code>, unless the inventory lists them.
 <a class="reference internal" href="../how-to/adopt-a-cluster.html#when-adoption-refuses"><span class="std std-ref">When adoption refuses</span></a> gives the remedy.</p>
-<p>The clone leaves out <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> when the target’s inventory defines it, with a comment, and writes none of the
-tenants’ shares, exports or networks.
+<p>The clone also leaves out <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> when the target’s inventory defines it, with a comment, and judges each
+source tenant against the inventory’s entries as adoption does, so that no tenant’s shares or exports are dropped,
+unless the inventory removes the tenant, or the file can hold the share or export in neither flat list, which gets a
+comment.
+It writes no tenant’s networks, since the clone drops them.
+The target is fresh, so the clone reads the cluster’s tenants from the target’s own capture, not from the source’s:</p>
+<ul class="simple">
+<li><p>The source’s tenant 1 is the target’s tenant 1, whatever either is named, and any other source tenant is the target’s
+tenant of the same name.</p></li>
+<li><p>A present inventory entry with <code class="docutils literal notranslate"><span class="pre">previous_name</span></code> renames a target tenant only from a name the target holds, and only
+when the entry’s name is not one the target holds, as in adoption.
+It is the tenant’s entry before an entry under the old name, as in adoption.</p></li>
+<li><p>Each share and export of a source tenant that the inventory does not declare is written in the file’s flat
+<code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code> with <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">[&lt;tenant&gt;]</span></code>, naming the
+target’s tenant that it is, under that tenant’s name after the inventory’s renames.
+One the inventory declares the same way is left out with the usual comment.</p></li>
+<li><p>A shared entry of the flat lists names its tenants in <code class="docutils literal notranslate"><span class="pre">tenants</span></code>, and the clone writes them as the target’s tenants,
+under their names after the inventory’s renames.
+A tenant the inventory declares <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> stays in the list, which the baseline reads as its claim of the
+copy for removal.
+The list that replaces a <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code> names such a tenant only when the target holds it
+(<a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">when the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code></a>).</p></li>
+<li><p>A tenant the inventory declares <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> gets a comment, as in adoption, and nothing of it is written.
+When the target does not hold the tenant, the comment says the target does not get it, and counts the shares and
+exports that are not written.</p></li>
+<li><p>When the inventory’s entry names a source tenant otherwise on the target, as <code class="docutils literal notranslate"><span class="pre">{name:</span> <span class="pre">Default}</span></code> beside a source whose
+tenant 1 is <code class="docutils literal notranslate"><span class="pre">Corp</span></code>, the entry applies to the target’s tenant, the shares are written under the entry’s name, and a
+comment says that the source’s name is not kept.</p></li>
+<li><p>The inventory’s entry for a tenant applies to the target.
+A switch or setting that the entry leaves out can be refused
+(<a class="reference internal" href="#what-the-adoption-and-the-clone-refuse">what the adoption and the clone refuse</a>).</p></li>
+<li><p>A tenant the inventory does not declare and the target holds with the source’s switches and settings gets the comment
+adoption writes.</p></li>
+<li><p>When the inventory defines the flat <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code> too, a share or export of a source
+tenant that the file can hold in neither list gets a comment, as in adoption, and the inventory’s list applies.
+The comment says to declare the entry under its tenant in the inventory’s <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, and adds that the baseline
+does not create it.</p></li>
+</ul>
+<p><a class="reference internal" href="#what-the-adoption-and-the-clone-refuse">What the adoption and the clone refuse</a> lists the refusals.
 The documentation of the <a class="reference internal" href="../collections/qumulo/cluster/host_vars_duplicates_filter.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">host_vars_duplicates</span></code></span></a> filter says how the
-filter takes the captured tenants.</p>
+filter takes the captured tenants and the target’s.</p>
 </section>
 <section id="what-is-compared-as-the-same-values">
 <h5>What is compared as the same values<a class="headerlink" href="#what-is-compared-as-the-same-values" title="Link to this heading"></a></h5>
@@ -473,9 +534,9 @@ The entry is still left out.
 When such a key holds a value that a create does not give, its comment names the key and says the cluster keeps it.</p></li>
 <li><p>Clone: the target is fresh, so the baseline creates each share or export from the inventory’s entry alone, and each
 key it omits takes the create default.
-A key whose value in the source differs from that default refuses, as “with other values of <code class="docutils literal notranslate"><span class="pre">&lt;keys&gt;</span></code>, which the
-inventory’s entry leaves out”.
-A key equal to its default does not.</p></li>
+A key whose value in the source differs from that default is refused
+(<a class="reference internal" href="#what-the-adoption-and-the-clone-refuse">what the adoption and the clone refuse</a>).
+A key equal to its default is not.</p></li>
 </ul>
 <p>A key set to null counts as left out.</p>
 <p>The <code class="docutils literal notranslate"><span class="pre">host_vars_duplicates</span></code> documentation lists the create defaults, as observed on Qumulo Core 7.10.3.
@@ -490,11 +551,56 @@ inventory entry that leaves out the one the source’s entry gives.</p>
 <li><p>a share or export the inventory declares with other values, which the message lists as the keys that differ;</p></li>
 <li><p>for the clone only, a share or export whose entry gives a key the inventory’s entry leaves out, with a value other
 than a create gives;</p></li>
-<li><p>for the adoption only, beside an inventory that defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, a captured tenant whose switches or settings
-the inventory declares with other values, and a captured tenant network the inventory does not list for that tenant, or
-lists with other values
-(<a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">when the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code></a>).</p></li>
+<li><p>beside an inventory that defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, a captured tenant whose switches or settings the inventory declares
+with other values
+(<a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">when the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code></a>);</p></li>
+<li><p>for the adoption only, beside such an inventory, a captured tenant network the inventory does not list for that
+tenant, or lists with other values;</p></li>
+<li><p>a flat shared entry of the file whose <code class="docutils literal notranslate"><span class="pre">tenants</span></code> names a tenant that no captured tenant has.
+A capture names in a shared entry only the tenants it captures, so this is a defect, not something the inventory
+causes, and its message says to report it.
+Troubleshooting gives the message and what to do (<a class="reference internal" href="troubleshooting.html#adoption"><span class="std std-ref">adoption</span></a>,
+<a class="reference internal" href="troubleshooting.html#cloning"><span class="std std-ref">cloning</span></a>);</p></li>
+<li><p>for the clone only, beside such an inventory, two source tenants that would be one target tenant, and the message
+names both and the reason.
+Either the inventory renames the target tenant that holds one of them to the other’s name: “tenants Default and eng of
+the source, which the target would hold as one tenant, eng, since the inventory’s qumulo_tenants[eng] renames the
+target’s Default to eng through previous_name”.
+Or the source’s renamed tenant 1, which is the target’s tenant 1, sits beside a source tenant named as the target’s
+tenant 1, and nothing renames: “tenants Corp and Default of the source, which the target would hold as one tenant,
+Default, since the source’s Corp is the target’s tenant 1”;</p></li>
+<li><p>for the clone only, beside such an inventory, a source tenant that:</p>
+<ul>
+<li><p>the inventory does not declare and the target does not hold, since nothing creates it for its shares and exports;</p></li>
+<li><p>the target holds only as its tenant 1, which another source tenant is, with that reason in the message;</p></li>
+<li><p>the target holds under another name, and the inventory has no entry for the target’s tenant, under its name or
+renaming it with <code class="docutils literal notranslate"><span class="pre">previous_name</span></code>, as when the source’s tenant 1 is <code class="docutils literal notranslate"><span class="pre">Corp</span></code> and the inventory declares neither
+<code class="docutils literal notranslate"><span class="pre">Default</span></code> nor an entry with <code class="docutils literal notranslate"><span class="pre">previous_name:</span> <span class="pre">Default</span></code>.
+An entry for the target’s <code class="docutils literal notranslate"><span class="pre">Default</span></code> applies instead, and the shares are written naming the tenant it gives:
+<code class="docutils literal notranslate"><span class="pre">Default</span></code>, or the new name of an entry with <code class="docutils literal notranslate"><span class="pre">previous_name:</span> <span class="pre">Default</span></code>;</p></li>
+<li><p>the inventory does not declare and whose switches or settings differ from the target’s;</p></li>
+<li><p>the inventory declares, but whose entry leaves out a switch, a setting, or an option of its <code class="docutils literal notranslate"><span class="pre">smb_settings</span></code> or
+<code class="docutils literal notranslate"><span class="pre">nfs_settings</span></code> mapping, whose value on the target differs from the source’s.
+The message says “which the inventory’s entry leaves out” after the keys, and names an option as
+<code class="docutils literal notranslate"><span class="pre">smb_settings.session_encryption</span></code>.
+The target’s value is its own for a tenant it holds, and what a create gives for a tenant the first pass creates:
+every switch <code class="docutils literal notranslate"><span class="pre">false</span></code>, and <code class="docutils literal notranslate"><span class="pre">smb_settings</span></code> and <code class="docutils literal notranslate"><span class="pre">nfs_settings</span></code> <code class="docutils literal notranslate"><span class="pre">inherit</span></code>.
+An option that the entry’s mapping leaves out is the target’s override’s, when it holds one, and else the global
+setting that the first pass starts a new override from: the file’s <code class="docutils literal notranslate"><span class="pre">qumulo_smb_settings</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_settings</span></code>,
+else the inventory’s keys over the target’s.</p></li>
 </ul>
+</li>
+<li><p>for the clone only, beside an inventory that defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, a target whose capture holds no tenant list.
+The play fails first, before it judges any tenant, with the reason the capture gives for the tenants area.</p></li>
+</ul>
+<p>On the clone, each message about one tenant says “the source” where the adoption’s says “the capture”, and “the target”
+where it says “the cluster”, and ends with the entry to declare, as the source holds the tenant: “(the entry as the
+source holds it: {name: Corp, previous_name: Default, web_ui_enabled: true, smb_settings: inherit, nfs_settings:
+inherit, …})”.
+The entry holds the tenant’s name, its <code class="docutils literal notranslate"><span class="pre">previous_name</span></code> when the target holds it under another name or the source’s
+tenant 1 is renamed, its switches and its settings.
+A share or export that the file can hold in neither list is not refused beside such an inventory; it gets a comment
+(<a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">when the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code></a>).</p>
 <p>The adoption has written <code class="docutils literal notranslate"><span class="pre">captures/&lt;host&gt;/host_vars.captured.yml</span></code> by then, and the clone writes nothing.
 Each refusal entry reads as “the SMB share Projects of tenant Default, which the inventory declares in
 qumulo_smb_shares[0] and the file in qumulo_tenants[Default].smb_shares[1] with other values of fs_path”.
@@ -629,7 +735,7 @@ Lists are sorted and values canonical, so a second capture of an unchanged clust
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">portal</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code>: <code class="docutils literal notranslate"><span class="pre">hub</span></code>, <code class="docutils literal notranslate"><span class="pre">type</span></code>, <code class="docutils literal notranslate"><span class="pre">roots</span></code></p></td>
-<td><p>The spoke portal, its hub named by inventory host, and its roots</p></td>
+<td><p>The spoke portal, its hub named by inventory host, its type as the portal reads it (<code class="docutils literal notranslate"><span class="pre">paused</span></code> and <code class="docutils literal notranslate"><span class="pre">suspended</span></code> included, which the baseline sets), and its roots</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">portal_spoke</span></code>, <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code></p></td>
 <td><p>for one ACCEPTED spoke portal whose hub is in the inventory (see <a class="reference internal" href="#what-capture-leaves-out">Left out</a>)</p></td>
 </tr>
@@ -711,8 +817,6 @@ is left out.</p></li>
 </section>
 <section id="tenants">
 <h4>Tenants<a class="headerlink" href="#tenants" title="Link to this heading"></a></h4>
-<p>Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.</p>
 <p>The <code class="docutils literal notranslate"><span class="pre">tenants</span></code> area runs after <code class="docutils literal notranslate"><span class="pre">network</span></code>, <code class="docutils literal notranslate"><span class="pre">smb</span></code> and <code class="docutils literal notranslate"><span class="pre">nfs</span></code>, which hand it what each tenant holds. It writes
 <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> on every cluster that offers the tenant list, by tenant name and never by id, sorted by name. A cluster
 with one tenant has one entry. No tenant id is written anywhere in a capture. Each entry holds:</p>
@@ -742,7 +846,9 @@ capture does not write.
 </li>
 <li><p><code class="docutils literal notranslate"><span class="pre">networks</span></code>, the tenant’s frontend networks without a tenant id, <code class="docutils literal notranslate"><span class="pre">[]</span></code> for a tenant with none, when the <code class="docutils literal notranslate"><span class="pre">network</span></code> area
 is read. A network on a frontend VLAN has <code class="docutils literal notranslate"><span class="pre">vlan_id</span></code>, and <code class="docutils literal notranslate"><span class="pre">mtu</span></code> when the VLAN sets one. <code class="docutils literal notranslate"><span class="pre">managed_interfaces</span></code> is written
-without the VLANs that carry only tenant networks, and the frontend bond’s network list without tenant networks;</p></li>
+without the VLANs that carry only tenant networks, and the frontend bond’s network list without tenant networks. Once a
+tenant network is written under its tenant, a VLAN that carries no network is left out with them, so capture notes it in <code class="docutils literal notranslate"><span class="pre">left_out</span></code> as <code class="docutils literal notranslate"><span class="pre">VLAN</span> <span class="pre">&lt;id&gt;</span></code>: a run of the
+inventory removes it, and adding it to <code class="docutils literal notranslate"><span class="pre">qumulo_network.managed_interfaces.frontend_vlans</span></code> keeps it;</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">smb_settings</span></code> and <code class="docutils literal notranslate"><span class="pre">nfs_settings</span></code>, when the <code class="docutils literal notranslate"><span class="pre">smb</span></code> or <code class="docutils literal notranslate"><span class="pre">nfs</span></code> area is read: <code class="docutils literal notranslate"><span class="pre">inherit</span></code> for a tenant with no override, and
 the override’s full record for one with it, an override equal to the global settings included;</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">smb_shares</span></code> and <code class="docutils literal notranslate"><span class="pre">nfs_exports</span></code>, each left out when empty. The factory <code class="docutils literal notranslate"><span class="pre">Files</span></code> share and <code class="docutils literal notranslate"><span class="pre">/</span></code> export stay under tenant 1.
@@ -758,11 +864,15 @@ entries are sorted by name, then by their first tenant. Every other copy goes un
 and export never merge.</p></li>
 <li><p>A network of the backend bond, or that no tenant holds, goes in <code class="docutils literal notranslate"><span class="pre">qumulo_network.frontend_networks</span></code>. Capture notes a
 backend network a tenant holds on a cluster with two or more tenants, which a replay onto a rebuilt cluster refuses
-while a tenant holds it, and an unbound network on such a cluster. A rebuild whose replay has several tenants
-refuses, in its preflight, an unbound network that the newly formed edge lacks (on managed networking, any network
-but 1; on host-managed networking, none, since the replay’s tenant 1 pass writes every network sent with no tenant
-first), and otherwise puts it in tenant 1, which the preflight reports as drift;
-<a class="reference internal" href="../explanation/rebuilds.html#a-network-sent-with-no-tenant"><span class="std std-ref">A network sent with no tenant</span></a> says when.</p></li>
+while a tenant holds it, and an unbound network on such a cluster. It notes an unbound network off the backend bond on
+a cluster whose one tenant is tenant 1 too, when it read the tenant list: a replay onto that cluster leaves the
+network unbound, but a rebuild puts it in tenant 1, which the preflight reports as drift, so the note says to list the
+network under the tenant that is to hold it. A cluster whose one tenant is another gets the note for several tenants,
+with or without the tenants area, since a rebuild adds <code class="docutils literal notranslate"><span class="pre">Default</span></code> beside the cluster’s tenant. A rebuild whose replay
+has several tenants refuses, in its preflight, an unbound network that the newly formed edge lacks (on managed
+networking, any network but 1; on host-managed networking, none, since the replay’s tenant 1 pass writes every network
+sent with no tenant first), and otherwise puts it in tenant 1, which the preflight reports as drift; <a class="reference internal" href="../explanation/rebuilds.html#a-network-sent-with-no-tenant"><span class="std std-ref">A network sent
+with no tenant</span></a> says when.</p></li>
 <li><p>On a cloud cluster, which capture knows from the protection type, the six switches are left out of every entry and
 noted once, since no cloud cluster supports a tenant write.</p></li>
 </ul>
@@ -834,7 +944,7 @@ After a rebuild the baseline makes a new key and writes its secret under the hos
 <section id="areas-terraform-owns">
 <h3>Areas Terraform owns<a class="headerlink" href="#areas-terraform-owns" title="Link to this heading"></a></h3>
 <p>The playbook reads <code class="docutils literal notranslate"><span class="pre">cluster_baseline_owned_areas</span></code> from the
-<a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/roles/cluster_baseline/vars/main.yml">role’s vars</a> and passes it as <code class="docutils literal notranslate"><span class="pre">leave_out</span></code>.
+<a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/roles/cluster_baseline/vars/main/ownership.yml">role’s vars</a> and passes the areas of it that the role knows as <code class="docutils literal notranslate"><span class="pre">leave_out</span></code>.
 That list is <code class="docutils literal notranslate"><span class="pre">qumulo_terraform_owned_areas</span></code>, which defaults to <code class="docutils literal notranslate"><span class="pre">[network.floating_ips]</span></code> when <code class="docutils literal notranslate"><span class="pre">qumulo_managed_by</span></code> is
 <code class="docutils literal notranslate"><span class="pre">terraform_provider</span></code>, unless <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_kind</span></code> is <code class="docutils literal notranslate"><span class="pre">edge</span></code> or <code class="docutils literal notranslate"><span class="pre">baremetal</span></code>, and to nothing otherwise.</p>
 <table class="docutils align-default">
@@ -862,7 +972,7 @@ That list is <code class="docutils literal notranslate"><span class="pre">qumulo
 <p>Any other name fails <code class="docutils literal notranslate"><span class="pre">capture_info</span></code> before a request is sent.
 An area that is left out raises none of its secrets, so a left-out <code class="docutils literal notranslate"><span class="pre">ssl</span></code> area names no certificate to supply.</p>
 <p>With <code class="docutils literal notranslate"><span class="pre">qumulo_adopt=true</span></code>, the host file gets <code class="docutils literal notranslate"><span class="pre">qumulo_managed_by:</span> <span class="pre">none</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_terraform_owned_areas:</span> <span class="pre">[]</span></code> when the
-inventory defines neither variable, and neither otherwise.
+inventory defines neither variable (a null counts as undefined), and neither otherwise.
 A hand-written <code class="docutils literal notranslate"><span class="pre">qumulo_managed_by:</span> <span class="pre">terraform_provider</span></code> therefore keeps the floating addresses Terraform’s, unless the
 host’s <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_kind</span></code> is <code class="docutils literal notranslate"><span class="pre">edge</span></code> or <code class="docutils literal notranslate"><span class="pre">baremetal</span></code>.
 The adoption of a host from the <a class="reference internal" href="terraform-inventory.html"><span class="std std-doc">Terraform inventory plugin</span></a> leaves out every variable the
@@ -890,7 +1000,7 @@ of the file, under “Read from the cluster but left out”.</p>
 <td><p>The target directory is declared by its path alone, and replication sets what is inside it. No comment is written for it.</p></td>
 </tr>
 <tr class="row-odd"><td><p>A spoke portal</p></td>
-<td><p>It is not ACCEPTED; or another portal is already declared (<code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code> declares one); or no inventory host has the hub’s <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>; or a root’s directory no longer exists; or the hub has not reported every root’s path.</p></td>
+<td><p>It is not ACCEPTED; or another portal is already declared (<code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code> declares one); or no inventory host has the hub’s <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>; or a root’s directory no longer exists; or the hub has not reported every root’s path. A spoke on Qumulo Core 7.10.0.3 carries no hub path for a root, so below 7.10.3 its comment names the running release and says to declare <code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code> by hand.</p></td>
 </tr>
 <tr class="row-even"><td><p>A replication relationship</p></td>
 <td><p>It has ENDED; or no inventory host has the target’s <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>; or its blackout windows have no timezone (<a class="reference internal" href="quirks.html"><span class="std std-doc">QUIRK-019</span></a>), which the replication roles refuse.</p></td>
@@ -904,28 +1014,31 @@ of the file, under “Read from the cluster but left out”.</p>
 <tr class="row-odd"><td><p>A tenant’s identity, and a network layout the baseline refuses</p></td>
 <td><p>The tenant uses an identity configuration other than tenant 1’s, or a VLAN carries two tenants’ networks, or a backend network or an unbound network sits on a multi-tenant cluster. The entry is still written. See <a class="reference internal" href="#tenants">Tenants</a>.</p></td>
 </tr>
-<tr class="row-even"><td><p>An S3 bucket policy</p></td>
+<tr class="row-even"><td><p>An unbound network on a cluster of one tenant</p></td>
+<td><p>No tenant holds the network, it is off the backend bond, and capture read the tenant list. The network is still written. See <a class="reference internal" href="#tenants">Tenants</a>.</p></td>
+</tr>
+<tr class="row-odd"><td><p>An S3 bucket policy</p></td>
 <td><p>Its principals cannot be converted to trustees.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Each key of the file system key store</p></td>
+<tr class="row-even"><td><p>Each key of the file system key store</p></td>
 <td><p>Always. The cluster registers a key only with its name signed by its private key, and keeps neither. A key is named by name and id. When the API user may not read the key store, one entry says so instead.</p></td>
 </tr>
-<tr class="row-even"><td><p>The <code class="docutils literal notranslate"><span class="pre">lock_key</span></code> of a snapshot policy</p></td>
+<tr class="row-odd"><td><p>The <code class="docutils literal notranslate"><span class="pre">lock_key</span></code> of a snapshot policy</p></td>
 <td><p>Only when the API user may not read the key store, or the cluster stored the key with no name (QUIRK-120). Capture otherwise writes it by the key’s name. Without a name it cannot name the key, and an id here can name another key elsewhere, so the entry has no <code class="docutils literal notranslate"><span class="pre">lock_key</span></code> and a note names the key’s id and says to declare the key by its name, or, when it has no name, by its id on the cluster the inventory is applied to.</p></td>
 </tr>
-<tr class="row-odd"><td><p>The configured domain controllers</p></td>
+<tr class="row-even"><td><p>The configured domain controllers</p></td>
 <td><p>The cluster does not read them back for the joined domain (<a class="reference internal" href="gaps.html"><span class="std std-doc">G-AD-DCS</span></a>).</p></td>
 </tr>
-<tr class="row-even"><td><p>The permissions mode, the Web UI inactivity timeout</p></td>
+<tr class="row-odd"><td><p>The permissions mode, the Web UI inactivity timeout</p></td>
 <td><p>The cluster uses a value the module does not take: a mode <code class="docutils literal notranslate"><span class="pre">filesystem_settings</span></code> does not offer, or a timeout that is not whole minutes.</p></td>
 </tr>
-<tr class="row-odd"><td><p>The authoritative DNS settings, the Nexus connection, the audit destinations, the TLS cipher suites, the eviction threshold</p></td>
+<tr class="row-even"><td><p>The authoritative DNS settings, the Nexus connection, the audit destinations, the TLS cipher suites, the eviction threshold</p></td>
 <td><p>The cluster does not offer the feature.</p></td>
 </tr>
-<tr class="row-even"><td><p>The floating IP ranges, the authoritative DNS name and whether it answers, a CloudWatch audit destination</p></td>
+<tr class="row-odd"><td><p>The floating IP ranges, the authoritative DNS name and whether it answers, a CloudWatch audit destination</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">leave_out</span></code> names <code class="docutils literal notranslate"><span class="pre">network.floating_ips</span></code>, <code class="docutils literal notranslate"><span class="pre">dns.fqdn</span></code> or <code class="docutils literal notranslate"><span class="pre">audit.cloudwatch</span></code> (see <a class="reference internal" href="#areas-terraform-owns">Areas Terraform owns</a>).</p></td>
 </tr>
-<tr class="row-odd"><td><p>The separate lookup overrides of an address</p></td>
+<tr class="row-even"><td><p>The separate lookup overrides of an address</p></td>
 <td><p>The cluster lists the address in more than one entry. They are captured as one, with the names in table order.</p></td>
 </tr>
 </tbody>
@@ -990,7 +1103,8 @@ source records the address it reaches the target at (<a class="reference interna
 <li><p>at least one record exists, and none is unusable;</p></li>
 <li><p>every record gives the same value.</p></li>
 </ul>
-<p>A record is unusable when its portal is not ACCEPTED and ACTIVE, or its replication is not ESTABLISHED.
+<p>A record is unusable when its portal is not ACCEPTED, or is ACCEPTED but not ACTIVE and not paused or suspended, or its replication is not ESTABLISHED.
+The addresses of an ACCEPTED portal that is paused or suspended are usable whatever its status, since a suspended portal reads INACTIVE until its type is changed back, so a capture of one replays.
 A portal being deleted, and a replication relationship that has ENDED, is ignored.</p>
 <table class="docutils align-default">
 <thead>
@@ -1095,6 +1209,13 @@ The empty string is written as <code class="docutils literal notranslate"><span 
 <li><p>Each secret to supply is a comment: <code class="docutils literal notranslate"><span class="pre">#</span> <span class="pre">&lt;variables&gt;:</span></code> and then the reason, indented.
 Lines with the same reason share one heading.</p></li>
 <li><p>Each item left out is a comment: <code class="docutils literal notranslate"><span class="pre">#</span> <span class="pre">&lt;what&gt;:</span></code> and then the reason, indented.</p></li>
+<li><p>Once the adoption or the clone has written its <code class="docutils literal notranslate"><span class="pre">host_vars</span></code> file, the play also prints the items left out that the
+file’s comments end with, under “Read from the cluster but left out”, as each <code class="docutils literal notranslate"><span class="pre">&lt;what&gt;:</span> <span class="pre">&lt;reason&gt;</span></code> in the comments’ own
+words when there are five or fewer, and otherwise how many there are and the file to read.
+It prints nothing when the file leaves out nothing.
+Under <code class="docutils literal notranslate"><span class="pre">--check</span></code> no file is written, so the line says the file “would leave out” what follows, which its comments
+“would end with”, and the line about a variable the file holds over the inventory’s null says the file “would hold”
+the value.</p></li>
 </ul>
 <p>The host file’s header is the first three lines of the sample.
 The capture file’s header reads “Captured from <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;</span></code> by playbooks/capture.yml” and says that it is a one-time
@@ -1155,8 +1276,8 @@ import.</p>
 <span class="c1"># Never captured. Supply each of these to manage what it guards, a secret encrypted with ansible-vault:</span>
 <span class="c1">#</span>
 <span class="c1"># qumulo_local_users[admin].password:</span>
-<span class="c1">#   the cluster never returns a password; give the user's password, encrypted with ansible-vault, to set it when the</span>
-<span class="c1">#   user is created, or on every run with update_password: always</span>
+<span class="c1">#   the cluster never returns a password; give the user's password, encrypted with ansible-vault in a vault_ variable</span>
+<span class="c1">#   that it refers to, to set it when the user is created, or on every run with update_password: always</span>
 </pre></div>
 </div>
 <p>The sample is of a cluster that has no frontend network yet, so <code class="docutils literal notranslate"><span class="pre">Default</span></code> has <code class="docutils literal notranslate"><span class="pre">networks:</span> <span class="pre">[]</span></code>; on a cluster with one, the
@@ -1187,7 +1308,7 @@ The target is a second cluster with a name of its own, and the clone never claim
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_source</span></code></p></td>
 <td><p>yes</p></td>
 <td><p></p></td>
-<td><p>The source: an inventory host, or the name of a source outside the inventory, which then only names it in messages and in the file’s header.</p></td>
+<td><p>The source: an inventory host, or the name of a source outside the inventory, which then only names it in messages and in the file’s header, and holds no colon or square bracket. The <code class="docutils literal notranslate"><span class="pre">clone_edge_source_*</span></code> variables are refused beside an inventory host.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_target</span></code></p></td>
 <td><p>yes</p></td>
@@ -1212,7 +1333,7 @@ The target is a second cluster with a name of its own, and the clone never claim
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_allow_configured_target</span></code></p></td>
 <td><p>no</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">false</span></code></p></td>
-<td><p>Clone onto a target that holds configuration formation does not create. True in effect when this clone’s own file exists.</p></td>
+<td><p>Clone onto a target that holds configuration formation does not create. True in effect when this clone’s own file exists. A consent for one run: the play holds it <code class="docutils literal notranslate"><span class="pre">false</span></code> and refuses a value the inventory gives for the target, so give it with <code class="docutils literal notranslate"><span class="pre">-e</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_host_vars_dir</span></code></p></td>
 <td><p>no</p></td>
@@ -1235,13 +1356,13 @@ The target is a second cluster with a name of its own, and the clone never claim
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_source_api_password</span></code></p></td>
-<td><p>no</p></td>
-<td><p>empty</p></td>
+<td><p>one of the two, for a source outside the inventory</p></td>
 <td><p></p></td>
+<td><p>A source outside the inventory with neither a password nor a token is refused before it is added.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_source_api_token</span></code></p></td>
-<td><p>no</p></td>
-<td><p>empty</p></td>
+<td><p>one of the two, for a source outside the inventory</p></td>
+<td><p></p></td>
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_source_validate_certs</span></code></p></td>
@@ -1251,17 +1372,28 @@ The target is a second cluster with a name of its own, and the clone never claim
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_source_ca_path</span></code></p></td>
 <td><p>no</p></td>
-<td><p>unset</p></td>
-<td><p></p></td>
+<td><p>unset, which verifies with the system’s trust store</p></td>
+<td><p>Neither the <code class="docutils literal notranslate"><span class="pre">qumulo_ca_path</span></code> of the inventory’s <code class="docutils literal notranslate"><span class="pre">all</span></code> group nor <code class="docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> stands in for it.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clone_edge_source_cluster_uuid</span></code></p></td>
 <td><p>no</p></td>
-<td><p>empty</p></td>
+<td><p>unset, which turns the identity guard off</p></td>
 <td><p>The UUID the source must have, for the identity guard.</p></td>
 </tr>
 </tbody>
 </table>
-<p>A key of <code class="docutils literal notranslate"><span class="pre">clone_edge_supply</span></code> is <code class="docutils literal notranslate"><span class="pre">&lt;variable&gt;.&lt;key&gt;</span></code>, such as <code class="docutils literal notranslate"><span class="pre">qumulo_ad.join_user</span></code>, or
+<p>Any other <code class="docutils literal notranslate"><span class="pre">clone_edge_source_*</span></code> variable but <code class="docutils literal notranslate"><span class="pre">clone_edge_source_api_host</span></code> given as null reads as unset,
+so it takes its default.
+A source outside the inventory takes no credential, port, certificate setting, CA path or UUID from the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code>
+environment variables, which describe the play’s own clusters, not an address given on the command line: its reads run
+with <code class="docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> empty, the plugin keeps the other covered variables from a second cluster, and the play gives
+every other setting.
+<code class="docutils literal notranslate"><span class="pre">QUMULO_REQUEST_TIMEOUT</span></code> and <code class="docutils literal notranslate"><span class="pre">QUMULO_RETRY_TIMEOUT</span></code> still set its timeouts. The source makes the inventory’s clusters
+more than one, so for the rest of the run the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> variables fill the target’s connection no more either, but for
+<code class="docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> and the timeouts: a target that leaves its password, or another setting, to an exported variable is
+refused at its first read (<a class="reference internal" href="variables.html#one-cluster-or-several"><span class="std std-ref">One cluster or several</span></a>). An exported
+<code class="docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> with no <code class="docutils literal notranslate"><span class="pre">clone_edge_source_cluster_uuid</span></code> is refused before the source is added.
+A key of <code class="docutils literal notranslate"><span class="pre">clone_edge_supply</span></code> is <code class="docutils literal notranslate"><span class="pre">&lt;variable&gt;.&lt;key&gt;</span></code>, such as <code class="docutils literal notranslate"><span class="pre">qumulo_ad.join_user</span></code>, or
 <code class="docutils literal notranslate"><span class="pre">qumulo_local_users[&lt;name&gt;].password</span></code>.
 A key that no supply line of the file names fails the clone.
 Ansible cannot tell a variable given with <code class="docutils literal notranslate"><span class="pre">-e</span></code> from one the inventory defines.
@@ -1383,7 +1515,7 @@ to Terraform left out.</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code></p></td>
 <td><p>filter</p></td>
-<td><p>Every tenant is kept, with its <code class="docutils literal notranslate"><span class="pre">name</span></code>, <code class="docutils literal notranslate"><span class="pre">previous_name</span></code>, switches, <code class="docutils literal notranslate"><span class="pre">smb_settings</span></code> and <code class="docutils literal notranslate"><span class="pre">nfs_settings</span></code>. <code class="docutils literal notranslate"><span class="pre">networks</span></code> is dropped from every entry, with one note for each tenant that had any, since the networks hold the source’s own addresses. Each nested share and export passes the filter the flat lists pass, so one in a spoke root or a replication target directory is left out with the note a flat one gets, naming its tenant. The shared entries of the flat lists are filtered as those lists are.</p></td>
+<td><p>Every tenant is kept, with its <code class="docutils literal notranslate"><span class="pre">name</span></code>, <code class="docutils literal notranslate"><span class="pre">previous_name</span></code>, switches, <code class="docutils literal notranslate"><span class="pre">smb_settings</span></code> and <code class="docutils literal notranslate"><span class="pre">nfs_settings</span></code>. <code class="docutils literal notranslate"><span class="pre">networks</span></code> is dropped from every entry, with one note for each tenant that had any, since the networks hold the source’s own addresses. Each nested share and export passes the filter the flat lists pass, so one in a spoke root or a replication target directory is left out with the note a flat one gets, naming its tenant. The shared entries of the flat lists are filtered as those lists are. When the target’s inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, the file leaves it out, and the clone writes the shares and exports the inventory does not declare in the flat lists, and notes or refuses the others (<a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">the rules</a>).</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">qumulo_s3_bucket_policies</span></code></p></td>
 <td><p>filter</p></td>
@@ -1495,19 +1627,36 @@ inventory already defines, with a note, and removes its supply lines.</p>
 <code class="docutils literal notranslate"><span class="pre">qumulo_ad</span></code> with only <code class="docutils literal notranslate"><span class="pre">join_user</span></code> and <code class="docutils literal notranslate"><span class="pre">join_password</span></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_kerberos</span></code> with only <code class="docutils literal notranslate"><span class="pre">keytab</span></code> or <code class="docutils literal notranslate"><span class="pre">keytab_path</span></code>,
 <code class="docutils literal notranslate"><span class="pre">qumulo_monitoring</span></code> with only <code class="docutils literal notranslate"><span class="pre">nexus_join_key</span></code>, and <code class="docutils literal notranslate"><span class="pre">qumulo_capacity</span></code> with only <code class="docutils literal notranslate"><span class="pre">license_document</span></code> each keep the
 source’s other settings in the file.
-The first pass takes those secrets from the inventory, but the file’s variable outranks the inventory’s from then on,
-and the note says to move the secrets into the file.</p>
+The first pass takes only those secrets from the inventory, not the rest of its mapping, since the file holds the
+source’s other keys.
+The file’s variable outranks the inventory’s from then on, and the note says to move the secrets into the file.</p>
 <ul class="simple">
-<li><p>A mapping key counts only when its value is not empty (an empty string, list or mapping, <code class="docutils literal notranslate"><span class="pre">false</span></code> and <code class="docutils literal notranslate"><span class="pre">0</span></code> are empty).
-An empty mapping, or one that holds only empty placeholders, therefore counts as holding only the variable’s secrets,
-and the source’s settings are kept.</p></li>
+<li><p>A mapping key counts as given unless its value is null, or the empty string for a secret, which is a placeholder.
+A <code class="docutils literal notranslate"><span class="pre">false</span></code>, a <code class="docutils literal notranslate"><span class="pre">0</span></code>, an empty list and an empty string for any other key count, so <code class="docutils literal notranslate"><span class="pre">{enabled:</span> <span class="pre">false}</span></code> or
+<code class="docutils literal notranslate"><span class="pre">{greeting:</span> <span class="pre">''}</span></code> in the inventory’s mapping leaves the variable out of the file, and the inventory’s value applies.
+A mapping in which no key counts, such as <code class="docutils literal notranslate"><span class="pre">qumulo_capacity:</span> <span class="pre">{}</span></code>, one that holds only <code class="docutils literal notranslate"><span class="pre">license_document:</span> <span class="pre">~</span></code> or one whose
+secrets are all empty strings, defines nothing, as a null does, so the file holds the source’s mapping.
+Its note says that the file’s mapping outranks the inventory’s from now on.
+For a variable with secrets, the note adds that the secrets go in <code class="docutils literal notranslate"><span class="pre">clone_edge_supply</span></code>, as the supply lines say, since
+deleting the mapping from the file would leave the inventory’s placeholders in force.
+For any other variable, it adds that deleting the mapping from the file leaves the inventory’s in force.
+The note names the target’s inventory, or <code class="docutils literal notranslate"><span class="pre">-e</span></code>, as where the mapping comes from.</p></li>
 <li><p>A variable that the clone’s own existing file holds does not count as one the inventory defines. A second run
 therefore writes the same file.</p></li>
+<li><p>A variable the inventory sets to null does not count as one the inventory defines, so the file holds what the clone
+writes for it from the source, and that value outranks the null. A group’s <code class="docutils literal notranslate"><span class="pre">qumulo_quotas:</span> <span class="pre">~</span></code>, meant as “leave quotas
+alone”, therefore gets the source’s quotas in the target’s file.
+The file’s header ends by naming each such variable and saying that deleting one from the file leaves it unset, and
+the run prints one line that names them and the file (<a class="reference internal" href="#shape-of-the-files">Shape of the files</a>). A second run reads the names back from the existing file’s
+header, since the file’s values now hide the null, so it still writes the same file. Nothing is added or printed
+when no variable the file holds is null in the inventory.</p></li>
 </ul>
 <p>The target’s <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_name</span></code> in the inventory must equal <code class="docutils literal notranslate"><span class="pre">clone_edge_name</span></code>, or the clone fails.</p>
 <p>A variable the inventory defines that the file does not hold stays in force beside the file, so the clone leaves out
 each share or export entry the inventory also declares, and refuses one it declares with other values; see
 <a class="reference internal" href="#declared-again-by-the-inventory">Declared again by the inventory</a>.
+The note on a flat <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code> that the inventory defines names each of the source’s
+shares or exports that the file does not write.
 The clone drops <code class="docutils literal notranslate"><span class="pre">qumulo_network</span></code> and each tenant’s <code class="docutils literal notranslate"><span class="pre">networks</span></code>, so it never declares a network twice.
 On a re-run, the variables an earlier clone’s file holds are that file’s, not the inventory’s, so the second run
 decides as the first did.</p>

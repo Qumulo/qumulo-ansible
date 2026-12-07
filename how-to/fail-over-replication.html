@@ -160,6 +160,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -244,8 +245,9 @@ A run that needs an address it lacks stops before it writes anything.</p></li>
 <li><p>Check that the tenant serving each replication address has <code class="docutils literal notranslate"><span class="pre">replication_enabled</span></code>.
 The role applies the check the baseline applies at step 21 to each cluster a reverse makes the target, before its
 first write (<a class="reference internal" href="../reference/troubleshooting.html#the-replication-address"><span class="std std-ref">The replication address</span></a>).</p></li>
-<li><p>Keep <code class="docutils literal notranslate"><span class="pre">edge01</span></code>’s connection variables in the inventory even while it is down.
-The play reads <code class="docutils literal notranslate"><span class="pre">edge01</span></code>’s connection variables, and a failover sends <code class="docutils literal notranslate"><span class="pre">edge01</span></code> only reads and logins.</p></li>
+<li><p>Keep both hosts’ connection variables in the inventory, <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> among them, <code class="docutils literal notranslate"><span class="pre">edge01</span></code>’s even while it is down.
+The role refuses a run whose source or target host has no <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> before any call, and a failover sends
+<code class="docutils literal notranslate"><span class="pre">edge01</span></code> only reads and logins.</p></li>
 <li><p>Use an account on both clusters that can make a replication target writable, reverse and reconnect a relationship,
 create and delete a snapshot of the target directory and read the differences between snapshots, since the
 reconnect compares the directory through a snapshot.
@@ -253,11 +255,13 @@ A resync or a failback also reads each new target’s tenants, once in the run a
 <code class="docutils literal notranslate"><span class="pre">PRIVILEGE_TENANT_READ</span></code>, and the network document of a target with two or more tenants, which needs
 <code class="docutils literal notranslate"><span class="pre">PRIVILEGE_NETWORK_READ</span></code>.</p></li>
 <li><p>Finish a restore before a resync or a failback.
-When you rebuilt <code class="docutils literal notranslate"><span class="pre">edge01</span></code> and its restore has not ended, its record is in
-<code class="docutils literal notranslate"><span class="pre">&lt;replication_failover_artifact_dir&gt;/edge01/restore/</span></code>, a directory that defaults to the <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> role’s
-<code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>.
-A resync or a failback refuses a relationship that has one, naming <code class="docutils literal notranslate"><span class="pre">playbooks/replication_restore.yml</span></code>, which
-finishes it (<a class="reference internal" href="restore-replica.html"><span class="std std-doc">Restore a rebuilt edge’s data from its replica</span></a>).
+When you rebuilt <code class="docutils literal notranslate"><span class="pre">edge01</span></code> and its restore has not ended, its record is in <code class="docutils literal notranslate"><span class="pre">&lt;dir&gt;/edge01/restore/</span></code>,
+where <code class="docutils literal notranslate"><span class="pre">&lt;dir&gt;</span></code> is one of the directories the role looks in.
+Those are <code class="docutils literal notranslate"><span class="pre">replication_failover_artifact_dir</span></code>, <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code>, <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code> and
+<code class="docutils literal notranslate"><span class="pre">artifacts</span></code> beside the inventory, and the role skips a variable that is null or empty.
+A resync or a failback refuses a relationship that has a record in any of them, naming
+<code class="docutils literal notranslate"><span class="pre">playbooks/replication_restore.yml</span></code>, which finishes it
+(<a class="reference internal" href="restore-replica.html"><span class="std std-doc">Restore a rebuilt edge’s data from its replica</span></a>).
 When you reconnected the relationship by hand instead,
 <a class="reference internal" href="restore-replica.html#find-and-clear-restore-records-and-locks"><span class="std std-ref">remove the record</span></a>.
 A failover notes the record and goes on
@@ -302,7 +306,7 @@ stays behind there.</p></li>
 </pre></div>
 </div>
 <p>Without <code class="docutils literal notranslate"><span class="pre">replication_failover_allow_data_loss=true</span></code>, a real run prints the plan and fails before it writes anything.
-Pass the consent with <code class="docutils literal notranslate"><span class="pre">-e</span></code>: the role ignores a value in the inventory or a play’s <code class="docutils literal notranslate"><span class="pre">vars</span></code>, so the next run, which may
+Pass the consent with <code class="docutils literal notranslate"><span class="pre">-e</span></code>: the role refuses a run whose inventory gives it, and ignores one in a play’s <code class="docutils literal notranslate"><span class="pre">vars</span></code>, so the next run, which may
 hold a relationship you never read, has to ask again.
 The run makes <code class="docutils literal notranslate"><span class="pre">dr01</span></code>’s copy writable and waits until its record reads DISCONNECTED, then prints this line:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>dr01:/replicas/edge01-projects: replicating to failed over, steps make_writable_target. edge01 did not answer (...); the plan goes on from dr01's record alone
@@ -345,7 +349,7 @@ it, and a write made between the two is discarded without being compared
 </div>
 <p>The consent accepts that <code class="docutils literal notranslate"><span class="pre">edge01</span></code>’s directory becomes read-only under its clients.
 The run ends when both records read ESTABLISHED, within <code class="docutils literal notranslate"><span class="pre">replication_failover_wait_timeout</span></code> seconds for each wait
-(default 1800).
+(default 1800; <a class="reference internal" href="../explanation/authentication.html#how-long-a-role-s-wait-takes"><span class="std std-ref">How long a role’s wait takes</span></a> says what can stretch it).
 It does not wait for the first job: <code class="docutils literal notranslate"><span class="pre">dr01</span></code> then replicates the writes made during the failover to <code class="docutils literal notranslate"><span class="pre">edge01</span></code>, which
 takes as long as the data takes.
 The failback waits for that copy.</p>
@@ -385,7 +389,7 @@ The comparison still finds the files on <code class="docutils literal notranslat
 <p><code class="docutils literal notranslate"><span class="pre">replication_failover_allow_newer_writes</span></code> names the inventory hosts whose directory a reconnect may discard writes
 from.
 It lifts the refusal only for a reconnect sent to a named host, and, like the other consents, it belongs on the command
-line of the one run: the role ignores it in the inventory.
+line of the one run: the role refuses a run whose inventory gives it, as it does for the other two consents.
 <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">replication_failover_allow_newer_writes=edge01</span></code> works too, and a list of names is split at commas, as in
 <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">replication_failover_allow_newer_writes=edge01,edge02</span></code>.
 A name matches a whole host name and never part of another.</p>
@@ -484,33 +488,25 @@ Reconnect <code class="docutils literal notranslate"><span class="pre">dr01</spa
 <a class="reference internal" href="../collections/qumulo/cluster/replication_reverse_module.html"><span class="std std-doc">replication_reverse</span></a>, once the source is back and the relationship reads
 as failed over, DISCONNECTED on both clusters.
 Run it against <code class="docutils literal notranslate"><span class="pre">dr01</span></code> and give it the relationship’s id, read from <code class="docutils literal notranslate"><span class="pre">dr01</span></code>.
-The tasks on this page that read <code class="docutils literal notranslate"><span class="pre">cluster_baseline_connections</span></code> come after the play includes the baseline role’s
-<code class="docutils literal notranslate"><span class="pre">connections.yml</span></code>, as the playbook does:</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Record how to connect to edge01 and dr01</span>
-<span class="w">  </span><span class="nt">ansible.builtin.include_role</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">qumulo.cluster.cluster_baseline</span>
-<span class="w">    </span><span class="nt">tasks_from</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">connections.yml</span>
-<span class="w">  </span><span class="nt">vars</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">cluster_baseline_connection_hosts</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">edge01</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">dr01</span><span class="p p-Indicator">]</span>
-</pre></div>
-</div>
+Each task below names its cluster with <code class="docutils literal notranslate"><span class="pre">cluster</span></code>, the inventory host to act on, and takes the connection from that
+host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables, as <a class="reference internal" href="../reference/variables.html#the-cluster-option"><span class="std std-ref">The <code class="docutils literal notranslate"><span class="pre">cluster</span></code> option</span></a> says.
+The play needs no <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> header, and a header that sets any connection option other than <code class="docutils literal notranslate"><span class="pre">request_timeout</span></code>
+and <code class="docutils literal notranslate"><span class="pre">retry_timeout</span></code> makes these tasks fail.</p>
 <p>The tasks:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Find the failed-over relationship on dr01</span>
 <span class="w">  </span><span class="nt">qumulo.cluster.replication_info</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">cluster</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dr01</span>
 <span class="w">    </span><span class="nt">gather_subset</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">target</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">module_defaults</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">group/qumulo.cluster.qumulo</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">cluster_baseline_connections['dr01']</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dr01_records</span>
 
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Reconnect dr01 to edge01, discarding what clients wrote on dr01</span>
 <span class="w">  </span><span class="c1"># Without allow_data_loss the module compares /replicas/edge01-projects with the recovery point and fails, naming</span>
 <span class="w">  </span><span class="c1"># the changes, when it would discard any. With it, the reconnect is sent without comparing.</span>
 <span class="w">  </span><span class="nt">qumulo.cluster.replication_reverse</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">cluster</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dr01</span>
 <span class="w">    </span><span class="nt">relationship_id</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">(dr01_records.replication.target_relationships</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">selectattr('target_path',</span><span class="nv"> </span><span class="s">'equalto',</span><span class="nv"> </span><span class="s">'/replicas/edge01-projects')</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">first).id</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">    </span><span class="nt">verb</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">reconnect</span>
 <span class="w">    </span><span class="nt">allow_data_loss</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">  </span><span class="nt">module_defaults</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">group/qumulo.cluster.qumulo</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">cluster_baseline_connections['dr01']</span><span class="nv"> </span><span class="s">}}"</span>
 </pre></div>
 </div>
 <p>Run the reconnect without <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> first to read what it would discard.
@@ -523,15 +519,13 @@ Wait until both records read ESTABLISHED, as <a class="reference internal" href=
 <p>After a resync, <code class="docutils literal notranslate"><span class="pre">edge01</span></code> is the target and holds the only other copy of the failover’s writes.
 When <code class="docutils literal notranslate"><span class="pre">dr01</span></code> is lost then, make <code class="docutils literal notranslate"><span class="pre">edge01</span></code>’s copy writable by hand, remove its record, and declare the relationship again.</p>
 <ol class="arabic">
-<li><p>Make <code class="docutils literal notranslate"><span class="pre">edge01</span></code>’s directory writable from its last recovery point, with <code class="docutils literal notranslate"><span class="pre">replication_reverse</span></code> against <code class="docutils literal notranslate"><span class="pre">edge01</span></code>.
-These tasks read <code class="docutils literal notranslate"><span class="pre">cluster_baseline_connections</span></code> too, so include <code class="docutils literal notranslate"><span class="pre">connections.yml</span></code> first as above:</p>
+<li><p>Make <code class="docutils literal notranslate"><span class="pre">edge01</span></code>’s directory writable from its last recovery point, with <code class="docutils literal notranslate"><span class="pre">replication_reverse</span></code> against <code class="docutils literal notranslate"><span class="pre">edge01</span></code>.</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Make edge01's copy of the reversed relationship writable</span>
 <span class="w">  </span><span class="nt">qumulo.cluster.replication_reverse</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">cluster</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">edge01</span>
 <span class="w">    </span><span class="nt">relationship_id</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">reversed_relationship_id</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">    </span><span class="nt">verb</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">make_writable</span>
 <span class="w">    </span><span class="nt">allow_data_loss</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">  </span><span class="nt">module_defaults</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">group/qumulo.cluster.qumulo</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">cluster_baseline_connections['edge01']</span><span class="nv"> </span><span class="s">}}"</span>
 </pre></div>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">reversed_relationship_id</span></code> is the id of <code class="docutils literal notranslate"><span class="pre">edge01</span></code>’s target record, which <code class="docutils literal notranslate"><span class="pre">replication_info</span></code> lists with
@@ -540,12 +534,11 @@ These tasks read <code class="docutils literal notranslate"><span class="pre">cl
 <li><p>Delete that record on <code class="docutils literal notranslate"><span class="pre">edge01</span></code> with <code class="docutils literal notranslate"><span class="pre">replication_target</span></code>, since no source is left to tell it:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Remove edge01's record of the relationship from the lost dr01</span>
 <span class="w">  </span><span class="nt">qumulo.cluster.replication_target</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">cluster</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">edge01</span>
 <span class="w">    </span><span class="nt">source_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">hostvars['dr01'].qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">    </span><span class="nt">source_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/replicas/edge01-projects</span>
 <span class="w">    </span><span class="nt">target_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/projects</span>
 <span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
-<span class="w">  </span><span class="nt">module_defaults</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">group/qumulo.cluster.qumulo</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">cluster_baseline_connections['edge01']</span><span class="nv"> </span><span class="s">}}"</span>
 </pre></div>
 </div>
 </li>

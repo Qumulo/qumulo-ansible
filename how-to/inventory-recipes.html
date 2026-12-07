@@ -173,6 +173,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -266,6 +267,7 @@ Each cluster has its own name, so this belongs in <code class="docutils literal 
 <span class="w">  </span><span class="nt">record_ttl_seconds</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">             </span><span class="c1"># seconds a resolver may keep an answer, 0 to 3600</span>
 </pre></div>
 </div>
+<p>A <code class="docutils literal notranslate"><span class="pre">record_ttl_seconds</span></code> other than <code class="docutils literal notranslate"><span class="pre">0</span></code> needs Qumulo Core 7.10.3 or later.</p>
 </li>
 <li><p><a class="reference internal" href="#preview-apply-and-verify">Preview, apply and verify</a>.</p></li>
 <li><p>Delegate the name to the cluster’s floating addresses at your site’s DNS.
@@ -278,7 +280,7 @@ The collection does not do this, and clients do not reach the cluster’s answer
 <span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dns_read</span>
 </pre></div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">dns_read.network.authoritative_dns</span></code> holds <code class="docutils literal notranslate"><span class="pre">enabled</span></code>, <code class="docutils literal notranslate"><span class="pre">fqdn</span></code>, <code class="docutils literal notranslate"><span class="pre">host_restrictions</span></code> and <code class="docutils literal notranslate"><span class="pre">record_ttl_seconds</span></code>.
+<p><code class="docutils literal notranslate"><span class="pre">dns_read.network.authoritative_dns</span></code> holds <code class="docutils literal notranslate"><span class="pre">enabled</span></code>, <code class="docutils literal notranslate"><span class="pre">fqdn</span></code>, <code class="docutils literal notranslate"><span class="pre">host_restrictions</span></code> and <code class="docutils literal notranslate"><span class="pre">record_ttl_seconds</span></code>, which is null below Qumulo Core 7.10.3.
 The cluster stores the name with a final dot, so <code class="docutils literal notranslate"><span class="pre">fqdn</span></code> reads back as <code class="docutils literal notranslate"><span class="pre">edge01.corp.example.com.</span></code>.</p>
 <p>Variants:</p>
 <ul>
@@ -345,8 +347,10 @@ A cluster the Terraform provider formed, of kind <code class="docutils literal n
 </ul>
 <p>Notes:</p>
 <ul class="simple">
-<li><p>The check compares <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> with the address ranges, so it can only check a host given as an IP address.
-When <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> is a name, make sure it resolves to the cluster after the change.</p></li>
+<li><p>The check compares each address of <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>, which the controller resolves where it is a name, with the address ranges.
+Where <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> is a name, a change that drops one of its addresses is refused while <code class="docutils literal notranslate"><span class="pre">qumulo_api_host_after</span></code> is unset, with or without <code class="docutils literal notranslate"><span class="pre">qumulo_allow_management_disruption</span></code>, also where the document keeps other addresses of the name, since the play may try the dropped address first and wait out <code class="docutils literal notranslate"><span class="pre">request_timeout</span></code> there. Set <code class="docutils literal notranslate"><span class="pre">qumulo_api_host_after</span></code> to an address the document keeps, and the flag is not needed.
+A name whose addresses no range holds, as behind NAT or a load balancer, is not checked by the ranges; where step 2 has the cluster’s network status, a change that removes the network the status shows one of its addresses on is refused, as <a class="reference internal" href="../reference/troubleshooting.html#the-play-s-connection"><span class="std std-ref">Troubleshooting</span></a> says.
+Where it is a name, change its DNS record to an address the new document keeps before the next run, in place of step 5.</p></li>
 <li><p>On a cluster whose network the host manages, such as a container or a host-managed cloud cluster, every network has type <code class="docutils literal notranslate"><span class="pre">HOST</span></code>, and only its name, tenant, netmask and floating ranges can change.</p></li>
 <li><p>On a cluster the Terraform provider formed, of kind <code class="docutils literal notranslate"><span class="pre">cnq</span></code> or with <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_kind</span></code> unset, with no <code class="docutils literal notranslate"><span class="pre">qumulo_terraform_owned_areas</span></code>, or on one whose list names <code class="docutils literal notranslate"><span class="pre">network.floating_ips</span></code>, the floating ranges are Terraform’s: an entry that gives <code class="docutils literal notranslate"><span class="pre">floating_ip_ranges</span></code> fails before anything is written.
 Set <code class="docutils literal notranslate"><span class="pre">qumulo_take_over_from_terraform:</span> <span class="pre">true</span></code> to manage them here.

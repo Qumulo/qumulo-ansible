@@ -145,6 +145,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -262,7 +263,7 @@ SPDX-License-Identifier: MIT
 <td><p>Network apply status</p></td>
 <td><p>Verifying that a network change has applied</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v3/network/status</span></code> answers HTTP 500 on the Qumulo Core container. The VM edge, a package install on a virtual machine whose network its host manages, answers it; host-managed CNQ has not been observed.</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">network_config</span></code> verifies the stored document, on every cluster. The continuity rule reads a 500 from the status as unavailable. With two or more tenants after a judged write, a declared management network (<code class="docutils literal notranslate"><span class="pre">management_network</span></code>) is trusted without the check that a HOST network shows on a device, and an undeclared one is refused with a message that names the option when an address of <code class="docutils literal notranslate"><span class="pre">api_host</span></code> is on no network’s ranges or on a HOST network; an address that the ranges place on a STATIC or DHCP network needs no status, and the write is judged as usual. <code class="docutils literal notranslate"><span class="pre">network_config</span></code> reads the status only for such a write, and never with one tenant. <code class="docutils literal notranslate"><span class="pre">network_info</span></code> lists its <code class="docutils literal notranslate"><span class="pre">status</span></code> and <code class="docutils literal notranslate"><span class="pre">api_host_network</span></code> subsets in <code class="docutils literal notranslate"><span class="pre">unavailable_subsets</span></code> with the reason, from one read of the status, and gathers the other subsets. <code class="docutils literal notranslate"><span class="pre">tenancy_plan</span></code> takes the status, or the reason it is unavailable, as options, and judges the run’s writes on it as <code class="docutils literal notranslate"><span class="pre">tenant</span></code> and <code class="docutils literal notranslate"><span class="pre">network_config</span></code> do: with the status unavailable it trusts a declared management network and refuses an undeclared one that needs the status</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">network_config</span></code> verifies the stored document, on every cluster. The continuity rule reads a 500 from the status as unavailable. With two or more tenants after a judged write, a declared management network (<code class="docutils literal notranslate"><span class="pre">management_network</span></code>) is trusted without the check that a HOST network shows on a device, and an undeclared one is refused with a message that names the option when an address of <code class="docutils literal notranslate"><span class="pre">api_host</span></code> is on no network’s ranges or on a HOST network; an address that the ranges place on a STATIC or DHCP network needs no status, and the write is judged as usual. <code class="docutils literal notranslate"><span class="pre">network_config</span></code> reads the status only for such a write, and for the checks that a write keeps the task’s address, as its description says. <code class="docutils literal notranslate"><span class="pre">network_info</span></code> lists its <code class="docutils literal notranslate"><span class="pre">status</span></code> and <code class="docutils literal notranslate"><span class="pre">api_host_network</span></code> subsets in <code class="docutils literal notranslate"><span class="pre">unavailable_subsets</span></code> with the reason, from one read of the status, and gathers the other subsets. <code class="docutils literal notranslate"><span class="pre">tenancy_plan</span></code> takes the status, or the reason it is unavailable, as options, and judges the run’s writes on it as <code class="docutils literal notranslate"><span class="pre">tenant</span></code> and <code class="docutils literal notranslate"><span class="pre">network_config</span></code> do: with the status unavailable it trusts a declared management network and refuses an undeclared one that needs the status</p></td>
 <td><p>A working status read on the container</p></td>
 <td><p>open</p></td>
 <td><p>network_config, network_info, tenancy_plan, tenant</p></td>
@@ -279,8 +280,8 @@ SPDX-License-Identifier: MIT
 <tr class="row-odd"><td><p>G-TENANT-CASCADE</p></td>
 <td><p>Tenant delete cascade</p></td>
 <td><p>Deleting a tenant</p></td>
-<td><p>Deleting a tenant also deletes its shares, its exports and its SMB and NFS overrides, and leaves stale export-tree entries that can abort a node in a later NFSv4.1 check. The tenant’s If-Match does not change when a share is added.</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">tenant</span></code> refuses a delete, before any write, while the tenant holds a network, an SMB share or an NFS export, and lists them; its result names any override the delete removed. <code class="docutils literal notranslate"><span class="pre">tenancy_plan</span></code> refuses, at step 2, a tenant declared absent that holds a share or export that no entry declares or claims for it, and lists each</p></td>
+<td><p>Deleting a tenant also deletes its shares, its exports and its SMB and NFS overrides, and leaves stale export-tree entries that can abort a node in a later NFSv4.1 check. The tenant’s If-Match does not change when a share, export or override is added.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">tenant</span></code> refuses a delete, before any write, while the tenant holds a network, an SMB share or an NFS export, and lists them, judged on a read just before its DELETE, and its result names any override that read showed; <code class="docutils literal notranslate"><span class="pre">docs/explanation/multitenancy.md</span></code> says what stays unguarded. <code class="docutils literal notranslate"><span class="pre">tenancy_plan</span></code> refuses, at step 2, a tenant declared absent that holds a share or export that no entry declares or claims for it, and lists each</p></td>
 <td><p>A delete that refuses a tenant holding shares or exports, and cleans the export tree</p></td>
 <td><p>open</p></td>
 <td><p>tenancy_plan, tenant</p></td>
@@ -550,7 +551,7 @@ SPDX-License-Identifier: MIT
 <td><p>Each side of a portal records only the other’s addresses</p></td>
 <td><p>Capturing the addresses each side of a portal is reached at</p></td>
 <td><p>A spoke records the hub’s addresses (<code class="docutils literal notranslate"><span class="pre">hub_hosts</span></code>) but not its own, and a hub records the spoke’s (<code class="docutils literal notranslate"><span class="pre">spoke_hosts</span></code>) but not its own, so no cluster reports the addresses it is reached at.</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">capture_info</span></code> returns each side’s record of its peer, and <code class="docutils literal notranslate"><span class="pre">playbooks/capture.yml</span></code> writes those addresses as the peer host’s <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code> when the peers are captured in the same run and every record agrees and comes from an ACCEPTED, ACTIVE portal; otherwise the host’s file names <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code> as a value to supply. A replication target’s <code class="docutils literal notranslate"><span class="pre">qumulo_replication_address</span></code> is taken the same way from its sources’ ESTABLISHED records. A hub host holds one address list for all its spokes, so spokes that reach the hub at different addresses cannot all be declared</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">capture_info</span></code> returns each side’s record of its peer, and <code class="docutils literal notranslate"><span class="pre">playbooks/capture.yml</span></code> writes those addresses as the peer host’s <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code> when the peers are captured in the same run and every record agrees and comes from an ACCEPTED portal that is ACTIVE, or that is paused or suspended, whatever its status; otherwise the host’s file names <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code> as a value to supply. A replication target’s <code class="docutils literal notranslate"><span class="pre">qumulo_replication_address</span></code> is taken the same way from its sources’ ESTABLISHED records. A hub host holds one address list for all its spokes, so spokes that reach the hub at different addresses cannot all be declared</p></td>
 <td><p>Each portal record reporting the local cluster’s own addresses too</p></td>
 <td><p>open</p></td>
 <td><p>capture_info</p></td>
@@ -645,7 +646,16 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>directory_quota, snapshot, snapshot_policy</p></td>
 </tr>
-<tr class="row-even"><td><p>G-MAPTO</p></td>
+<tr class="row-even"><td><p>G-PAUSED-SPOKE-ROOTS</p></td>
+<td><p>Paths inside the roots of a paused or suspended spoke</p></td>
+<td><p>Declaring directories, ACLs, SMB shares and NFS exports at or under a spoke root while the portal is paused or suspended</p></td>
+<td><p>The spoke answers HTTP 403 <code class="docutils literal notranslate"><span class="pre">fs_unavailable_error</span></code> to every read and write at or under its roots, and to the create of a share or an export there and every change of one whose path is or would be there, a change of its permissions or description alone included. It takes moving a share or an export out of the root, deleting one, and listing them.</p></td>
+<td><p>The cluster_baseline role leaves those entries out of steps 17 to 19 while <code class="docutils literal notranslate"><span class="pre">qumulo_portal.type</span></code> is <code class="docutils literal notranslate"><span class="pre">paused</span></code> or <code class="docutils literal notranslate"><span class="pre">suspended</span></code>, and in a check run while the spoke reads either or PAUSING or SUSPENDING, and warns once with the name of each, a share or an export with its tenant or tenants; the run after the type is set back applies them; a portal resumed with <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> or the UI needs that baseline run too. The roots are those of <code class="docutils literal notranslate"><span class="pre">qumulo_portal.roots</span></code> and the ones on the spoke’s record that step 16 reads, so a root the portal still authorizes but the inventory no longer declares is held too. The role reads only the declared portal, so an entry under a root of another portal the edge holds is applied while that portal is paused or suspended, and the spoke refuses it with HTTP 403 (#669). A share or an export without an <code class="docutils literal notranslate"><span class="pre">fs_path</span></code>, or with <code class="docutils literal notranslate"><span class="pre">fs_path:</span> <span class="pre">null</span></code>, is held when the <code class="docutils literal notranslate"><span class="pre">fs_path</span></code> the cluster gives it lies under a root. A directory declared <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> there is skipped too; the removal of a share or an export is not. The role sets the warning’s line in <code class="docutils literal notranslate"><span class="pre">cluster_baseline_paused_hand_offs</span></code>, which the <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> report hands off.</p></td>
+<td><p>None</p></td>
+<td><p>open</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>G-MAPTO</p></td>
 <td><p>NFS export mapped to a deleted user</p></td>
 <td><p>Changing an NFS export after its mapped user is deleted</p></td>
 <td><p>The export’s <code class="docutils literal notranslate"><span class="pre">map_to_user</span></code> reads back empty, and every later PATCH of the export fails.</p></td>
@@ -654,7 +664,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>capture_info, nfs_export</p></td>
 </tr>
-<tr class="row-odd"><td><p>G-FTP-GREETING</p></td>
+<tr class="row-even"><td><p>G-FTP-GREETING</p></td>
 <td><p>The factory FTP greeting</p></td>
 <td><p>Setting the FTP greeting back to the one a new cluster has</p></td>
 <td><p>The cluster refuses an empty FTP greeting and has no way to reset it, so once the greeting is changed, the factory text comes back only when a client sends that text again.</p></td>
@@ -663,7 +673,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>ftp_settings</p></td>
 </tr>
-<tr class="row-even"><td><p>G-FS-ACL-MODE</p></td>
+<tr class="row-odd"><td><p>G-FS-ACL-MODE</p></td>
 <td><p>A path’s mode and its ACL</p></td>
 <td><p>Declaring both a POSIX mode and an ACL for one path</p></td>
 <td><p>They are two views of one fact: setting a mode rewrites the ACL, and writing an ACL changes the mode the cluster reports, so a mode and an ACL that disagree would each undo the other on every run.</p></td>
@@ -672,7 +682,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>directory, file_acl</p></td>
 </tr>
-<tr class="row-odd"><td><p>G-SNAP-TTL</p></td>
+<tr class="row-even"><td><p>G-SNAP-TTL</p></td>
 <td><p>Snapshot policy expiry and delete</p></td>
 <td><p>Changing a snapshot policy’s TTL; deleting a policy</p></td>
 <td><p>A TTL change does not apply to existing snapshots, and replication owners block a policy delete.</p></td>
@@ -681,7 +691,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>snapshot_policy</p></td>
 </tr>
-<tr class="row-even"><td><p>G-SNAP-LOCK</p></td>
+<tr class="row-odd"><td><p>G-SNAP-LOCK</p></td>
 <td><p>Snapshot locks</p></td>
 <td><p>Locking and unlocking a snapshot</p></td>
 <td><p>The cluster refuses to lock a locked snapshot, even with its own key, and to unlock an unlocked one. Unlocking takes a signature, with the lock key’s private key, of a challenge the cluster issues once, and the cluster keeps only the public key.</p></td>
@@ -690,7 +700,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>snapshot_lock</p></td>
 </tr>
-<tr class="row-odd"><td><p>G-COLD</p></td>
+<tr class="row-even"><td><p>G-COLD</p></td>
 <td><p>State lost in a rebuild</p></td>
 <td><p>Snapshots, cache contents and analytics after a rebuild</p></td>
 <td><p>A rebuild loses them.</p></td>
@@ -699,7 +709,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-even"><td><p>G-DNS</p></td>
+<tr class="row-odd"><td><p>G-DNS</p></td>
 <td><p>DNS records</p></td>
 <td><p>A and PTR records for the cluster</p></td>
 <td><p>Qumulo does not register them.</p></td>
@@ -708,7 +718,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-odd"><td><p>G-DNS-FQDN-CLEAR</p></td>
+<tr class="row-even"><td><p>G-DNS-FQDN-CLEAR</p></td>
 <td><p>Clearing the authoritative DNS name</p></td>
 <td><p>Returning the cluster’s authoritative DNS name to unset</p></td>
 <td><p>A cluster starts with no name, but once one is set, <code class="docutils literal notranslate"><span class="pre">PATCH</span> <span class="pre">/v1/authoritative-dns/settings</span></code> refuses <code class="docutils literal notranslate"><span class="pre">fqdn:</span> <span class="pre">&quot;&quot;</span></code> with <code class="docutils literal notranslate"><span class="pre">dns_name_parse_error</span></code>.</p></td>
@@ -717,7 +727,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>authoritative_dns</p></td>
 </tr>
-<tr class="row-even"><td><p>G-TF-STALE</p></td>
+<tr class="row-odd"><td><p>G-TF-STALE</p></td>
 <td><p>Terraform state after a rebuild</p></td>
 <td><p>Terraform’s state of a rebuilt edge</p></td>
 <td><p>The state keeps the old cluster UUID when the collection forms the new edge.</p></td>
@@ -726,7 +736,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-odd"><td><p>G-TF-NLB-ADDRESS</p></td>
+<tr class="row-even"><td><p>G-TF-NLB-ADDRESS</p></td>
 <td><p>Load balancer addresses of a multi-AZ AWS cluster</p></td>
 <td><p>Publishing portal and replication addresses for a multi-AZ cluster in AWS</p></td>
 <td><p>Such a cluster has no floating IPs, and its targets are its network load balancer’s IPs. The provider forms no load balancer; the root’s own <code class="docutils literal notranslate"><span class="pre">aws_lb</span></code> exports <code class="docutils literal notranslate"><span class="pre">dns_name</span></code> and no IP address, and the legacy CNQ modules publish only that name, as <code class="docutils literal notranslate"><span class="pre">qumulo_nlb_dns</span></code>. The portal modules and replication’s <code class="docutils literal notranslate"><span class="pre">target_address</span></code> take IP addresses only.</p></td>
@@ -735,7 +745,7 @@ SPDX-License-Identifier: MIT
 <td><p>closed</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-even"><td><p>G-PRODUCT</p></td>
+<tr class="row-odd"><td><p>G-PRODUCT</p></td>
 <td><p>Product type</p></td>
 <td><p>Reading the product type</p></td>
 <td><p>No public endpoint returns it; it is read from metric labels.</p></td>
@@ -744,7 +754,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-odd"><td><p>G-ACTIONS</p></td>
+<tr class="row-even"><td><p>G-ACTIONS</p></td>
 <td><p>Imperative operations</p></td>
 <td><p>Cache clears, snapshot create, replication job, encryption rotation</p></td>
 <td><p>These operations are imperative, so running them again repeats them.</p></td>
@@ -753,7 +763,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>auth_cache_clear, dns_cache_clear, encryption_key_rotation, snapshot, upgrade</p></td>
 </tr>
-<tr class="row-even"><td><p>G-CONTAINER</p></td>
+<tr class="row-odd"><td><p>G-CONTAINER</p></td>
 <td><p>Operations a container cannot run</p></td>
 <td><p>Upgrade, node operations, floating IPs, managed network, VLAN-bound tenants, service isolation, KMIP, RDMA, authoritative DNS answers</p></td>
 <td><p>The tier 1 single-node container cannot run them. Its network is managed by its host, which never puts a floating address on the container, and its image runs no authoritative DNS server, so nothing answers on port 53 of the container’s address or of a floating address the cluster is given. It has one interface and no VLAN, so a network bound to a second tenant serves no client there, and which services answer on which network cannot be shown.</p></td>
@@ -762,16 +772,16 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-odd"><td><p>G-CONTAINER-OPENAPI</p></td>
+<tr class="row-even"><td><p>G-CONTAINER-OPENAPI</p></td>
 <td><p>OpenAPI document on the container</p></td>
 <td><p>Checking the collection’s routes and request fields against the cluster’s OpenAPI document</p></td>
 <td><p>The Qumulo Core 7.10.3 docker image serves every other route, but answers 500 on <code class="docutils literal notranslate"><span class="pre">/openapi.json</span></code> and 404 on <code class="docutils literal notranslate"><span class="pre">/v1/openapi.json</span></code>.</p></td>
-<td><p>The live contract tests skip with “the cluster serves no OpenAPI document”; they need a full cluster or a <code class="docutils literal notranslate"><span class="pre">--spec-file</span></code>, and <code class="docutils literal notranslate"><span class="pre">QUMULO_CONTRACT_REQUIRE_DOCUMENT=1</span></code> fails them instead for a lane that runs one</p></td>
+<td><p>The live contract tests that read the document skip with “the cluster serves no OpenAPI document”; they need a full cluster or a <code class="docutils literal notranslate"><span class="pre">--spec-file</span></code>, and <code class="docutils literal notranslate"><span class="pre">QUMULO_CONTRACT_REQUIRE_DOCUMENT=1</span></code> fails them instead for a lane that runs one. The check of how the cluster answers what does not exist reads none and runs on the image</p></td>
 <td><p>Serve the OpenAPI document from the container image</p></td>
 <td><p>open</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-even"><td><p>G-UPGRADE-ONESHOT</p></td>
+<tr class="row-odd"><td><p>G-UPGRADE-ONESHOT</p></td>
 <td><p>An upgrade’s commit cannot be cancelled</p></td>
 <td><p>Upgrading a cluster</p></td>
 <td><p>A commit cannot be cancelled, and a prepared upgrade is abandoned only by not committing it or by preparing another.</p></td>
@@ -780,7 +790,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>upgrade</p></td>
 </tr>
-<tr class="row-odd"><td><p>G-UPGRADE-RECORD</p></td>
+<tr class="row-even"><td><p>G-UPGRADE-RECORD</p></td>
 <td><p>No record of a commit in progress</p></td>
 <td><p>Upgrading a cluster</p></td>
 <td><p>Nothing on the cluster records a commit in progress: after a quorum change the status reads IDLE, as after success, and some nodes may be armed to start the new build at their next restart.</p></td>
@@ -789,7 +799,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>upgrade, upgrade_plan</p></td>
 </tr>
-<tr class="row-even"><td><p>G-UPGRADE-LETTER</p></td>
+<tr class="row-odd"><td><p>G-UPGRADE-LETTER</p></td>
 <td><p>A letter release as an upgrade source</p></td>
 <td><p>Upgrading a cluster that runs a limited release, such as 7.10.3A</p></td>
 <td><p>Qumulo Core refuses a letter release as an upgrade source unless the rule is waived.</p></td>
@@ -798,7 +808,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>upgrade, upgrade_plan</p></td>
 </tr>
-<tr class="row-odd"><td><p>G-UPGRADE-PATH</p></td>
+<tr class="row-even"><td><p>G-UPGRADE-PATH</p></td>
 <td><p>An upgrade path cannot be read ahead</p></td>
 <td><p>Planning an upgrade across several releases</p></td>
 <td><p>A later hop’s acceptance cannot be read before the cluster reaches the hop before it, and no build’s upgrade window is published beside its image.</p></td>
@@ -807,7 +817,7 @@ SPDX-License-Identifier: MIT
 <td><p>open</p></td>
 <td><p>upgrade, upgrade_plan</p></td>
 </tr>
-<tr class="row-even"><td><p>G-UPGRADE-REBOOT</p></td>
+<tr class="row-odd"><td><p>G-UPGRADE-REBOOT</p></td>
 <td><p>No reboot that starts each set at a full quorum</p></td>
 <td><p>Rebooting a platform upgrade’s nodes faster than the rolling reboot</p></td>
 <td><p>The rolling reboot always waits for reprotect between groups, and no public route names the nodes still to reboot.</p></td>
@@ -815,15 +825,6 @@ SPDX-License-Identifier: MIT
 <td><p>A server option to start each set at a full quorum, sized by the current tolerance</p></td>
 <td><p>open</p></td>
 <td><p></p></td>
-</tr>
-<tr class="row-odd"><td><p>G-UPGRADE-COUNT</p></td>
-<td><p>A reboot count is checked after the downloads and after arming</p></td>
-<td><p>Declaring how many nodes reboot at once in a rolling platform upgrade</p></td>
-<td><p>A declared count is checked only after the prepare’s downloads, and again after every node is armed, and a refusal then leaves every node armed and nothing restarted.</p></td>
-<td><p>A count above the configured tolerance is refused at plan time on a rolling host; one above the current tolerance is waited out before any prepare that sends it and at each readiness check, and read once at the commit. A drop in the tolerance after that last check still leaves the stuck state, so leave the count unset</p></td>
-<td><p>The check moved before verify and before the commit’s first arm</p></td>
-<td><p>open</p></td>
-<td><p>upgrade, upgrade_plan</p></td>
 </tr>
 <tr class="row-even"><td><p>G-UPGRADE-BLOCKED</p></td>
 <td><p>The upgrade preflight does not show a reboot</p></td>

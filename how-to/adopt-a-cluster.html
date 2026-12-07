@@ -159,6 +159,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -229,6 +230,8 @@ that come from the plugin.</p></li>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible-playbook<span class="w"> </span>qumulo.cluster.capture<span class="w"> </span>-i<span class="w"> </span>inventory<span class="w"> </span>-l<span class="w"> </span>cluster01<span class="w"> </span>-e<span class="w"> </span><span class="nv">qumulo_adopt</span><span class="o">=</span><span class="nb">true</span>
 </pre></div>
 </div>
+<p>Give <code class="docutils literal notranslate"><span class="pre">qumulo_adopt</span></code> with <code class="docutils literal notranslate"><span class="pre">-e</span></code>, never in the inventory: the playbook refuses a stored value, which would adopt each new
+host of every later capture.</p>
 <p>Give <code class="docutils literal notranslate"><span class="pre">-i</span></code> one source that defines the host, such as the <code class="docutils literal notranslate"><span class="pre">inventory</span></code> directory, and not two, as in
 <code class="docutils literal notranslate"><span class="pre">-i</span> <span class="pre">inventory</span> <span class="pre">-i</span> <span class="pre">inventory/hosts.yml</span></code>.
 Pass the inventory directory rather than a file in it.
@@ -255,7 +258,11 @@ inventory; set <code class="docutils literal notranslate"><span class="pre">-e</
 <li><p>The capture directory is <code class="docutils literal notranslate"><span class="pre">captures</span></code> in the inventory directory’s parent, beside the inventory.
 Set <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">qumulo_capture_dir=/path/to/captures</span></code> to put it elsewhere.</p></li>
 <li><p>A variable the inventory defines is left out of the host file.
-The UUID you wrote in <code class="docutils literal notranslate"><span class="pre">hosts.yml</span></code> stays there and is not repeated.</p></li>
+The UUID you wrote in <code class="docutils literal notranslate"><span class="pre">hosts.yml</span></code> stays there and is not repeated.
+One it sets to null does not count as defined, so the host file holds the captured value, which outranks the null
+(<a class="reference internal" href="../reference/capture-and-clone.html#capture-files"><span class="std std-ref">Capture files</span></a>).
+The file’s header and the run name each such variable.
+To leave that variable’s area unmanaged, delete the variable from the host file.</p></li>
 <li><p>An SMB share or NFS export entry that the inventory already declares is left out of the host file too, because
 the baseline refuses an entry declared twice.
 A flat <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code> in <code class="docutils literal notranslate"><span class="pre">group_vars</span></code> can declare one the cluster holds under a
@@ -284,6 +291,8 @@ inventory does not list for that tenant, or lists with other values
 <li><p>Capture never reads the connection variables, so the file holds none.</p></li>
 <li><p>The file ends with comments that name each secret to supply and each value that was read but left out, with the
 reason.
+The run prints the values left out, or how many there are
+(<a class="reference internal" href="../reference/capture-and-clone.html#shape-of-the-files"><span class="std std-ref">the rules</span></a>).
 <a class="reference internal" href="../reference/capture-and-clone.html"><span class="std std-doc">What capture and clone read and write</span></a> lists both.</p></li>
 </ul>
 </li>
@@ -337,8 +346,6 @@ The capture then leaves the whole network document out, not only the floating ad
 </section>
 <section id="adopt-a-cluster-with-tenants">
 <h3>Adopt a cluster with tenants<a class="headerlink" href="#adopt-a-cluster-with-tenants" title="Link to this heading"></a></h3>
-<p>Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.</p>
 <p>Capture writes <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> on every cluster that offers the tenant list, one with a single tenant included. The
 user the play connects as needs <code class="docutils literal notranslate"><span class="pre">PRIVILEGE_TENANT_READ</span></code>, because the network, SMB, NFS and tenants areas all read the
 list, and a capture without it stops with the cluster’s refusal. Read the file’s <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> before you commit it:</p>
@@ -353,7 +360,8 @@ under tenant 1.</p></li>
 <li><p>Tenant 1 renamed by hand gets <code class="docutils literal notranslate"><span class="pre">previous_name:</span> <span class="pre">Default</span></code>, so that a rebuilt edge’s replay renames its own <code class="docutils literal notranslate"><span class="pre">Default</span></code>.</p></li>
 <li><p>A backend-bond network, and a network no tenant holds, are in <code class="docutils literal notranslate"><span class="pre">qumulo_network.frontend_networks</span></code> and not under a
 tenant. The comments at the end of the file note each network and VLAN layout that a replay onto a rebuilt cluster
-refuses, and a VLAN that carries a tenant’s network and an unbound one also fails the check run;
+refuses, and, on a cluster whose one tenant is tenant 1, an unbound network, which a rebuild reports as drift. A VLAN that carries a
+tenant’s network and an unbound one also fails the check run;
 <a class="reference internal" href="../reference/capture-and-clone.html#tenants"><span class="std std-ref">Tenants</span></a> gives each case and its fix.</p></li>
 <li><p>On a cloud cluster the entry has no service switches, since no cloud cluster supports a tenant write.</p></li>
 <li><p>A tenant that uses an identity configuration of its own is written in full, and the comments note its identity, which

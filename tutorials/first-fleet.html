@@ -163,6 +163,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -240,8 +241,8 @@ You do not need to have done it.</p>
 <p>You need:</p>
 <ul class="simple">
 <li><p><strong>A hub and an edge.</strong> The edge is a virtual or hardware edge, an unprotected edge. The hub can be any Qumulo
-cluster. Both run Qumulo Core 7.10.3 or later.
-<a class="reference internal" href="../reference/tested-versions.html"><span class="std std-doc">Tested Qumulo Core versions</span></a> lists the builds the collection has passed against.</p></li>
+cluster. Both run Qumulo Core 7.10.0.3 or later.
+<a class="reference internal" href="../reference/tested-versions.html"><span class="std std-doc">Tested Qumulo Core versions</span></a> says which builds were tested and how to read their results.</p></li>
 <li><p><strong>The admin password</strong> of each cluster, or an access token for each. The playbooks connect as <code class="docutils literal notranslate"><span class="pre">admin</span></code> unless you
 say otherwise. Use the same kind for both clusters.</p></li>
 <li><p><strong>Network reach from the Ansible control host</strong> to each cluster’s REST API over HTTPS, on port 8000 unless the cluster
@@ -249,9 +250,9 @@ answers on another.</p></li>
 <li><p><strong>The certificate of the CA that signed each cluster’s TLS certificate</strong>, in PEM. If the certificates chain to a CA
 the control host already trusts, you can leave this out. A cluster that still serves its factory certificate cannot be
 verified: see <a class="reference internal" href="#the-factory-certificate">The factory certificate</a> below before step 2.</p></li>
-<li><p><strong>A control host</strong> that reaches Ansible Galaxy, with ansible-core 2.20 or later, <code class="docutils literal notranslate"><span class="pre">curl</span></code>, <code class="docutils literal notranslate"><span class="pre">jq</span></code>, GNU <code class="docutils literal notranslate"><span class="pre">sed</span></code>, and bash
-or zsh. The modules run on the control host and talk to the clusters over the REST API, so nothing is installed on
-a cluster.</p></li>
+<li><p><strong>A control host</strong> that reaches Ansible Galaxy, with ansible-core 2.16 or later, <code class="docutils literal notranslate"><span class="pre">curl</span></code>, <code class="docutils literal notranslate"><span class="pre">jq</span></code>, GNU <code class="docutils literal notranslate"><span class="pre">sed</span></code>, and bash
+or zsh. The Python that ansible-core runs on must be <a class="reference internal" href="../reference/tested-versions.html#controller-python"><span class="std std-ref">one the collection supports</span></a>.
+The modules run on the control host and talk to the clusters over the REST API, so nothing is installed on a cluster.</p></li>
 </ul>
 <section id="the-factory-certificate">
 <h3>The factory certificate<a class="headerlink" href="#the-factory-certificate" title="Link to this heading"></a></h3>
@@ -279,14 +280,14 @@ ansible-galaxy<span class="w"> </span>collection<span class="w"> </span>install<
 ansible-galaxy<span class="w"> </span>collection<span class="w"> </span>list<span class="w"> </span>qumulo.cluster
 </pre></div>
 </div>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>ansible [core 2.20.x]
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>ansible [core 2.16.x]
 ...
 Collection     Version
 -------------- -------
 qumulo.cluster 0.1.0
 </pre></div>
 </div>
-<p>The first line shows your ansible-core version, 2.20 or later, in place of <code class="docutils literal notranslate"><span class="pre">2.20.x</span></code>. The install prints a line ending
+<p>The first line shows your ansible-core version, 2.16 or later, in place of <code class="docutils literal notranslate"><span class="pre">2.16.x</span></code>. The install prints a line ending
 <code class="docutils literal notranslate"><span class="pre">was</span> <span class="pre">installed</span> <span class="pre">successfully</span></code>. It installs the newest release, so the version you see may be later than the 0.1.0
 shown.
 <a class="reference internal" href="../how-to/install-the-collection.html#pin-a-version-in-a-project"><span class="std std-ref">Install and pin the collection</span></a> covers pinning a
@@ -461,7 +462,7 @@ each host reads its own. Check that Ansible reads the inventory as you meant it:
 <span class="s">      api_password: "{{ qumulo_api_password | default('') }}"</span>
 <span class="s">      api_token: "{{ qumulo_api_token | default('') }}"</span>
 <span class="s">      validate_certs: "{{ qumulo_validate_certs | default(true) }}"</span>
-<span class="s">      ca_path: "{{ qumulo_ca_path | default(omit) }}"</span>
+<span class="s">      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"</span>
 <span class="s">      expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"</span>
 <span class="s">  tasks:</span>
 <span class="s">    - name: Read the cluster's identity, version, license and capacity</span>
@@ -478,8 +479,8 @@ each host reads its own. Check that Ansible reads the inventory as you meant it:
 <span class="s">EOF</span>
 </pre></div>
 </div>
-<p>The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block is the header every playbook in the collection starts with. It hands the inventory’s
-connection variables to every module, so no task repeats them. The task uses
+<p>The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block hands the inventory’s connection variables to every module, so no task repeats them.
+The task uses
 <a class="reference internal" href="../collections/qumulo/cluster/cluster_info_module.html"><span class="std std-doc">cluster_info</span></a>, which sends only reads.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible-playbook<span class="w"> </span>-i<span class="w"> </span>inventory<span class="w"> </span>read-clusters.yml
 </pre></div>
@@ -500,7 +501,7 @@ ok: [edge01] =&gt; {
 <li><p><code class="docutils literal notranslate"><span class="pre">&lt;state&gt;</span></code> is <code class="docutils literal notranslate"><span class="pre">LICENSE_STATE_ACTIVE</span></code> for a licensed cluster. An unprotected edge may run without a license, and then it
 is <code class="docutils literal notranslate"><span class="pre">LICENSE_STATE_NONE</span></code>. <a class="reference internal" href="../how-to/licensing.html"><span class="std std-doc">License an edge</span></a> covers an edge that needs one.</p></li>
 </ul>
-<p>Check that both versions are 7.10.3 or later. If the run fails, the message says what to fix:
+<p>Check that both versions are 7.10.0.3 or later. If the run fails, the message says what to fix:
 <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">exactly</span> <span class="pre">one</span> <span class="pre">of</span> <span class="pre">api_password</span> <span class="pre">or</span> <span class="pre">api_token</span></code> means this shell lacks a password variable from step 2, and
 <a class="reference internal" href="../reference/troubleshooting.html#connecting"><span class="std std-ref">Troubleshooting</span></a> lists the other connection failures.</p>
 </section>
@@ -520,7 +521,7 @@ that you know before anything is adopted. Save this as <code class="docutils lit
 <span class="s">      api_password: "{{ qumulo_api_password | default('') }}"</span>
 <span class="s">      api_token: "{{ qumulo_api_token | default('') }}"</span>
 <span class="s">      validate_certs: "{{ qumulo_validate_certs | default(true) }}"</span>
-<span class="s">      ca_path: "{{ qumulo_ca_path | default(omit) }}"</span>
+<span class="s">      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"</span>
 <span class="s">      expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"</span>
 <span class="s">  tasks:</span>
 <span class="s">    - name: Read the portals</span>
@@ -643,8 +644,10 @@ inventory/host_vars/hub01.yml:qumulo_managed_by: !unsafe none
 gets <code class="docutils literal notranslate"><span class="pre">license:</span> <span class="pre">required</span></code>. A cluster with neither gets no <code class="docutils literal notranslate"><span class="pre">license</span></code> line: it holds no active license for its UUID, and
 the file’s closing comments name <code class="docutils literal notranslate"><span class="pre">qumulo_capacity.license_document</span></code>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">qumulo_managed_by:</span> <span class="pre">none</span></code> appears unless you set <code class="docutils literal notranslate"><span class="pre">terraform_provider</span></code> in step 3.</p></li>
-<li><p>An edge that step 5 showed paired also has a <code class="docutils literal notranslate"><span class="pre">qumulo_portal:</span></code> line, and both clusters have <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code>. An
-edge that is not paired has neither.</p></li>
+<li><p>An edge that step 5 showed paired also has a <code class="docutils literal notranslate"><span class="pre">qumulo_portal:</span></code> line, and both clusters have <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code>; an
+edge that is not paired has neither. On an edge below Qumulo Core 7.10.3, such as 7.10.0.3, which does not report the
+hub path of a portal’s roots, the <code class="docutils literal notranslate"><span class="pre">qumulo_portal:</span></code> line is missing, and a comment at the end of the file says to
+declare it by hand (<a class="reference internal" href="../how-to/pair-edge-with-hub.html"><span class="std std-doc">Pair an edge with its hub</span></a> shows its shape).</p></li>
 </ul>
 <p>Each string in the files is tagged <code class="docutils literal notranslate"><span class="pre">!unsafe</span></code>, so Ansible reads a value taken from the cluster as written and never
 treats it as a template. In a real project you would review these files and commit them now.
@@ -760,8 +763,8 @@ inventory describes the part you brought under control.</p>
 unavailable briefly, and a replication relationship makes its target directory read-only. Each also needs the clusters
 to reach each other at addresses only you know: portals use port 3713 in both directions, and replication uses port 3712
 from the edge to the hub. Do them on clusters that are not serving users, or at a quiet time.</p>
-<p>Your project is ready for both. If the edge was already paired, capture adopted its <code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code> and
-<code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code>, and the baseline you just ran holds them. To pair it, or to replicate a directory to the hub,
+<p>Your project is ready for both. If the edge was already paired, capture adopted its <code class="docutils literal notranslate"><span class="pre">qumulo_portal_hosts</span></code>, and its
+<code class="docutils literal notranslate"><span class="pre">qumulo_portal</span></code> on 7.10.3 or later, and the baseline you just ran holds them. To pair it, or to replicate a directory to the hub,
 follow <a class="reference internal" href="../how-to/pair-edge-with-hub.html"><span class="std std-doc">Pair an edge with its hub through a portal</span></a> and
 <a class="reference internal" href="../how-to/replicate-a-directory.html"><span class="std std-doc">Replicate a directory to another cluster</span></a>. Each ends with a way to remove what it
 made.</p>

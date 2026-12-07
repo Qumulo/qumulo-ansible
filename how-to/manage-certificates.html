@@ -97,6 +97,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#renew-the-certificate">Renew the certificate</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#when-another-ca-signed-the-new-chain">When another CA signed the new chain</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#when-the-certificate-is-self-signed">When the certificate is self-signed</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#if-the-install-s-answer-was-lost">If the install’s answer was lost</a></li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#pin-the-tls-cipher-suites">Pin the TLS cipher suites</a><ul>
@@ -163,6 +164,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -313,8 +315,8 @@ To check from outside Ansible, read the cluster’s UUID with your CA and no <co
 <h3>Serve a certificate from a play of your own<a class="headerlink" href="#serve-a-certificate-from-a-play-of-your-own" title="Link to this heading"></a></h3>
 <p>To install the certificate without the rest of the baseline, run <code class="docutils literal notranslate"><span class="pre">qumulo.cluster.ssl_certificate</span></code> in a play of your
 own.
-The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block is the header of <code class="docutils literal notranslate"><span class="pre">playbooks/baseline.yml</span></code>
-(<a class="reference internal" href="../reference/playbooks-and-roles.html"><span class="std std-doc">what each line does</span></a>):</p>
+The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block hands the inventory’s connection variables to each module
+(<a class="reference internal" href="../reference/variables.html#connection"><span class="std std-ref">what each line does</span></a>):</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># serve-certificate.yml</span>
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Serve the edge's certificate</span>
 <span class="w">  </span><span class="nt">hosts</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">qumulo_clusters</span>
@@ -327,7 +329,7 @@ The <code class="docutils literal notranslate"><span class="pre">module_defaults
 <span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(omit)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Install the certificate on the edge</span>
@@ -404,6 +406,27 @@ The module warns when the first certificate of <code class="docutils literal not
 Issue it with that extension, or use a certificate your CA signs and pin that CA.
 <a class="reference internal" href="../explanation/authentication.html#tls"><span class="std std-ref">Authentication</span></a> explains why the controller’s Python version matters.</p>
 </section>
+<section id="if-the-install-s-answer-was-lost">
+<h3>If the install’s answer was lost<a class="headerlink" href="#if-the-install-s-answer-was-lost" title="Link to this heading"></a></h3>
+<p>When the connection was lost after the PUT was sent, or a gateway answered it with HTTP 502 or 504, the module
+does not send it again.
+It probes the addresses as it does after any install, and the task fails when one does not serve the new certificate
+after <code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code>.
+The message starts with the lost PUT’s, and goes on <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">new</span> <span class="pre">certificate</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">served</span> <span class="pre">after</span> <span class="pre">&lt;n&gt;s:</span></code> and each such
+address, sorted by address, with its own state: <code class="docutils literal notranslate"><span class="pre">&lt;address&gt;</span> <span class="pre">serves</span> <span class="pre">&lt;digest&gt;</span></code> for one that serves another certificate, or
+<code class="docutils literal notranslate"><span class="pre">&lt;address&gt;</span> <span class="pre">is</span> <span class="pre">unreachable</span> <span class="pre">(&lt;error&gt;)</span></code> for one that did not answer.
+The result has <code class="docutils literal notranslate"><span class="pre">changed:</span> <span class="pre">true</span></code>, <code class="docutils literal notranslate"><span class="pre">maybe_applied:</span> <span class="pre">true</span></code> and <code class="docutils literal notranslate"><span class="pre">served</span></code>, which holds the digest each probed address serves, or
+<code class="docutils literal notranslate"><span class="pre">unreachable</span> <span class="pre">(&lt;error&gt;)</span></code> for one that did not answer.
+After an answered PUT the message reads <code class="docutils literal notranslate"><span class="pre">installed</span> <span class="pre">the</span> <span class="pre">certificate,</span> <span class="pre">but</span> <span class="pre">it</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">served</span> <span class="pre">after</span> <span class="pre">&lt;n&gt;s:</span></code> and the same list,
+and the result has <code class="docutils literal notranslate"><span class="pre">changed:</span> <span class="pre">true</span></code> and <code class="docutils literal notranslate"><span class="pre">served</span></code> without <code class="docutils literal notranslate"><span class="pre">maybe_applied</span></code>.</p>
+<p>Run the task again.
+It installs the chain when any probed address still serves another certificate, and changes nothing once each serves the
+new one.
+While a probed address does not answer, the rerun fails with <code class="docutils literal notranslate"><span class="pre">cannot</span> <span class="pre">read</span> <span class="pre">the</span> <span class="pre">certificate</span> <span class="pre">&lt;address&gt;</span> <span class="pre">serves:</span> <span class="pre">&lt;error&gt;</span></code> and
+sends nothing, so wait until each probed address answers.
+For a slower reload, give the module a longer <code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code>, as <a class="reference internal" href="#renew-the-certificate">Renew the certificate</a> says.
+<a class="reference internal" href="../reference/troubleshooting.html#a-change-that-may-or-may-not-have-been-applied"><span class="std std-ref">Troubleshooting</span></a> lists the message.</p>
+</section>
 </section>
 <section id="pin-the-tls-cipher-suites">
 <h2>Pin the TLS cipher suites<a class="headerlink" href="#pin-the-tls-cipher-suites" title="Link to this heading"></a></h2>
@@ -447,7 +470,7 @@ The module adds it the same way before it compares, so with the lists above the 
 <section id="change-one-tls-version-only">
 <h3>Change one TLS version only<a class="headerlink" href="#change-one-tls-version-only" title="Link to this heading"></a></h3>
 <p>A play of your own can set one version’s list and leave the other.
-The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block is the same header as in <a class="reference internal" href="#serve-a-certificate-from-a-play-of-your-own">the certificate play</a>:</p>
+The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block is the same as in <a class="reference internal" href="#serve-a-certificate-from-a-play-of-your-own">the certificate play</a>:</p>
 <div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># prefer-aes256.yml</span>
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Prefer the AES-256 suite for TLS 1.3, leaving TLS 1.2 as it is</span>
 <span class="w">  </span><span class="nt">hosts</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">qumulo_clusters</span>
@@ -460,7 +483,7 @@ The <code class="docutils literal notranslate"><span class="pre">module_defaults
 <span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
-<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(omit)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
 <span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Set the TLS 1.3 suites</span>

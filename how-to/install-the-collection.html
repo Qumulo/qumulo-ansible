@@ -82,7 +82,10 @@
 <li class="toctree-l1 current"><a class="current reference internal" href="#">Install and pin the collection</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="#before-you-start">Before you start</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#install-the-newest-release">Install the newest release</a></li>
-<li class="toctree-l2"><a class="reference internal" href="#pin-a-version-in-a-project">Pin a version in a project</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#pin-a-version-in-a-project">Pin a version in a project</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#pin-a-release-that-declares-your-ansible-core">Pin a release that declares your ansible-core</a></li>
+</ul>
+</li>
 <li class="toctree-l2"><a class="reference internal" href="#install-into-the-project">Install into the project</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#install-without-internet-access">Install without internet access</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#install-in-a-pipeline">Install in a pipeline</a></li>
@@ -155,6 +158,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
 </ul>
 <!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
@@ -196,9 +200,13 @@ Ansible finds it.</p>
 <h2>Before you start<a class="headerlink" href="#before-you-start" title="Link to this heading"></a></h2>
 <p>You need:</p>
 <ul class="simple">
-<li><p>a controller with ansible-core 2.20 or later;</p></li>
-<li><p>Qumulo Core 7.10.3 or later on the clusters you will manage;
-<a class="reference internal" href="../reference/tested-versions.html"><span class="std std-doc">Tested Qumulo Core versions</span></a> lists the builds the collection has passed against;</p></li>
+<li><p>a controller with ansible-core 2.16 or later, running on
+<a class="reference internal" href="../reference/tested-versions.html#controller-python"><span class="std std-ref">Python 3.11 or later</span></a>;
+<a class="reference internal" href="../reference/tested-versions.html#ansible-core-and-the-start-checks"><span class="std std-ref">a newer ansible-core can stop every run that makes a start check</span></a>
+until a release of the collection supports it;</p></li>
+<li><p>Qumulo Core 7.10.0.3 or later on the clusters you will manage;
+<a class="reference internal" href="../reference/tested-versions.html"><span class="std std-doc">Tested Qumulo Core versions</span></a> says which builds were tested and how to read their
+results;</p></li>
 <li><p>HTTPS access from the controller to each cluster’s REST API, on port 8000 unless <code class="docutils literal notranslate"><span class="pre">qumulo_api_port</span></code> says otherwise;</p></li>
 <li><p>HTTPS access from the controller to Ansible Galaxy, <code class="docutils literal notranslate"><span class="pre">galaxy.ansible.com</span></code>, and to the Amazon S3 storage it redirects
 downloads to, to install the collection.</p></li>
@@ -249,6 +257,15 @@ Install it:</p>
 </div>
 <p>To change the pin, edit <code class="docutils literal notranslate"><span class="pre">version</span></code> and run the install again. An installed version that does not match the pin is
 replaced; one that matches is left alone.</p>
+<section id="pin-a-release-that-declares-your-ansible-core">
+<h3>Pin a release that declares your ansible-core<a class="headerlink" href="#pin-a-release-that-declares-your-ansible-core" title="Link to this heading"></a></h3>
+<p>Before ansible-core 2.21, <code class="docutils literal notranslate"><span class="pre">ansible-galaxy</span></code> does not read a release’s <code class="docutils literal notranslate"><span class="pre">requires_ansible</span></code> when it installs. It installs
+the newest release whatever ansible-core that release declares, so a release that raises the floor installs without a
+message and then, on a controller below it, ansible-core warns <code class="docutils literal notranslate"><span class="pre">Collection</span> <span class="pre">qumulo.cluster</span> <span class="pre">does</span> <span class="pre">not</span> <span class="pre">support</span> <span class="pre">Ansible</span> <span class="pre">version</span> <span class="pre">&lt;version&gt;</span></code> at the start of every run. Release 0.1.0 declares ansible-core 2.20 or later. On a controller
+running 2.16 to 2.20, pin a release that declares your ansible-core; <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/CHANGELOG.md">CHANGELOG.md</a> says which
+release first declares 2.16, and each later release that raises the floor says so there. From 2.21 on,
+<code class="docutils literal notranslate"><span class="pre">ansible-galaxy</span></code> skips a release that does not admit the running ansible-core.</p>
+</section>
 </section>
 <section id="install-into-the-project">
 <h2>Install into the project<a class="headerlink" href="#install-into-the-project" title="Link to this heading"></a></h2>
