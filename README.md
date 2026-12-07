@@ -11,7 +11,7 @@ snapshot policies, licensing and monitoring, declared in an inventory and applie
 ## What this repository is
 
 This repository holds the files each release of the collection ships. Each release is one commit, tagged `vX.Y.Z`, and
-the commit at the head of `main` is version 0.2.0. [CHANGELOG.md](CHANGELOG.md) lists what each release changed.
+the commit at the head of `main` is version 0.2.1. [CHANGELOG.md](CHANGELOG.md) lists what each release changed.
 
 The collection is developed elsewhere, so a pull request opened here is not merged. To report a problem or ask for a
 change, [open an issue](https://github.com/Qumulo/qumulo-ansible/issues/new/choose).
@@ -34,7 +34,7 @@ To use the same version on every run and every machine, pin it in `requirements.
 ```yaml
 collections:
   - name: qumulo.cluster
-    version: 0.2.0
+    version: 0.2.1
 ```
 
 ## Documentation
