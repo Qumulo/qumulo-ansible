@@ -6,101 +6,242 @@
 # removes the hub portal too.
 - name: Read the hub's portal for the spoke
   qumulo.cluster.portal_info:
+    cluster: "{{ portal_pair_hub }}"
     gather_subset: [hubs]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_hub }}"
+    spoke_cluster_uuid: "{{ portal_pair_spoke_uuid }}"
   register: portal_pair_hub_side
 
+# The record, or {} when the hub has none: ansible-core 2.16 renders a template that gives none as "", and a dict as the
+# dict it was.
 - name: Keep the hub's portal for the spoke
   ansible.builtin.set_fact:
+    # States in which the role drains nothing: see the drain below.
+    portal_pair_undrained_states: [PENDING, DELETING, PAUSING, SUSPENDING]
     portal_pair_hub_portal: >-
-      {{ portal_pair_hub_side.portals.hubs | selectattr('spoke_cluster_uuid', 'equalto', portal_pair_spoke_uuid) | first | default(none) }}
+      {{ portal_pair_hub_side.portals.hubs | selectattr('spoke_cluster_uuid', 'equalto', portal_pair_spoke_uuid) | first | default({}) }}
+
+# The collection drains only from Qumulo Core 7.10.3: 7.10.0.3 refuses making
+# a portal read-only. The release is the gate portal.drain in
+# plugins/module_utils/version.py, which portal_hub refuses the change by.
+- name: Read the hub's version
+  qumulo.cluster.cluster_info:
+    cluster: "{{ portal_pair_hub }}"
+    gather_subset: [version]
+  register: portal_pair_hub_version
+  when: portal_pair_hub_portal | length > 0
+
+# Qumulo Core 7.10.0.3 has no DISCONNECTED status: its hub reads a spoke it
+# cannot reach DEGRADED, as it reads a reachable spoke in trouble. Below 7.10.3
+# the collection takes DEGRADED as unreachable, as portal_hub and edge_rebuild
+# do. The release is the gate portal.disconnected in
+# plugins/module_utils/version.py.
+- name: Keep the status the hub reads a spoke it cannot reach with
+  ansible.builtin.set_fact:
+    portal_pair_unreachable_status: >-
+      {{ 'DISCONNECTED' if portal_pair_hub_portal | length == 0
+         or portal_pair_hub_version.cluster.version | regex_replace('[A-Z]$', '') is version('7.10.3', '>=')
+         else 'DEGRADED' }}
 
 # The spoke refuses its delete only when it sees itself DISCONNECTED, so a hub
 # that sees the spoke DISCONNECTED while the spoke sees itself ACTIVE would let
 # a read-write spoke go without a drain. A DELETING record's spoke portal is
-# already deleted, by an earlier run whose wait for the hub's record ended.
-- name: Refuse to delete without a drain a portal the hub sees DISCONNECTED
+# already deleted, by an earlier run whose wait for the hub's record ended. A
+# pause or a suspension, settled or under way, drains the spoke itself, and
+# each side reads it DISCONNECTED for a few seconds as it starts and as it
+# settles: the role waits for one under way below, and portal_spoke and
+# portal_hub wait out that status before the delete of a settled one. This
+# refusal and the one below name -l only for a host the inventory lists: -l
+# cannot select the implicit localhost a play may run the role on.
+- name: Refuse to delete without a drain a portal the hub sees DISCONNECTED, or DEGRADED below 7.10.3
   ansible.builtin.assert:
     that: >-
-      portal_pair_allow_data_loss | bool or portal_pair_hub_portal is none
-      or portal_pair_hub_portal.state in ['PENDING', 'DELETING'] or portal_pair_hub_portal.status != 'DISCONNECTED'
+      portal_pair_allow_data_loss | bool or portal_pair_hub_portal | length == 0
+      or portal_pair_hub_portal.state in ['PENDING', 'DELETING', 'PAUSING', 'SUSPENDING']
+      or portal_pair_hub_portal.type in ['paused', 'suspended']
+      or portal_pair_hub_portal.status not in ['DISCONNECTED', portal_pair_unreachable_status]
     fail_msg: >-
-      the hub sees spoke {{ portal_pair_spoke_uuid }} DISCONNECTED, so the role cannot drain it before the delete.
-      If the spoke is up, the status may be brief, or the hub's spoke_hosts may be wrong; run the role again later.
-      To delete the portal and lose the spoke writes the hub has not received, set portal_pair_allow_data_loss.
+      the hub sees spoke {{ portal_pair_spoke_uuid }} {{ portal_pair_hub_portal.status | default('') }},{{
+      ' and on Qumulo Core ' ~ portal_pair_hub_version.cluster.version | default('') ~ ', below 7.10.3, the collection
+      takes DEGRADED as a spoke the hub cannot reach (Qumulo Core 7.10.0.3 has no DISCONNECTED status and reads DEGRADED
+      both for a spoke it cannot reach and for one it reaches that is in trouble),'
+      if portal_pair_hub_portal.status | default('') == 'DEGRADED' else '' }} so the role cannot drain it before the delete.
+      If the spoke is up, the status may be brief, or the hub's spoke_hosts may be wrong; run the role again later{{
+      ', though the collection drains a read-write portal only on 7.10.3 or later'
+      if portal_pair_hub_portal.status | default('') == 'DEGRADED' and portal_pair_hub_portal.type | default('') == 'read_write'
+      else '' }}.
+      To delete the portal {{ 'once the spoke is gone' if portal_pair_paired_read_only | bool
+      else 'and lose the spoke writes the hub has not received' }}, pass portal_pair_allow_data_loss: true to
+      the role for this run, as its parameter or with -e{{ ' on a run limited to this host (-l ' ~ inventory_hostname ~ ')'
+      if inventory_hostname in groups['all'] else '' }}{{ '; the delete loses nothing, since below 7.10.3 only its pairing
+      makes a portal read-only, so a read-only one holds no spoke writes' if portal_pair_paired_read_only | bool else '' }}.
     quiet: true
+  vars:
+    # Qumulo Core 7.10.0.3 refuses making a portal read-only (the gate portal.drain), so below 7.10.3 a read-only
+    # portal was proposed read-only and its spoke never wrote through it.
+    portal_pair_paired_read_only: >-
+      {{ portal_pair_hub_portal.type | default('') == 'read_only' and portal_pair_unreachable_status == 'DEGRADED' }}
+
+# A PENDING portal holds no spoke writes, a DELETING one has no spoke portal left to drain, an unreachable one cannot
+# drain at all, a read-only one needs no type change, and one that is paused or suspended, or is pausing or suspending,
+# was drained by that change (specs/005-portal-pairing, Paused and suspended portals); the release decides
+# only for the rest.
+- name: Note whether the portal needs a drain on a hub the collection does not drain
+  ansible.builtin.set_fact:
+    portal_pair_undrainable: >-
+      {{ portal_pair_hub_portal | length > 0
+         and portal_pair_hub_portal.state not in portal_pair_undrained_states
+         and portal_pair_hub_portal.status not in ['DISCONNECTED', portal_pair_unreachable_status]
+         and portal_pair_hub_portal.type == 'read_write'
+         and portal_pair_hub_version.cluster.version | regex_replace('[A-Z]$', '') is version('7.10.3', '<') }}
+
+- name: Refuse to delete without a drain a read-write portal on a hub the collection does not drain
+  ansible.builtin.assert:
+    that: portal_pair_allow_data_loss | bool or not portal_pair_undrainable | bool
+    # Only Qumulo Core 7.10.0.3 has been seen to refuse; a release between it and 7.10.3 is refused by the gate untested.
+    fail_msg: >-
+      the hub runs Qumulo Core {{ portal_pair_hub_version.cluster.version | default('') }}, and the collection drains a
+      portal only on 7.10.3 or later (Qumulo Core 7.10.0.3 refuses making a portal read-only), so the role cannot drain
+      spoke {{ portal_pair_spoke_uuid }} before the delete. Upgrade the hub and the spoke to 7.10.3 or later to drain it;
+      or, to delete the portal and lose the spoke writes the hub has not received, pass portal_pair_allow_data_loss: true
+      to the role for this run, as its parameter or with -e{{ ' on a run limited to this host (-l ' ~ inventory_hostname ~ ')'
+      if inventory_hostname in groups['all'] else '' }}.
+    quiet: true
+
+# A pause or a suspension under way is still draining the spoke into the hub,
+# so the role waits until it is done; portal_hub names no type and waits
+# through PAUSING and SUSPENDING. What the portal settles as decides the drain:
+# a change that ends other than paused or suspended, as when someone changes
+# the type back, leaves a portal the spoke writes to. With
+# portal_pair_allow_data_loss, one the hub reads DISCONNECTED is deleted
+# without the wait, which ends only if the spoke can be reached. A wait that
+# fails with drained, as when the hub reads the pause finished but cannot reach
+# the spoke, ended on a portal ACCEPTED and paused or suspended: that pause or
+# suspension drained the spoke, so the role goes on as for one it found settled,
+# and the deletes below decide whether the unreachable spoke lets them through.
+- name: Wait until the pause or the suspension under way has drained the spoke
+  qumulo.cluster.portal_hub:
+    cluster: "{{ portal_pair_hub }}"
+    spoke_cluster_uuid: "{{ portal_pair_spoke_uuid }}"
+    wait_timeout: "{{ portal_pair_wait_timeout }}"
+  throttle: 1
+  register: portal_pair_pause_settled
+  failed_when: portal_pair_pause_settled.failed | default(false) and not portal_pair_pause_settled.drained | default(false)
+  when:
+    - portal_pair_hub_portal | length > 0
+    - portal_pair_hub_portal.state in ['PAUSING', 'SUSPENDING']
+    - not (portal_pair_allow_data_loss | bool and portal_pair_hub_portal.status == 'DISCONNECTED')
+
+# In check mode the wait reads the portal still PAUSING or SUSPENDING, which
+# the drain below skips as before.
+- name: Keep the hub's portal as the pause or suspension left it, and whether that drained the spoke
+  ansible.builtin.set_fact:
+    portal_pair_hub_portal: "{{ portal_pair_settled }}"
+    portal_pair_pause_drained: >-
+      {{ portal_pair_settled | length > 0 and portal_pair_settled.state == 'ACCEPTED'
+         and portal_pair_settled.type in ['paused', 'suspended'] }}
+  vars:
+    # A failed wait returns no portal: drained says its last read was ACCEPTED, and drained_type in which type. A wait
+    # that returns a null portal found none, which is {} as above.
+    portal_pair_settled: >-
+      {{ portal_pair_hub_portal if portal_pair_pause_settled is skipped
+         else portal_pair_hub_portal | combine({'state': 'ACCEPTED', 'type': portal_pair_pause_settled.drained_type})
+         if portal_pair_pause_settled.drained | default(false)
+         else (portal_pair_pause_settled.portal | default(portal_pair_hub_portal) or {}) }}
+
+- name: Say that the pause or the suspension drained the spoke though its wait failed
+  ansible.builtin.debug:
+    msg: >-
+      the hub reads the portal for spoke {{ portal_pair_spoke_uuid }} ACCEPTED and {{ portal_pair_hub_portal.type }}, but
+      its wait for the change under way failed, as when the hub cannot reach the spoke; the
+      {{ {'paused': 'pause', 'suspended': 'suspension'}[portal_pair_hub_portal.type] }} drained the spoke into the hub,
+      so the role goes on to the deletes without a drain
+  when: portal_pair_pause_settled.drained | default(false)
 
 - name: Drain the spoke by making the portal read-only on the hub
   qumulo.cluster.portal_hub:
+    cluster: "{{ portal_pair_hub }}"
     spoke_cluster_uuid: "{{ portal_pair_spoke_uuid }}"
     type: read_only
     wait_timeout: "{{ portal_pair_wait_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_hub }}"
   throttle: 1
   register: portal_pair_drained
   # A PENDING portal holds no spoke writes; a DELETING one has no spoke portal left to drain, and the hub refuses a
-  # type change on it; a DISCONNECTED one cannot drain, and its delete below needs allow_data_loss.
+  # type change on it; a DISCONNECTED one, or a DEGRADED one below 7.10.3, cannot drain, and its delete below needs
+  # allow_data_loss: a read-only one too, whose wait for ACTIVE would run to the timeout. A pause or a
+  # suspension drains the spoke itself; one under way was waited for above. An
+  # undrainable one gets past the refusal above only with allow_data_loss, and is deleted without the drain.
   when:
-    - portal_pair_hub_portal is not none
-    - portal_pair_hub_portal.state not in ['PENDING', 'DELETING']
-    - portal_pair_hub_portal.status != 'DISCONNECTED'
+    - portal_pair_hub_portal | length > 0
+    - portal_pair_hub_portal.state not in portal_pair_undrained_states
+    - portal_pair_hub_portal.type not in ['paused', 'suspended']
+    - portal_pair_hub_portal.status not in ['DISCONNECTED', portal_pair_unreachable_status]
+    - not portal_pair_undrainable | bool
 
-- name: Wait until the spoke shows the portal read-only and ACCEPTED
-  qumulo.cluster.portal_info:
-    gather_subset: [spokes]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_spoke }}"
-  register: portal_pair_spoke_side
-  until: >-
-    portal_pair_spoke_side.portals.spokes | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
-    | rejectattr('state', 'equalto', 'ACCEPTED') | list == []
-    and portal_pair_spoke_side.portals.spokes | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
-    | rejectattr('type', 'equalto', 'read_only') | list == []
-  retries: "{{ (portal_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
-  delay: 5
+- name: Note when the wait for the drain starts
+  ansible.builtin.set_fact:
+    portal_pair_wait_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
   when:
     - portal_pair_drained is not skipped
     - not ansible_check_mode
 
+- name: Wait until the spoke shows the portal read-only and ACCEPTED
+  qumulo.cluster.portal_info:
+    cluster: "{{ portal_pair_spoke }}"
+    gather_subset: [spokes]
+    retry_timeout: 0
+  register: portal_pair_spoke_side
+  # As pair.yml's wait for the spoke: no answer, a cluster that is not ready and a server error are waited through,
+  # each read is sent once, and the wait ends once portal_pair_wait_timeout has passed since it started, within one
+  # delay and one poll past it.
+  until: >-
+    portal_pair_drain_shown | bool
+    or (portal_pair_spoke_side.portals is not defined and portal_pair_spoke_side is not qumulo.cluster.polled_past)
+    or portal_pair_wait_started | qumulo.cluster.seconds_since >= portal_pair_wait_timeout | int
+  retries: "{{ (portal_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
+  delay: 5
+  failed_when: portal_pair_spoke_side.failed | default(false) or not portal_pair_drain_shown | bool
+  when:
+    - portal_pair_drained is not skipped
+    - not ansible_check_mode
+  vars:
+    portal_pair_drain_shown: >-
+      {{ portal_pair_spoke_side.portals is defined
+         and portal_pair_spoke_side.portals.spokes | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
+         | rejectattr('state', 'equalto', 'ACCEPTED') | list == []
+         and portal_pair_spoke_side.portals.spokes | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
+         | rejectattr('type', 'equalto', 'read_only') | list == [] }}
+
 - name: Delete the spoke portal
   qumulo.cluster.portal_spoke:
+    cluster: "{{ portal_pair_spoke }}"
     hub_cluster_uuid: "{{ portal_pair_hub_uuid }}"
     state: absent
     allow_data_loss: "{{ portal_pair_allow_data_loss }}"
     wait_timeout: "{{ portal_pair_wait_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_spoke }}"
   register: portal_pair_spoke_deleted
 
 - name: Wait until the hub portal is gone too, or delete what is left of it
   qumulo.cluster.portal_hub:
+    cluster: "{{ portal_pair_hub }}"
     spoke_cluster_uuid: "{{ portal_pair_spoke_uuid }}"
     state: absent
     allow_data_loss: "{{ portal_pair_allow_data_loss }}"
     wait_timeout: "{{ portal_pair_wait_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_hub }}"
   throttle: 1
   register: portal_pair_hub_deleted
 
-# One task per side: a loop over the connection options would print them,
-# credentials included, with each item's result.
 - name: Wait until the spoke serves requests after the delete
   qumulo.cluster.cluster_guard:
+    cluster: "{{ portal_pair_spoke }}"
     wait_timeout: "{{ portal_pair_wait_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_spoke }}"
   when:
     - not ansible_check_mode
     - portal_pair_spoke_deleted is changed or portal_pair_hub_deleted is changed
 
 - name: Wait until the hub serves requests after the delete
   qumulo.cluster.cluster_guard:
+    cluster: "{{ portal_pair_hub }}"
     wait_timeout: "{{ portal_pair_wait_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_hub }}"
   when:
     - not ansible_check_mode
     - portal_pair_spoke_deleted is changed or portal_pair_hub_deleted is changed

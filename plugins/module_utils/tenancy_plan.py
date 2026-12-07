@@ -13,6 +13,7 @@ import functools
 import ipaddress
 from dataclasses import dataclass, field
 
+from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.qumulo.cluster.plugins.module_utils import continuity, network, nfs, smb, tenancy, upgrade_path
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError
 from ansible_collections.qumulo.cluster.plugins.module_utils.continuity import listed
@@ -34,6 +35,22 @@ FACTORY_DEFAULTS_OPTIONS = {
 # qumulo_network.frontend_networks takes network_config's options with tenant_id not marked for removal: the plan warns
 # once for each entry that sets it (spec US2-11), so Ansible's own deprecation warning would be a second.
 FLAT_NETWORK_OPTIONS = {**network.NETWORK_OPTIONS, "tenant_id": {"type": "int"}}
+
+# An entry of qumulo_tenants, and qumulo_network, as tenancy_plan's argument spec takes them; the edge_rebuild preflight
+# normalizes its copies with them before it runs plan, as the replay's tenancy_plan does.
+TENANT_OPTIONS = {
+    "name": {"type": "str", "required": True},
+    "previous_name": {"type": "str"},
+    "state": {"type": "str", "choices": ["present", "absent"], "default": "present"},
+    **{switch: {"type": "bool"} for switch in tenancy.SWITCHES},
+    "networks": {"type": "list", "elements": "dict", "options": TENANT_NETWORK_OPTIONS},
+    "smb_settings": {"type": "raw"},
+    "nfs_settings": {"type": "raw"},
+    "smb_shares": {"type": "list", "elements": "dict", "default": []},
+    "nfs_exports": {"type": "list", "elements": "dict", "default": []},
+    "identity": {"type": "raw"},
+}
+NETWORK_OPTIONS = {"frontend_networks": {"type": "list", "elements": "dict", "options": FLAT_NETWORK_OPTIONS}, "managed_interfaces": {"type": "dict"}}
 
 
 @dataclass(frozen=True)
@@ -136,28 +153,36 @@ def tenant_entries(tenants):
     return tuple(entry(index, item) for index, item in enumerate(tenants))
 
 
-def read_inputs(params):
-    cluster = params["cluster"]
+def status_option(cluster, caller):
+    """The status that the cluster option's status and status_unavailable give, as the continuity rule takes it; caller
+    is who did not read it, for an option that gives neither."""
     if cluster.get("status") is not None and cluster.get("status_unavailable") is not None:
         raise QumuloError("internal error: cluster.status and cluster.status_unavailable are both given; the role passes one")
     if cluster.get("status") is not None:
-        status = cluster["status"]
-    elif cluster.get("status_unavailable") is not None:
-        status = continuity.Unavailable(cluster["status_unavailable"])
-    else:
-        status = continuity.NotRead("the cluster_baseline role's step 2")
+        return cluster["status"]
+    if cluster.get("status_unavailable") is not None:
+        return continuity.Unavailable(cluster["status_unavailable"])
+    return continuity.NotRead(caller)
+
+
+def read_cluster(cluster, caller="the cluster_baseline role's step 2"):
+    """The module's cluster option as a Read; caller is who did not read the status, for an option that gives none."""
     live = network.wire_document(cluster["network"])
-    read = Read(
+    return Read(
         tenants=tuple(cluster["tenants"]),
         live=live,
         current=network.canonical_document(live),
-        status=status,
+        status=status_option(cluster, caller),
         protection_type=cluster.get("protection_type"),
         smb_shares=tuple(cluster["smb_shares"]),
         nfs_exports=tuple(cluster["nfs_exports"]),
         nfs_overrides=cluster["nfs_overrides"],
         nfs_settings=cluster["nfs_settings"],
     )
+
+
+def read_inputs(params):
+    read = read_cluster(params["cluster"])
     entries = tenant_entries(params["tenants"])
     flat = params.get("network") or {}
     declared = params.get("management_network")
@@ -492,10 +517,12 @@ class Replay:
     smb: Area | None  # None once an earlier stage refuses
     nfs: Area | None
     findings: Findings
-    bindings: dict | None  # network id -> tenant name as the inventory declares them; None when it declares no networks
+    bindings: dict | None  # network id -> tenant name as step 3 leaves it, None on the backend bond; None when no networks are declared
     host_managed: tuple = ()  # what step 2's host-managed check refuses of the listed networks, which apply only on such an edge
     listings: tuple = ()  # the networks the inventory lists, as listed_networks gives them
     backend: frozenset = frozenset()  # the networks the inventory's owned managed_interfaces put on the backend bond
+    declared_vlans: tuple = ()  # the inventory's owned managed_interfaces.frontend_vlans, which step 3 keeps as declared
+    plans_interfaces: bool = True  # whether the run owns interfaces, without which step 3 derives no VLAN
 
     def refusals_on(self, formed):
         """Step 2's refusal of a new network with no tenant on a run of more than one tenant, judged on formed, the ids of
@@ -504,6 +531,23 @@ class Replay:
         findings = Findings()
         _refuse_new_without_a_tenant(self.listings, self.names.at_step_3(), set(formed) | self.backend, findings)
         return findings.refusals
+
+    def derives_vlan(self, vlan):
+        """Whether step 3 derives vlan, a frontend VLAN of the old edge, again: the run owns interfaces and each network
+        it carries is listed under a tenant with its vlan_id (_interfaces)."""
+        listed = {listing.item["id"] for listing in self.listings if listing.flat is None and listing.vlan_id == vlan["vlan_id"]}
+        return self.plans_interfaces and bool(_ids(vlan)) and _ids(vlan) <= listed
+
+    @staticmethod
+    def carried(vlan):
+        """The ids of the networks vlan, a frontend VLAN, carries."""
+        return _ids(vlan)
+
+    def keeps_vlan(self, vlan):
+        """Whether the rebuilt edge holds vlan, a frontend VLAN of the old edge, after step 3: step 3 derives it, or the
+        inventory declares a VLAN of its id that carries each network it carries."""
+        declared = any(given.get("vlan_id") == vlan["vlan_id"] and _ids(vlan) <= _ids(given) for given in self.declared_vlans)
+        return declared or self.derives_vlan(vlan)
 
 
 def replay(tenants, smb_shares, nfs_exports, factory_defaults, flat_network=None, owned_parts=None):
@@ -524,19 +568,7 @@ def replay(tenants, smb_shares, nfs_exports, factory_defaults, flat_network=None
     Replay.refusals_on. It models a fresh formation; a replay run again on a part-built edge sees the tenants the first
     run created.
     """
-    formed = {"id": tenancy.FORMATION_TENANT_ID, "name": tenancy.FORMATION_TENANT_NAME, "identity_config_id": 1, "networks": []}
-    held = {"tenant_id": tenancy.FORMATION_TENANT_ID}
-    read = Read(
-        tenants=(formed,),
-        live={},
-        current={"managed_interfaces": None, "frontend_networks": []},
-        status=continuity.NotRead("a newly formed cluster"),
-        protection_type=None,
-        smb_shares=({SMB.key: SMB.factory_name, **held},),
-        nfs_exports=({NFS.key: NFS.factory_name, **held},),
-        nfs_overrides={},
-        nfs_settings={},
-    )
+    read = read_cluster(formed_cluster(), "a newly formed cluster")
     flat_network = flat_network or {}
     inputs = Inputs(
         entries=tenant_entries(tenants),
@@ -568,18 +600,19 @@ def replay(tenants, smb_shares, nfs_exports, factory_defaults, flat_network=None
     smb, nfs_area = claims(inputs, names, findings)
     if findings.refusals:
         return Replay(names=names, only=only, smb=smb, nfs=nfs_area, findings=findings, bindings=None)
-    union = listed_networks(inputs, names, frozenset(), findings)  # a newly formed edge has no backend bond
+    # Step 2 plans the inventory's interfaces only when the run owns them, and refuses a listed network on their backend bond.
+    backend = frozenset(network.backend_networks({"managed_interfaces": inputs.interfaces}) if "interfaces" in inputs.owned else ())
+    declared_vlans = tuple((inputs.interfaces or {}).get("frontend_vlans") or ()) if "interfaces" in inputs.owned else ()
+    union = listed_networks(inputs, names, backend, findings)
     if not findings.refusals and union:
         try:
             # Its checks of each listed network, such as a key in a part the run does not own, need no read.
             network.wanted_networks([_sent(listing) for listing in union], inputs.owned, place=lambda index: union[index].where)
         except QumuloError as e:
             findings.refuse(str(e))
-    bindings = None if findings.refusals else _replayed_bindings(inputs, names, union, findings)
+    bindings = None if findings.refusals else _replayed_bindings(inputs, names, union, backend, findings)
     host_managed = Findings()
     _check_host_managed(read, union, host_managed)
-    # Step 2 plans the inventory's interfaces only when the run owns them.
-    backend = frozenset(network.backend_networks({"managed_interfaces": inputs.interfaces}) if "interfaces" in inputs.owned else ())
     return Replay(
         names=names,
         only=only,
@@ -590,15 +623,19 @@ def replay(tenants, smb_shares, nfs_exports, factory_defaults, flat_network=None
         host_managed=tuple(host_managed.refusals),
         listings=tuple(union),
         backend=backend,
+        declared_vlans=declared_vlans,
+        plans_interfaces="interfaces" in inputs.owned,
     )
 
 
-def _replayed_bindings(inputs, names, union, findings):
+def _replayed_bindings(inputs, names, union, backend, findings):
     """Each network the inventory lists to the tenant step 3 leaves it in, or None when it lists none.
 
     A listed network that step 3 sends with no tenant keeps the one the newly formed edge gives it, tenant 1, as
-    merge_network keeps the cluster's tenant. With no network listed step 3 sends no document, and the formed edge's
-    networks, all tenant 1's, stay tenant 1's, so deleting tenant 1 then keeps them in a tenant the run deletes.
+    merge_network keeps the cluster's tenant, but one on backend, the inventory's backend bond, takes none
+    (planned_document), so tenant 1 declared absent holds none of it. With no network listed step 3 sends no document,
+    and the formed edge's networks, all tenant 1's, stay tenant 1's, so deleting tenant 1 then keeps them in a tenant the
+    run deletes.
     """
     first = names.by_id[tenancy.FORMATION_TENANT_ID]
     if inputs.flat_networks is None and all(entry.networks is None for entry in inputs.entries if entry.present):
@@ -613,7 +650,7 @@ def _replayed_bindings(inputs, names, union, findings):
         return None
     if first in names.deletes:
         for listing in union:
-            if listing.tenant is None:
+            if listing.tenant is None and listing.item["id"] not in backend:
                 findings.refuse(
                     f"tenant {first} is state: absent but holds network {listing.item['id']}, kept in "
                     f"qumulo_network.frontend_networks[{listing.flat}]. Give the network a tenant that stays, or leave it out so the "
@@ -623,7 +660,7 @@ def _replayed_bindings(inputs, names, union, findings):
                 )
         if findings.refusals:
             return None
-    return {listing.item["id"]: listing.tenant or first for listing in union}
+    return {listing.item["id"]: None if listing.item["id"] in backend else listing.tenant or first for listing in union}
 
 
 def names_after_renames(tenants, cluster_tenants):
@@ -812,8 +849,13 @@ def nfs_end_state(inputs, names, area, findings):
     # The overrides are read under the names before the run, where a created tenant may reuse a renamed one's name.
     current_name = {new: old for old, new in names.renames.items()}
     global_now = bool(read.nfs_settings.get("v4_enabled"))
+    # v4_enabled as the nfs_settings module reads it at step 19, so "false" is off; a value it refuses, step 2 refuses.
     given = (inputs.nfs_settings or {}).get("v4_enabled")
-    global_end = global_now if given is None else bool(given)
+    try:
+        global_end = global_now if given is None else boolean(given)
+    except TypeError as e:
+        findings.refuse(f"qumulo_nfs_settings sets v4_enabled, which the nfs_settings module refuses: {e}")
+        return
     judged = []
     for tenant in names.final():
         now = {item["export_path"] for item in read.nfs_exports if names.by_id.get(item.get("tenant_id")) == tenant}
@@ -822,7 +864,11 @@ def nfs_end_state(inputs, names, area, findings):
         end = after_removals | {claim.key for claim in mine if claim.present}
         override = None if tenant in names.creates else read.nfs_overrides.get(current_name.get(tenant, tenant))
         v4_now = global_now if override is None else bool(override.get("v4_enabled"))
-        v4_end = _v4_at_the_end(entries.get(tenant), override, global_end)
+        try:
+            v4_end = _v4_at_the_end(entries.get(tenant), override, global_end)
+        except TypeError as e:
+            findings.refuse(f"{entries[tenant].place} sets nfs_settings.v4_enabled, which the nfs_settings module refuses: {e}", tenant)
+            continue
         judged.append((tenant, after_removals, end, v4_end and (v4_end != v4_now or end != now)))
     refused = set()
     if global_end and not global_now:
@@ -854,7 +900,7 @@ def _v4_at_the_end(entry, override, global_end):
     if settings == "inherit":
         return global_end
     if isinstance(settings, dict) and settings.get("v4_enabled") is not None:
-        return bool(settings["v4_enabled"])
+        return boolean(settings["v4_enabled"])
     return global_end if override is None else bool(override.get("v4_enabled"))
 
 
@@ -1395,15 +1441,17 @@ def run_writes(inputs, names, step_3=None):
     return writes
 
 
-def status_due(tenants, cluster_tenants):
+def status_due(tenants, cluster_tenants, api_host=None, api_host_after=None):
     """Whether step 2 reads the cluster's network status (decision D26).
 
     tenants is the inventory's qumulo_tenants and cluster_tenants tenant_info's tenants. Status is read when the cluster
     holds two or more tenants or the run creates one: a present entry whose name the cluster lacks once the run's
-    renames are made, as rename_plan counts creates. The role makes this test before tenancy_plan runs, so
-    tenancy_plan runs once.
+    renames are made, as rename_plan counts creates. It is read too where api_host_after, qumulo_api_host_after, is
+    another address than api_host, qumulo_api_host (continuity.moves): the status places an address no range holds, for
+    the checks that step 3's document keeps the play's address (issue #640). The role makes this test before
+    tenancy_plan runs, so tenancy_plan runs once.
     """
-    if len(cluster_tenants) >= 2:
+    if len(cluster_tenants) >= 2 or (api_host is not None and continuity.moves(api_host, api_host_after)):
         return True
     return bool(rename_plan(tenant_entries(tenants), cluster_tenants, Findings()).creates)
 
@@ -1454,6 +1502,49 @@ def first_pass(tenants, cluster_tenants, document, network=None):
     return {"tenants": [declared], "network": network}
 
 
+def formed_cluster(passed=None, owned_parts=None, formed=None):
+    """plan's cluster option for a newly formed host-managed edge, with no network status: tenant 1, Default, with every
+    service on (research, "The Default tenant"), the factory share and export, and no frontend network.
+
+    passed is the edge_rebuild replay's tenant 1 pass as first_pass gives it, for the edge as the pass leaves it: tenant
+    1 under the pass's name, and the document the pass's step 3 writes over the formed one, with owned_parts as the
+    pass's run owns them. A run of one tenant sends each network with no tenant, which the cluster puts in its only
+    tenant, one on the backend bond included (G-TENANT-BACKEND). formed is, for an edge on managed networking instead,
+    the canonical document it forms with, whose networks are tenant 1's; the pass runs only on a host-managed edge, so
+    the two are never given together.
+    """
+    if passed and formed is not None:
+        raise AssertionError("the tenant 1 pass runs only on a host-managed edge, which forms with no frontend network")
+    name, document = tenancy.FORMATION_TENANT_NAME, {"managed_interfaces": None, "frontend_networks": []}
+    if formed is not None:
+        document = {"managed_interfaces": formed["managed_interfaces"], "frontend_networks": [dict(item) for item in formed["frontend_networks"]]}
+    if passed:
+        owned = frozenset(network.PARTS if owned_parts is None else owned_parts)
+        name, sent = passed["tenants"][0]["name"], passed["network"]
+        wanted = network.wanted_networks(sent.get("frontend_networks"), owned)
+        document = network.canonical_document(network.planned_document(document, wanted, sent.get("managed_interfaces"), owned))
+    held = [item["id"] for item in document["frontend_networks"]]
+    for item in document["frontend_networks"]:
+        item["tenant_id"] = tenancy.FORMATION_TENANT_ID
+    first = {"id": tenancy.FORMATION_TENANT_ID, "name": name, **dict.fromkeys(tenancy.SWITCHES, True), "networks": held, "identity_config_id": 1}
+    factory = {"tenant_id": tenancy.FORMATION_TENANT_ID}
+    return {
+        "tenants": [first],
+        "network": network.named_document(document, {tenancy.FORMATION_TENANT_ID: name}.get),
+        "protection_type": None,
+        "smb_shares": [{SMB.key: SMB.factory_name, **factory}],
+        "nfs_exports": [{NFS.key: NFS.factory_name, **factory}],
+        "nfs_overrides": {},
+        "nfs_settings": {},
+    }
+
+
+def refusals_through_step_3(params):
+    """The messages of what step 2 refuses of params, plan's options, in its stages up to step 3's document, the
+    interfaces and the network rules among them, before the continuity verdicts that plan makes after them."""
+    return [refusal.message for refusal in _through_step_3(params)[0].refusals]
+
+
 def cloud_refusal(inputs, names, findings):
     """Refuse every tenant write on a cloud cluster, which no cloud cluster supports (FR-026).
 
@@ -1489,51 +1580,216 @@ class Verdict:
     write: Write
     management: frozenset | None  # the management network after the write; None when it is not needed
     message: str | None
+    moved: bool  # judged on api_host_after, where step 3 moves the play
+    unplaced: bool = False  # message is the "cannot judge" wording: step 2 cannot place api_host_after
 
 
-def judge(write, state, inputs, step_3, addresses):
-    """The continuity rule on one judged write, as network_config's _judge makes it, with the role's inputs.
+@dataclass(frozen=True)
+class Moved:
+    """Where step 3 moves the play, as connection_after_step_3 finds it."""
 
-    addresses gives api_host's addresses, resolved once per run on the first write that needs them.
+    api_host: str  # api_host_after
+    declared: frozenset | None  # the management network declared for it
+    same: bool  # it resolves to api_host's own addresses, so the play stays on api_host's network
+
+
+def connection_after_step_3(api_host, api_host_after, declared, step_3):
+    """Where the play connects for the judged writes from step 3 on, when step 3 moves it: a Moved; None where the play
+    stays on api_host.
+
+    network_config moves the play to api_host_after, flag or not, when its first read differs from the document it asks
+    for: after its write, after a lost connection it reconciles, and after an HTTP 412 whose re-read finds the document
+    already written. Step 2 predicts that first read as step_3.changes, since step 3a's tenant writes leave the network
+    document alone and step 3 builds its document from step 2's options over the same read; like every verdict, it
+    takes it that no other client writes the document in between. step_3 is None where step 2 refused before step 3.
+    declared, qumulo_management_network, names the network the play reaches on api_host, so it carries over only to an
+    api_host_after that resolves to api_host's own addresses.
     """
+    if not api_host_after or step_3 is None or not step_3.changes:
+        return None
+    same = continuity.same_addresses(api_host, api_host_after)
+    return Moved(api_host_after, declared if same else None, same)
+
+
+@dataclass(frozen=True)
+class Connection:
+    """The address a judged write is made on, as the continuity rule takes it."""
+
+    api_host: str
+    declared: frozenset | None  # the management network declared for it
+    status: object  # the network status that places it
+    addresses: object  # a callable giving its addresses, resolved on first need, once
+    moved: bool  # api_host_after, where step 3 moves the play
+    same: bool = False  # moved to api_host's own addresses, which qumulo_management_network places as it places api_host's
+
+
+def _connection(api_host, declared, status, moved, same=False):
+    return Connection(api_host, declared, status, functools.cache(lambda: continuity.api_host_addresses(api_host)), moved, same)
+
+
+UNPLACED_FIX = (
+    "Set qumulo_api_host_after to an address in the ranges of a network that keeps this play's connection after step 3, "
+    "or leave it unset where step 3 keeps qumulo_api_host."
+)
+# With the status unavailable, a HOST network's ranges place no address either, and on host-managed networking every
+# network is HOST.
+STATUS_FIX = (
+    "Only the ranges of a network that is not HOST place an address without the network status, so on host-managed "
+    "networking leave qumulo_api_host_after unset where step 3 keeps qumulo_api_host, or run again once the network "
+    "status reads."
+)
+# A rebuild's preflight reads no status of the new edge: this edge's stands in, for the networks this edge holds.
+STAND_IN_FIX = (
+    "Set qumulo_api_host_after to an address on a network this edge holds, where this edge's network status reads, or "
+    "in the ranges of a network that is not HOST, or leave it unset where step 3 keeps qumulo_api_host."
+)
+FLAG_WAY = (
+    " Where the move is known to be safe, as for an address behind NAT or a load balancer, or one on host-managed "
+    "networking with the network status unavailable, only -e qumulo_allow_management_disruption=true on a run limited to "
+    "this cluster lets the run through with qumulo_api_host_after set, and it skips the continuity rule for every write of "
+    "the run."
+)
+
+
+def _moved_text(after):
+    """What a refusal judged on api_host_after adds: where the play is, and the other remedy."""
+    return (
+        f" From step 3 on this play connects to qumulo_api_host_after, {after}, so the write is judged on that address. "
+        "Setting qumulo_api_host_after to an address on a network that keeps this play's connection clears it too; where "
+        "the run then leaves qumulo_api_host's network without REST, set qumulo_api_host to that address in the inventory "
+        "before the next run."
+    )
+
+
+def _unplaced_wording(connection, flag_waives):
+    """continuity.verdict's unplaced for connection, api_host_after on other addresses than api_host's, whose network
+    qumulo_management_network cannot name: one refusal, whatever the write, so that it stands for them all.
+    flag_waives says whether the flag lets the run through, as it does in the role; a rebuild's preflight refuses it."""
+    after = connection.api_host
+
+    def word(management, off_device, addresses, named):
+        shown = ", ".join(addresses)
+        fix = UNPLACED_FIX
+        if management.undetermined == continuity.NO_ADDRESS:
+            why = f"{after} resolves to no address"
+        elif management.undetermined == continuity.STATUS_UNAVAILABLE:
+            why = f"the cluster's network status, which placing {after} ({shown}) on a network needs, is unavailable: {connection.status.reason}"
+            fix = STATUS_FIX if flag_waives else STAND_IN_FIX
+        elif management.undetermined is not None:
+            why = f"no network of the document step 3 leaves carries {after} ({shown}), by its ranges or by the network status"
+        elif not off_device[0].in_current:
+            why = f"{after} is on HOST network {named(off_device[0].network)}, which is not on the cluster yet and so cannot carry this play's connection"
+        else:
+            why = f"the network status shows HOST network {named(off_device[0].network)}, which carries {after}, on no device"
+        return (
+            f"From step 3 on this play connects to qumulo_api_host_after, {after}, but {why}, so step 2 cannot judge step 3 "
+            f"or the writes after it. {fix}" + (FLAG_WAY if flag_waives else "")
+        )
+
+    return word
+
+
+def judge(write, state, inputs, step_3, connection, flag_waives=True):
+    """The continuity rule on one judged write, as network_config's _judge makes it, with the role's inputs, on
+    connection, the address the play makes the write on."""
+    worded = []  # set once the unplaced wording gave the message
+    elsewhere = connection.moved and not connection.same  # judged on another address than api_host's
+
+    def unplaced(*args):
+        worded.append(True)
+        return _unplaced_wording(connection, flag_waives)(*args)
+
     management, message = continuity.verdict(
         write=write.text,
         in_role=True,
-        api_host=inputs.api_host,
-        declared=inputs.declared,
+        api_host=connection.api_host,
+        declared=connection.declared,
         tenants=state.tenants,
         bindings=state.bindings,
         cluster_port=inputs.cluster_port,
         api_port=inputs.api_port,
         documents=lambda: (inputs.read.current, state.in_force),
-        addresses=addresses,
+        addresses=connection.addresses,
         # Read or not, step 2's status is at hand, so a declared HOST network gets the device check too.
-        status=lambda _in_force, _addresses: inputs.read.status,
+        status=lambda _in_force, _addresses: connection.status,
         planned=step_3.planned if write.step == "3a" and step_3.changes else None,
         tenant=write.tenant,
+        unplaced=unplaced if elsewhere and connection.declared is None else None,
+        moved=elsewhere,
     )
-    return Verdict(write, management, message)
+    if message and elsewhere and management is not None and not worded:  # with one tenant the address does not matter
+        message += _moved_text(connection.api_host)
+    return Verdict(write, management, message, connection.moved, bool(worded))
 
 
-def continuity_checks(inputs, writes, step_3, findings):
-    """Each write's verdict, None for a write not judged, with its refusal and step 3's address check in run order.
+def _pass_address(planned, pass_networks):
+    """Where the drop's refusal tells the play to move after a rebuild's tenant 1 pass of pass_networks: into their
+    floating ranges, where planned, step 3's document, holds a HOST network the pass does not write, which is not on the
+    cluster before step 3 and so cannot carry the play (P18); None where the document's own words serve."""
+    if pass_networks is None or set(network.host_networks(planned)) <= set(pass_networks):
+        return None
+    ids = continuity.listed(str(network_id) for network_id in pass_networks)
+    one = len(pass_networks) == 1
+    networks = f"network {ids}" if one else f"one of networks {ids}"
+    words = f"an address in the floating range of {networks}, the network{'' if one else 's'} the replay's tenant 1 pass writes"
+    if not any(item["floating_ip_ranges"] for item in planned["frontend_networks"] if item["id"] in pass_networks):
+        words += f", giving {networks} a floating range that holds it, with a netmask"
+    return words
 
-    allow_management_disruption skips the verdicts but not the address check, which then asks for api_host_after
-    (FR-010, FR-026).
+
+def continuity_checks(inputs, writes, step_3, findings, after_status=None, flag_waives=True, drop_document=None, pass_networks=None):
+    """Each write's verdict, None for a write not judged, with its refusal and step 3's address checks in run order.
+
+    allow_management_disruption skips the verdicts but not the address checks: that step 3's document keeps api_host's
+    address, or else that api_host_after is set (FR-010, FR-026), and that it keeps api_host_after's where step 3 moves
+    the play there. Step 3a is judged on api_host, and step 3 and the writes after it on the address
+    connection_after_step_3 gives, placed with after_status, step 2's own status unless given. drop_document, which only
+    a rebuild's preflight gives, is the canonical document whose ranges the drop of an api_host_after other than
+    api_host's own is judged against, and pass_networks the ids its tenant 1 pass writes (_pass_address).
     """
     judging = not inputs.allow
-    addresses = functools.cache(lambda: continuity.api_host_addresses(inputs.api_host))  # resolved on first need, once
+    before = _connection(inputs.api_host, inputs.declared, inputs.read.status, False)
+    moved = connection_after_step_3(inputs.api_host, inputs.api_host_after, inputs.declared, step_3)
+    after = before
+    if moved is not None:
+        after = _connection(moved.api_host, moved.declared, inputs.read.status if after_status is None else after_status, True, moved.same)
+    literal = network.literal_address(inputs.api_host) is not None
+    dropped = after.moved and network.dropped_after(
+        after.api_host,
+        after.addresses(),
+        after.same,
+        inputs.read.current,
+        step_3.planned,
+        literal,
+        inputs.allow,
+        in_role=True,
+        status=after.status,
+        api_host=inputs.api_host,
+        # api_host's own address is judged where the play is, on the cluster's document.
+        held=None if after.same else drop_document,
+        kept=_pass_address(step_3.planned, pass_networks),
+        warn=findings.warn,
+    )
     verdicts = []
     for write, state in writes:
-        verdict = judge(write, state, inputs, step_3, addresses) if write.judged and judging else None
+        connection = before if write.step == "3a" else after
+        verdict = judge(write, state, inputs, step_3, connection, flag_waives) if write.judged and judging else None
         verdicts.append(verdict)
-        if verdict is not None and verdict.message and verdict.message not in (refusal.message for refusal in findings.refusals):
+        # The drop refusal stands for "cannot judge", whose remedies, the flag or a status that reads, leave the drop.
+        refused = verdict is not None and verdict.message and not (dropped and verdict.unplaced)
+        if refused and verdict.message not in (refusal.message for refusal in findings.refusals):
             findings.refuse(verdict.message, *([write.tenant] if write.tenant else []), *sorted(verdict.management or ()))
         if write.kind == "network":
-            try:
-                network.check_api_host_kept(inputs.params, inputs.read.current, step_3.planned, in_role=True)
-            except QumuloError as e:
-                findings.refuse(str(e), inputs.api_host)
+            if dropped:
+                findings.refuse(dropped, after.api_host)
+            if not (dropped and after.same):  # else dropped_after's refusal says it all
+                warn = None if after.same else findings.warn  # dropped_after warned of api_host's own addresses
+                try:
+                    network.check_api_host_kept(
+                        inputs.params, inputs.read.current, step_3.planned, in_role=True, status=inputs.read.status, warn=warn, after_refused=bool(dropped)
+                    )
+                except QumuloError as e:
+                    findings.refuse(str(e), inputs.api_host)
     return verdicts
 
 
@@ -1562,12 +1818,9 @@ def done(result, findings):
     return {**result, "refusals": [{"message": r.message, "names": list(r.names)} for r in findings.refusals], "warnings": list(findings.warnings)}
 
 
-def plan(params):
-    """Step 2's answer for the inventory and the cluster's reads in params, the module's.
-
-    Each stage reads the model the earlier ones built, which a refusal may leave ill-defined, so the plan stops after
-    the first stage that refuses.
-    """
+def _through_step_3(params):
+    """plan's stages up to step 3's document: (findings, result, inputs, names, step 3's NetworkPlan or None once a
+    stage refuses)."""
     findings, result = Findings(), {}
     inputs = read_inputs(params)
     names = rename_plan(inputs.entries, inputs.read.tenants, findings)
@@ -1577,25 +1830,44 @@ def plan(params):
         check_entries(inputs, names, findings)
         check_references(inputs, names, findings)
     if findings.refusals:
-        return done(result, findings)
+        return findings, result, inputs, names, None
     smb, nfs_area = claims(inputs, names, findings)
     if findings.refusals:
-        return done(result, findings)
+        return findings, result, inputs, names, None
     nfs_end_state(inputs, names, nfs_area, findings)
     if findings.refusals:
-        return done(result, findings)
+        return findings, result, inputs, names, None
     result["smb"] = {"removals": smb.removals, "overrides": smb.overrides, SMB.items: smb.items}
     result["nfs"] = {"removals": nfs_area.removals, "overrides": nfs_area.overrides, NFS.items: nfs_area.items}
     result["step_20a"] = deletes(names)
     result["tenants"] = list(names.final())
     step_3 = network_plan(inputs, names, findings)
-    if findings.refusals:
+    return findings, result, inputs, names, None if findings.refusals else step_3
+
+
+def step_3_plan(params):
+    """Step 3's NetworkPlan for params, plan's options, as plan builds it; None when a stage up to step 3 refuses."""
+    return _through_step_3(params)[-1]
+
+
+def plan(params, after_status=None, flag_waives=True, drop_document=None, pass_networks=None):
+    """Step 2's answer for the inventory and the cluster's reads in params, the module's.
+
+    Each stage reads the model the earlier ones built, which a refusal may leave ill-defined, so the plan stops after
+    the first stage that refuses. The edge_rebuild preflight gives after_status, in the cluster option's status keys:
+    the new edge's network status for placing api_host_after, which it stands in for apart from api_host's, and
+    flag_waives false, since it refuses what the flag would let through; and drop_document and pass_networks, as
+    continuity_checks takes them.
+    """
+    findings, result, inputs, names, step_3 = _through_step_3(params)
+    if step_3 is None:
         return done(result, findings)
     result["network"] = step_3.options
     result["network_changes"] = step_3.changes
     result["bindings"] = {str(network_id): tenant for network_id, tenant in step_3.bindings.items()}
     writes = run_writes(inputs, names, step_3)
-    verdicts = continuity_checks(inputs, writes, step_3, findings)
+    moved_status = None if after_status is None else status_option(after_status, "the edge_rebuild preflight")
+    verdicts = continuity_checks(inputs, writes, step_3, findings, moved_status, flag_waives, drop_document, pass_networks)
     steps = {"3a": [], "3b": [], "20a": []}
     for (write, state), verdict in zip(writes, verdicts):
         given = writer_inputs(write, state, verdict, inputs)
@@ -1612,6 +1884,7 @@ def plan(params):
             "tenant": verdict.write.tenant,
             "management_network": None if verdict.management is None else sorted(verdict.management),
             "message": verdict.message,
+            "moved": verdict.moved,
         }
         for verdict in verdicts
         if verdict is not None

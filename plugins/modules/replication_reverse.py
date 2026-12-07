@@ -24,12 +24,20 @@ description:
   - The module reads the record first and sends the verb only from that state. A record already in the state the verb
     leaves is reported unchanged, and any other state is refused before any write.
   - It never waits. It reads the record once after the verb and returns it.
-  - A verb whose answer is lost is reconciled by reading the record, and never sent again. When the record shows no
-    sign of it, the module fails with C(maybe_applied) set, and the next run reads the record and decides. A refusal
-    from the server, or from the module, fails with nothing changed.
+  - A verb whose answer is lost, because the connection was lost or a gateway answered with HTTP 502 or 504, is
+    reconciled by reading the record, and never sent again. When the record shows no sign of it, or the read of the
+    record fails, the module fails with C(changed) and RV(maybe_applied) set, and the next run reads the record and
+    decides. A failed read fails with the lost verb's message, then C(reading back failed), the read's error and
+    C(; the <verb> is never resent; run again to read it and decide (G-REPL-ONESHOT)). A refusal from the server, or
+    from the module, fails with nothing changed.
+  - When the verb was answered, or lost and then confirmed by reading the record, and the read of the record after it
+    fails, the module fails with C(changed) true and a message that ends with C(this task had already sent the <verb>),
+    where C(<verb>) is V(make_writable), V(reverse) or V(reconnect). When the cluster answered a failed read with an
+    error, the result also has RV(status) and RV(error_class); when it did not answer before the retry deadline, it has
+    RV(cluster_unanswered) true; when it answered as a cluster that is not ready, it has RV(cluster_not_ready) true.
   - A lost answer to the comparison's snapshot, which a V(reconnect) without O(allow_data_loss) takes first, fails with
-    C(changed) true and without C(maybe_applied). Only that snapshot may exist, and it expires a day after it was taken.
-    Nothing was sent to the relationship, so the next run compares and reconnects.
+    C(changed) true and without RV(maybe_applied). Only that snapshot may exist, and it expires a day after it was
+    taken. Nothing was sent to the relationship, so the next run compares and reconnects.
 options:
   relationship_id:
     description: The id of the relationship, which both sides share, and a reverse keeps.
@@ -105,8 +113,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Preview the make-writable, with the record before and the record it would leave
   # Run against the cluster that holds the relationship's target record.
   qumulo.cluster.replication_reverse:
@@ -229,6 +238,7 @@ notes:
   returned: when there is something to note
   type: list
   elements: str
+  sample: ["the reverse was reconciled after a lost connection"]
 changes:
   description:
     - Each change in the target directory since the recovery point, with C(op) and C(path), as the snapshot comparison
@@ -244,12 +254,45 @@ change_count:
   returned: when a V(reconnect) without O(allow_data_loss) is refused because the target directory changed
   type: int
   sample: 3
+status:
+  description:
+    - The HTTP status of a request the cluster answered with an error, such as a refused read of the record.
+    - After a verb, it is the status of the read that failed after it, and the task fails with C(changed) true.
+    - The collection-wide return keys are listed in C(docs/reference/README.md).
+  returned: >-
+    on a failure the cluster answered with an HTTP error, except the verb's 404 that the relationship is missing and its 400
+    that it is not DISCONNECTED, whose message the module writes itself
+  type: int
+  sample: 403
+error_class:
+  description: The error class the cluster named for that request, or V(unknown).
+  returned: >-
+    on a failure the cluster answered with an HTTP error, except the verb's 404 that the relationship is missing and its 400
+    that it is not DISCONNECTED, whose message the module writes itself
+  type: str
+  sample: permission_denied_error
+cluster_unanswered:
+  description: V(true) when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused.
+  returned: on a failure because the cluster did not answer
+  type: bool
+  sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
 maybe_applied:
   description:
-    - True when a verb was sent and the module could not confirm it, so the next run reads the record and decides. The
-      module never resends it. A lost answer to the comparison's snapshot does not set it, since no verb was sent.
-  returned: on a failure after a lost answer
+    - True when a verb was sent and its answer was lost, and the module could not confirm it, because the record shows
+      no sign of it or the read of the record failed. The module fails with C(changed) true, the next run reads the
+      record and decides, and the module never resends the verb. A lost answer to the comparison's snapshot does not set
+      it, since no verb was sent.
+  returned: on a failure after a verb whose answer was lost, when the record shows no sign of it or the read of the record fails
   type: bool
+  sample: true
 """
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import qumulo_module, run_resource

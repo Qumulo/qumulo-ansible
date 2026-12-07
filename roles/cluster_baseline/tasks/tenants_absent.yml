@@ -26,11 +26,11 @@
     name: "{{ item.name }}"
     state: absent
     content_removed: "{{ item.content_removed }}"
-    management_network: "{{ item.management_network | default(omit) }}"
-    cluster_port: "{{ qumulo_cluster_port | default(omit) }}"
+    management_network: "{{ omit if item.management_network | default(none) is none else item.management_network }}"
+    cluster_port: "{{ omit if qumulo_cluster_port | default(none) is none else qumulo_cluster_port }}"
     allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
-    planned_networks: "{{ item.planned_networks | default(omit) }}"
-    planned_tenants: "{{ item.planned_tenants | default(omit) }}"
+    planned_networks: "{{ omit if item.planned_networks | default(none) is none else item.planned_networks }}"
+    planned_tenants: "{{ omit if item.planned_tenants | default(none) is none else item.planned_tenants }}"
   loop: "{{ cluster_baseline_tenancy.step_20a }}"
   loop_control:
     label: "{{ item.name }}"

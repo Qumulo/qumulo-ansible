@@ -10,6 +10,8 @@ the declared relationship's orientation.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import yaml
 from ansible_collections.qumulo.cluster.plugins.module_utils.restore_record import key_hash
@@ -251,6 +253,24 @@ def test_a_missing_directory_and_its_declared_ancestors_are_created_first_outerm
     ]
 
 
+@pytest.mark.parametrize("state", [None, "", "Present"], ids=["null", "empty", "capitalised"])
+def test_a_directory_state_other_than_present_or_absent_is_refused_as_the_restore_play_refuses_it(run_module, state):
+    """The restore reads the edge's directories without its argument check; a play of its own that calls the module
+    gets the refusal of the restore play's state check (#638)."""
+    directories = [{"path": "/top", "state": state}]
+    entry = {**ENTRY, "source_path": "/top/projects"}
+    found = {**READY, "source_directory": {"missing": ["/top/projects", "/top"], "first_object": None}}
+    hub_x = record(X_ID, OLD_UUID, "/top/projects", HUB_UUID, TARGET, recovery_point=X_POINT)
+
+    result = step(run_module, hub=[hub_x], relationship=entry, directories=directories, **found)
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        f"qumulo_directories entries with a state other than present or absent: {EDGE}:/top ({json.dumps(state)}); "
+        "set state to present or absent on that host's entry; its own baseline refuses it too"
+    )
+
+
 def test_from_step_1s_state_the_module_returns_step_2_creating_r_on_the_target(run_module):
     result = ok(step(run_module, hub=[x()], **READY))
 
@@ -422,7 +442,10 @@ def test_a_target_whose_replication_address_step_6_cannot_send_refuses_before_an
 def test_an_empty_artifact_dir_refuses(run_module):
     message = refused(step(run_module, hub=[x()], **{**READY, "artifact_dir": ""}))
 
-    assert message == "edge_rebuild_artifact_dir is empty, so no restore record could be written. Set it to a directory on the controller."
+    assert message == (
+        "The restore's artifact directory, replication_pair_artifact_dir, else edge_rebuild_artifact_dir, else artifacts beside the inventory "
+        "file, is empty, so no restore record could be written. Set replication_pair_artifact_dir to a directory on the controller."
+    )
 
 
 def test_an_unwritable_record_directory_refuses(run_module):
@@ -847,7 +870,10 @@ def test_step_7_with_an_empty_artifact_dir_stops_before_the_delete(run_module):
     result = ok(step(run_module, hub=[x(), post_target()], edge=[post_source()], artifact_dir=""))
 
     assert result["outcome"] == "stopped"
-    assert result["message"].startswith("edge_rebuild_artifact_dir is empty")
+    assert result["message"].startswith(
+        "The restore's artifact directory, replication_pair_artifact_dir, else edge_rebuild_artifact_dir, else artifacts beside the inventory "
+        "file, is empty, so the restore cannot write the record it needs before it deletes the old record."
+    )
 
 
 def test_step_7_names_the_stop_when_the_record_directory_cannot_be_written_before_the_delete(run_module):
@@ -1280,7 +1306,11 @@ STRANDED_NOTE = (
     "qumulo.cluster.snapshot_info lists the ownerless snapshots the record named; (3) if the old record was deleted by hand before step 7, "
     f"delete R {R_ID} on both clusters"
 )
-NO_REPORT = f"{EDGE}: no rebuild report on this controller, under {ARTIFACTS}/{EDGE}, so this run cannot tell a stranded restore from a failover by hand."
+# The role reads the report under edge_rebuild_artifact_dir first, then under the restore's directory.
+NO_REPORT = (
+    f"{EDGE}: no rebuild report on this controller, under <edge_rebuild_artifact_dir>/{EDGE} or {ARTIFACTS}/{EDGE}, so this run cannot tell a "
+    "stranded restore from a failover by hand."
+)
 
 
 def stranded(run_module, **extra):
@@ -1338,6 +1368,21 @@ def test_a_no_record_pair_reconnecting_gets_the_note_to_wait_or_run_from_the_rec
         "another controller's restore in its reconnect, or a reconnect by hand. Wait for it, or run the restore from the controller that holds the record"
         in result["note"]
     )
+
+
+@pytest.mark.parametrize("state", ["DISCONNECTED", "RECONNECTING"])
+def test_a_no_record_pair_s_note_says_the_restore_s_directory_is_empty_when_it_is(run_module, state):
+    """As step 1's refusal says it (#535): the directory is the restore's, which replication_pair_artifact_dir names first."""
+    result = ok(step(run_module, hub=[post_target()], edge=[post_source(state)], entry_point="second_pass", artifact_dir=""))
+
+    found = f"{EDGE}: {result['note']} {' '.join(result['warnings'])}"
+    assert "<edge_rebuild_artifact_dir>" not in found.replace(f"<edge_rebuild_artifact_dir>/{EDGE}", "")
+    assert "no restore record under the restore's artifact directory, which is empty" in found
+    if state == "DISCONNECTED":
+        assert result["warnings"][-1] == (
+            f"{EDGE}: no rebuild report on this controller, under <edge_rebuild_artifact_dir>/{EDGE}, so this run cannot tell a stranded restore "
+            "from a failover by hand."
+        )
 
 
 def test_r_deleted_on_the_target_alone_after_the_reverse_is_no_pair_and_goes_to_step_21s_check(run_module):
@@ -1515,6 +1560,24 @@ def test_every_present_relationship_is_passed_under_all_and_an_absent_one_never(
 
     assert [(each["source_path"], each["named"]) for each in result["picked"]] == [(SOURCE, False), ("/home", False)]
     assert result["refusal"] == ""
+
+
+@pytest.mark.parametrize("state", [None, "", "Present"], ids=["null", "empty", "capitalised"])
+def test_a_relationship_state_other_than_present_or_absent_is_refused_as_the_restore_play_refuses_it(run_module, state):
+    """The pick reads the edge's relationships without its argument check; a play of its own that calls the module gets
+    the refusal of the restore play's state check (#638), not a pick of the entry as present."""
+    entries = [ENTRY, {**ENTRY, "source_path": "/home", "target_path": "/r/home", "state": state}]
+
+    result = run_module(
+        replication_restore_step,
+        {"edge": EDGE, "entry_point": "playbook", "inventory": "inv", "relationships": entries, "names": None, "targets": {HUB: facts()}},
+    )
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        f"qumulo_replication_relationships entries with a state other than present or absent: {EDGE}:/home to {HUB} ({json.dumps(state)}); "
+        "set state to present or absent on that host's entry; its own baseline refuses it too"
+    )
 
 
 def test_names_compare_without_the_target_paths_trailing_slash(run_module):

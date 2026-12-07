@@ -9,6 +9,7 @@ build of its own main release. The server checks each hop again at its verify (G
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
@@ -29,6 +30,8 @@ IMAGE_NAMES = (
     (CLOUD, re.compile(r"cloud_qumulo_core_(?P<version>[0-9][0-9A-Z.]*)\.qimg")),
     (ON_PREM, re.compile(r"qumulo_core_(?P<version>[0-9][0-9A-Z.]*)\.qimg")),
 )
+# The keys of a mapping entry of qumulo_upgrade_images.
+MAPPING_KEYS = ("version", "image", "kind", "build")
 
 
 class Refusal(QumuloError):
@@ -131,6 +134,13 @@ def _parse_entry(index, entry):
     if not isinstance(entry, dict):
         raise Refusal("images", f"the qumulo_upgrade_images entry {entry!r} is neither a URL, a path, nor a mapping {{version, image, kind, build}}.")
     image = entry.get("image")
+    unknown = sorted(set(entry) - set(MAPPING_KEYS), key=str)
+    if unknown:
+        named = redact_url(image) if isinstance(image, str) and image else f"for version {entry.get('version')}"
+        raise Refusal(
+            "images",
+            f"the qumulo_upgrade_images entry {named} sets {_with_hints(unknown)}, which a mapping does not take; it takes version, image, kind and build.",
+        )
     if not isinstance(image, str) or not image:
         raise Refusal("images", f"the qumulo_upgrade_images entry for version {entry.get('version')} needs image, a URL or a path.")
     shown = redact_url(image)
@@ -147,6 +157,15 @@ def _parse_entry(index, entry):
         raise Refusal("images", f"the qumulo_upgrade_images entry {shown}: {e}") from None
     build = entry.get("build")
     return Image(index, release, entry["kind"], image, None if build in (None, "") else str(build))
+
+
+def _with_hints(keys):
+    """keys as a list in words, each with the mapping key it is nearest to, if any, as a question."""
+    named = []
+    for key in keys:
+        near = difflib.get_close_matches(str(key), MAPPING_KEYS, n=1)
+        named.append(f"{key} (did you mean {near[0]}?)" if near else str(key))
+    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
 
 
 def _order_break(images):

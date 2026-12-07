@@ -42,7 +42,8 @@ DOCUMENTATION:
       from the cluster. A removal in the file's own C(qumulo_factory_defaults) of a share or export the inventory
       declares is left out too. A flat entry of the file that names several tenants loses only those the inventory
       declares it for, and one that names V(all) is written as the list of the present tenants that remain, which does
-      not cover a tenant added to the inventory later. When the file's C(qumulo_factory_defaults) is left empty by what
+      not cover a tenant added to the inventory later. With O(captured_tenants), that list also names the tenants the
+      inventory removes that the cluster holds. When the file's C(qumulo_factory_defaults) is left empty by what
       is left out, it is left out of the variables.
     - A network that both declare, a share or export that the inventory declares with other values and, when
       O(cluster_holds_entries) is V(false), one whose file entry gives a key the inventory's omits with a value other
@@ -53,29 +54,59 @@ DOCUMENTATION:
     - An SMB share is the same share when its C(share_name) matches ignoring case, and an NFS export when its
       C(export_path) matches exactly, each within one tenant. A network is the same network when its C(id) matches,
       whichever tenant holds it. A network under a tenant declared V(absent) is not counted.
-    - A flat entry claims the tenants it names in C(tenants), every declared tenant for V(all) and, with no C(tenants),
-      the only present tenant. With C(tenant_id) V(1) it claims tenant 1, which is the present entry renamed from
-      V(Default), else the present entry named V(Default); with O(captured_tenants), tenant 1 is the captured one
-      instead (below). When C(qumulo_tenants) is unset or empty, the cluster's one
-      tenant is what a flat entry with no C(tenants), C(tenant_id) V(1) and a factory removal claim. When
-      O(lacks_tenant_1) is true there is no tenant 1, so C(tenant_id) V(1) and a factory removal claim no tenant.
+    - A flat entry claims the tenants it names in C(tenants), every declared tenant for V(all) and, with no
+      C(tenants), the only present tenant. With C(tenant_id) V(1) it claims tenant 1, which is the present entry
+      renamed from V(Default), else the present entry named V(Default); with O(captured_tenants), tenant 1 is the
+      captured one, or the cluster's with O(cluster_tenants), instead (below). When C(qumulo_tenants) is unset or
+      empty, the cluster's one tenant is what a flat entry with no C(tenants), C(tenant_id) V(1) and a factory removal
+      claim. When O(lacks_tenant_1) is true there is no tenant 1, so C(tenant_id) V(1) and a factory removal claim no
+      tenant.
     - C(qumulo_factory_defaults) with C(smb_files_share) or C(nfs_root_export) V(absent) claims tenant 1's factory
       V(Files) share or V(/) export.
     - Two declarations both in the inventory, or both in the file, are not compared. Neither is a claim the baseline
       refuses for a reason of its own, such as an entry with no name, or with no tenant while several are present, nor
       an entry with a C(tenant_id) other than V(1), which only the cluster can resolve.
-    - When the inventory defines C(qumulo_tenants) the file cannot hold the captured one, and O(captured_tenants) gives
-      it. The filter then reads tenant 1, the one tenant that a flat entry with no C(tenants) names, and C(tenants) V(all)
-      from the captured tenants instead of from the inventory's list, and judges what each captured tenant holds against
-      the inventory's. Tenant 1 is the captured tenant renamed from V(Default), else the captured V(Default), under the
-      name the inventory's entry gives it. A tenant the inventory removes still counts toward the one tenant, as the
-      baseline counts it until it deletes it. A captured tenant
-      matches an inventory entry by C(previous_name) only when that entry's name is not a captured tenant's name.
-      C(name), C(previous_name), C(state), C(networks), C(smb_shares) and C(nfs_exports) are not tenant settings, and the
-      rest are compared as written, by the keys the inventory gives. A captured network is compared by the keys the
+    - When the inventory defines C(qumulo_tenants) the file cannot hold the captured one, and O(captured_tenants)
+      gives it. The filter then reads tenant 1 and the one tenant that a flat entry with no C(tenants) names from the
+      captured tenants, or from O(cluster_tenants) when it is given (below), and C(tenants) V(all) as the captured
+      tenants, instead of from the inventory's list, and judges what each captured tenant holds against the
+      inventory's. Without O(cluster_tenants), tenant 1 is the captured tenant renamed from V(Default), else the
+      captured V(Default), under the name the inventory's entry gives it. A tenant the inventory removes still counts
+      toward the one tenant, as the baseline counts it until it deletes it. A captured tenant matches an inventory
+      entry by C(previous_name) only when that entry is present and its name is not a captured tenant's name, and that entry is the
+      tenant's before an entry under its old name, as the baseline's renames read them. C(name),
+      C(previous_name), C(state), C(networks), C(smb_shares) and C(nfs_exports) are not tenant settings, and the rest
+      are compared as written, by the keys the inventory gives. A captured network is compared by the keys the
       inventory gives, as written, except that under a tenant's entry an omitted C(vlan_id) counts as untagged; a flat
       C(qumulo_network) listing takes no C(vlan_id).
-      C(docs/reference/capture-and-clone.md) says what is written, what gets a note and what is refused.
+    - With O(cluster_tenants), for a clone, the cluster is the target, and the filter reads its tenants from
+      O(cluster_tenants) and judges each captured tenant against them as well as the inventory's. Captured tenant 1 is
+      the cluster's tenant 1, whatever either is named, and any other captured tenant is the cluster's tenant of the
+      same name; the C(previous_name) of a present inventory entry renames a cluster tenant only from a name the
+      cluster holds, and only when the entry's name is not one the cluster holds. A captured tenant that the cluster holds under another
+      name is refused when the inventory has no entry for the cluster's tenant, under its name or renaming it with
+      C(previous_name); an entry for it, under its name or renaming it, applies instead. One that the inventory does
+      not declare is refused when the cluster lacks it, since nothing creates it as captured, or holds it with other
+      switches or settings. One that the inventory declares is judged by the inventory's entry, and a switch or
+      setting that the entry leaves out takes the cluster's value, or, for a tenant the cluster lacks, the value a
+      create gives, which is V(false) for every switch and V(inherit) for C(smb_settings) and C(nfs_settings); the
+      tenant is refused when that value differs from the captured one. An option that the entry's C(smb_settings) or
+      C(nfs_settings) mapping leaves out is compared with the same option of the override the cluster holds, else with
+      the global setting that a new override starts from (see O(cluster_settings)); the refusal names it as
+      C(smb_settings.<option>).
+    - With O(cluster_tenants), a refusal about one tenant says the source where it says the capture otherwise, and the
+      target where it says the cluster, and ends with the entry to declare, as the source holds the tenant. Two captured
+      tenants that would be one tenant of the cluster are refused. Either the inventory renames the cluster's tenant that
+      holds one of them to the other's name, or the captured tenant 1, which is the cluster's tenant 1, is renamed and
+      sits beside a captured tenant named as the cluster's tenant 1. A captured tenant that the inventory declares
+      V(absent) and the cluster lacks is noted as one the cluster does not get.
+    - With O(captured_tenants), the C(tenants) of a flat entry that the file holds is written as the cluster's tenants
+      after the inventory's renames, as a captured tenant's own entries are. A tenant the inventory declares V(absent)
+      stays in the list, which the baseline reads as its claim of the copy for removal, and a name that no captured
+      tenant has is refused. A C(tenants) V(all) written as a list names such a tenant only when the cluster holds it.
+    - With O(captured_tenants), a share or export that the file can hold in neither list, because the inventory defines
+      both C(qumulo_tenants) and the flat variable, gets a note and is not refused, since the inventory's list applies.
+    - C(docs/reference/capture-and-clone.md) says what is written, what gets a note and what is refused.
   options:
     _input:
       description: The variables the C(host_vars) file is to hold, by name. The filter does not change them.
@@ -108,11 +139,36 @@ DOCUMENTATION:
         - The captured C(qumulo_tenants), when the file leaves it out because the inventory defines it.
         - Each share or export under a captured tenant is then written in the file's flat list for its tenant, unless the
           inventory declares it, and the captured tenants and their networks are judged against the inventory's.
-          Tenant 1, the one tenant and C(tenants) V(all) are read from these tenants. A C(tenants) V(all) is written as
-          these tenants only when the inventory's present tenants differ from them after its renames and removals.
+          Tenant 1, the one tenant and C(tenants) V(all) are read from these tenants or, for tenant 1 and the one
+          tenant, from O(cluster_tenants) when it is given. A C(tenants) V(all) is written as
+          the list of these tenants, under their names after the inventory's renames, only when the inventory's present
+          tenants differ from them after its renames and removals. The list names a tenant the inventory declares
+          V(absent) too when the cluster holds it, which is every captured tenant on adoption. With O(cluster_tenants),
+          a removed tenant the cluster lacks is left out of the list, and an entry whose list would name no tenant is
+          left out of the file, with a note.
         - Leave it unset when the file holds C(qumulo_tenants), which the filter then judges by its own entries.
       type: list
       elements: dict
+    cluster_tenants:
+      description:
+        - The tenants the cluster the baseline runs on holds, as the C(qumulo_tenants) of M(qumulo.cluster.capture_info)
+          returns them, when they are not O(captured_tenants), as on the target of a clone.
+        - Each captured tenant is judged against the tenant of the cluster that it is, as the description says. It has
+          no effect without O(captured_tenants), or when the file holds C(qumulo_tenants).
+        - Leave it unset on adoption, where the captured tenants are the cluster's.
+      type: list
+      elements: dict
+    cluster_settings:
+      description:
+        - The variables of the cluster the baseline runs on, as M(qumulo.cluster.capture_info) returns them in
+          C(host_vars), as on the target of a clone. Only C(qumulo_smb_settings) and C(qumulo_nfs_settings) are read.
+        - The global settings the baseline applies before a tenant's override, which a new override starts from, are the
+          file's C(qumulo_smb_settings) or C(qumulo_nfs_settings) when it holds one, and else the inventory's keys whose
+          value is not null over these. An option that a tenant entry's C(smb_settings) or C(nfs_settings) mapping
+          leaves out is compared with them when the cluster does not hold the tenant's override, and is not compared
+          when none of the three gives the settings.
+        - It has no effect without O(captured_tenants), or when the file holds C(qumulo_tenants).
+      type: dict
 
 EXAMPLES: |
   # The group's flat share and the captured tenant's share have the same name, ignoring case, so the tenant's is left
@@ -235,10 +291,13 @@ RETURN:
           - A C(smb_shares) or C(nfs_exports) of a tenant that is left empty is removed.
           - A C(qumulo_factory_defaults) left empty is removed.
           - A flat entry with C(tenants) V(all) that loses a tenant is written with the list of the present tenants that
-            remain.
+            remain, and with O(captured_tenants) also the tenants the inventory removes that the cluster holds.
           - With O(captured_tenants), each captured share or export that the inventory does not declare is added to the
             flat list with C(tenants) V([<tenant>]), and a flat C(tenants) V(all) is written as the captured tenants when
             the inventory's present tenants differ from them after its renames and removals.
+          - With O(captured_tenants), the C(tenants) of each flat entry are written as the cluster's tenants after the
+            inventory's renames; a tenant the inventory declares V(absent) stays listed. A flat C(tenants) V(all)
+            written as a list names such a tenant only when the cluster holds it.
         type: dict
         sample:
           qumulo_tenants:
@@ -254,6 +313,9 @@ RETURN:
             for each captured share or export that cannot be written because the inventory defines both
             C(qumulo_tenants) and the flat list, and for each flat entry with C(tenants) V(all) written as the captured
             tenants.
+          - With O(cluster_tenants), a note for a captured tenant the inventory declares V(absent) and the cluster lacks,
+            which says the cluster does not get it and counts its shares and exports, and for a captured tenant that
+            the inventory's entry names otherwise on the cluster.
           - An empty list when nothing is left out.
         type: list
         elements: dict
@@ -270,6 +332,19 @@ RETURN:
           - With O(captured_tenants), also a sentence for each captured tenant the inventory declares with other
             switches or settings, and for each captured network the inventory does not list for that tenant or lists with
             other values.
+          - With O(captured_tenants) and O(cluster_tenants), also a sentence for each captured tenant that the cluster
+            holds under another name when the inventory has no entry for the cluster's tenant, under its name or
+            renaming it with C(previous_name); for each one the inventory does not declare
+            that the cluster lacks, or holds with other switches or settings; and for each one the inventory declares
+            whose entry leaves out a switch or setting whose value on the cluster, or from a create, differs from the
+            captured one.
+          - With O(captured_tenants), also a sentence for each C(tenants) name of a flat entry that no captured tenant
+            has.
+          - With O(captured_tenants) and O(cluster_tenants), also a sentence for two captured tenants that the cluster
+            would hold as one, naming both and why, and for a captured tenant that the cluster holds only as its
+            tenant 1, which is another captured tenant. A sentence about one tenant ends with the entry to declare, as the
+            captured tenant holds it, and says the source for the captured tenants and, where it names the cluster, the
+            target.
           - An empty list when there is none.
         type: list
         elements: str

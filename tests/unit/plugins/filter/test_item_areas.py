@@ -13,7 +13,7 @@ import yaml
 from ansible_collections.qumulo.cluster.plugins.filter.item_areas import item_areas
 
 ROOT = Path(__file__).resolve().parents[4]
-ROLE_VARS = ROOT / "roles" / "cluster_baseline" / "vars" / "main.yml"
+ROLE_VARS = ROOT / "roles" / "cluster_baseline" / "vars" / "main" / "ownership.yml"
 
 
 def role_matchers(area):

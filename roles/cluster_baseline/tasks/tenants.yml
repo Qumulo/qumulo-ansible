@@ -5,16 +5,20 @@
 # tenancy_plan, which refuses before any write what the inventory breaks and what a tenant write or the network PUT
 # would cut off. 3a, 3 and 3b loop over its answer, as data.yml (steps 18 and 19) and tenants_absent.yml (step 20a)
 # do later; every disable comes after every binding.
+
 - name: Read the tenants
   qumulo.cluster.tenant_info:
   register: cluster_baseline_tenants
 
-# Status only where the continuity rule can need it (decision D26).
-- name: Read the network document, and the network status when the cluster has or gains a second tenant
+# Status only where the continuity rule can need it (decision D26), or where the run moves the play's address, which
+# the status may place (issue #640). Step 3's network_config takes this read and makes none of its own.
+- name: Read the network document, and the network status when the cluster has or gains a second tenant or the play moves
   qumulo.cluster.network_info:
     gather_subset: "{{ ['document', 'status'] if cluster_baseline_status_due | bool else ['document'] }}"
   vars:
-    cluster_baseline_status_due: "{{ qumulo_tenants | default([]) | qumulo.cluster.tenancy_status_due(cluster_baseline_tenants.tenants) }}"
+    cluster_baseline_status_due: >-
+      {{ qumulo_tenants | default([], true)
+         | qumulo.cluster.tenancy_status_due(cluster_baseline_tenants.tenants, qumulo_api_host, cluster_baseline_api_host_after) }}
   register: cluster_baseline_network_read
 
 - name: Read the shares
@@ -31,31 +35,44 @@
   qumulo.cluster.cluster_info:
     gather_subset: [protection]
   register: cluster_baseline_protection
-  when: qumulo_tenants is defined and qumulo_cluster_kind | default(none) is none
+  when: qumulo_tenants | default(none) is not none and qumulo_cluster_kind | default(none) is none
 
 # A null qumulo_cluster_kind counts as unset, as tier 2's config gives it; tenancy_plan's choices would refuse null.
 - name: Plan steps 3a to 20a, refusing before any write
   qumulo.cluster.tenancy_plan:
-    tenants: "{{ qumulo_tenants | default([]) }}"
-    network: "{{ qumulo_network | default(omit) }}"
-    smb_shares: "{{ qumulo_smb_shares | default([]) }}"
-    nfs_exports: "{{ qumulo_nfs_exports | default([]) }}"
-    factory_defaults: "{{ qumulo_factory_defaults | default({}) }}"
-    nfs_settings: "{{ qumulo_nfs_settings | default(omit) }}"
-    management_network: "{{ omit if cluster_baseline_management_network is none else cluster_baseline_management_network }}"
-    cluster_port: "{{ qumulo_cluster_port | default(omit) }}"
+    tenants: "{{ qumulo_tenants | default([], true) }}"
+    # "" reads as unset too: ansible-core 2.16 renders a null that a role's vars pass on as "{{ ... }}" as "".
+    network: "{{ omit if qumulo_network | default(none) in [none, ''] else qumulo_network }}"
+    smb_shares: "{{ qumulo_smb_shares | default([], true) }}"
+    nfs_exports: "{{ qumulo_nfs_exports | default([], true) }}"
+    factory_defaults: "{{ qumulo_factory_defaults | default({}, true) }}"
+    nfs_settings: >-
+      {{ qumulo_nfs_settings | dict2items | rejectattr('value', 'none') | items2dict
+         if qumulo_nfs_settings | default(none) is not none else omit }}
+    # A list of network ids, a single id becoming a list of one. 0 is a real network id, so only null and "" read as
+    # unset, never a false value.
+    management_network: >-
+      {{ omit if qumulo_management_network | default(none) in [none, '']
+         else [qumulo_management_network] | flatten(levels=1, skip_nulls=false) }}
+    cluster_port: "{{ omit if qumulo_cluster_port | default(none) is none else qumulo_cluster_port }}"
     cluster_kind: "{{ omit if qumulo_cluster_kind | default(none) is none else qumulo_cluster_kind }}"
     allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
-    api_host_after: "{{ qumulo_api_host_after | default(omit) }}"
+    api_host_after: "{{ cluster_baseline_api_host_after or omit }}"
     api_host: "{{ qumulo_api_host }}"
-    api_port: "{{ qumulo_api_port | default(8000) }}"
+    # The port the plugin fills from the host's variables: the host's, else the controller's QUMULO_API_PORT, else 8000.
+    # A port given through module_defaults or an environment keyword is not seen here.
+    api_port: "{{ qumulo_api_port | default(none) | qumulo.cluster.connection_setting('api_port') }}"
     owned_parts: "{{ cluster_baseline_owned_parts }}"
     cluster:
       tenants: "{{ cluster_baseline_tenants.tenants }}"
       network: "{{ cluster_baseline_network_read.network.document }}"
-      status: "{{ cluster_baseline_network_read.network.status | default(omit) }}"
-      status_unavailable: "{{ cluster_baseline_network_read.unavailable_subsets.status | default(omit) }}"
-      protection_type: "{{ cluster_baseline_protection.cluster.protection.protection_system_type | default(omit) }}"
+      status: "{{ omit if cluster_baseline_network_read.network.status | default(none) is none else cluster_baseline_network_read.network.status }}"
+      status_unavailable: >-
+        {{ omit if cluster_baseline_network_read.unavailable_subsets.status | default(none) is none
+           else cluster_baseline_network_read.unavailable_subsets.status }}
+      protection_type: >-
+        {{ omit if cluster_baseline_protection.cluster.protection.protection_system_type | default(none) is none
+           else cluster_baseline_protection.cluster.protection.protection_system_type }}
       smb_shares: "{{ cluster_baseline_smb_read.smb.shares }}"
       nfs_exports: "{{ cluster_baseline_nfs_read.nfs.exports }}"
       nfs_overrides: "{{ cluster_baseline_nfs_read.nfs.tenant_settings }}"
@@ -70,7 +87,7 @@
     cluster_baseline_tenancy_warning: "{{ cluster_baseline_tenancy_warning_text | qumulo.cluster.warn }}"
   vars:
     cluster_baseline_tenancy_warning_text: >-
-      {{ inventory_hostname }}: {{ 'qumulo_terraform_owned_areas' if qumulo_terraform_owned_areas is defined
+      {{ inventory_hostname }}: {{ 'qumulo_terraform_owned_areas' if qumulo_terraform_owned_areas | default(none) is not none
       else 'qumulo_managed_by: terraform_provider' }} gives Terraform
       {{ cluster_baseline_owned | intersect(['network', 'network.floating_ips']) | join(' and ') }}, so a Terraform
       apply writes the network document, and the cluster has {{ cluster_baseline_tenancy.tenants | length }} tenants
@@ -83,45 +100,58 @@
     - cluster_baseline_tenancy.tenants | length >= 2
 
 # The options are step 3's, so the check and the write cannot disagree. It sends PUT /v3/network/validate with each new
-# tenant's networks without a tenant, and reads no status, since the plan gives management_network (spec FR-027).
+# tenant's networks without a tenant, and reads no status, since the plan gives management_network (spec FR-027) and
+# step 2's status read.
 - name: Check step 3's network document with the cluster before step 3a writes
   qumulo.cluster.network_config:
-    frontend_networks: "{{ cluster_baseline_tenancy.network.frontend_networks | default(omit) }}"
-    managed_interfaces: "{{ cluster_baseline_tenancy.network.managed_interfaces | default(omit) }}"
+    frontend_networks: >-
+      {{ omit if cluster_baseline_tenancy.network.frontend_networks | default(none) is none
+         else cluster_baseline_tenancy.network.frontend_networks }}
+    managed_interfaces: >-
+      {{ omit if cluster_baseline_tenancy.network.managed_interfaces | default(none) is none
+         else cluster_baseline_tenancy.network.managed_interfaces }}
     owned_parts: "{{ cluster_baseline_owned_parts }}"
     managed_by: "{{ qumulo_managed_by | default('none') }}"
     take_over_from_terraform: "{{ cluster_baseline_take_over_floating }}"
     allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
-    api_host_after: "{{ qumulo_api_host_after | default(omit) }}"
-    management_network: "{{ cluster_baseline_tenancy.network.management_network | default(omit) }}"
-    cluster_port: "{{ qumulo_cluster_port | default(omit) }}"
-    planned_tenants: "{{ cluster_baseline_tenancy.network.planned_tenants | default(omit) }}"
+    api_host_after: "{{ cluster_baseline_api_host_after or omit }}"
+    management_network: >-
+      {{ omit if cluster_baseline_tenancy.network.management_network | default(none) is none
+         else cluster_baseline_tenancy.network.management_network }}
+    cluster_port: "{{ omit if qumulo_cluster_port | default(none) is none else qumulo_cluster_port }}"
+    planned_tenants: >-
+      {{ omit if cluster_baseline_tenancy.network.planned_tenants | default(none) is none
+         else cluster_baseline_tenancy.network.planned_tenants }}
+    network_status: "{{ omit if cluster_baseline_network_read.network.status | default(none) is none else cluster_baseline_network_read.network.status }}"
+    network_status_unavailable: >-
+      {{ omit if cluster_baseline_network_read.unavailable_subsets.status | default(none) is none
+         else cluster_baseline_network_read.unavailable_subsets.status }}
   check_mode: true
   changed_when: false
   register: cluster_baseline_network_check
   when: cluster_baseline_tenancy.validate
 
 # A create passes every switch its entry sets. The plan gives planned_networks and planned_tenants together, and tenant
-# reads them only in check mode. management_network may be [0], so it is passed through default(omit), never tested.
+# reads them only in check mode. management_network may be [0], so it is tested against none, never for truth.
 # The collection polls nothing after a second tenant's create; a play that needs REST back waits itself.
 - name: Rename tenants, turn their services on and create tenants (step 3a)
   qumulo.cluster.tenant:
     name: "{{ item.name }}"
-    previous_name: "{{ item.previous_name | default(omit) }}"
-    web_ui_enabled: "{{ item.web_ui_enabled | default(omit) }}"
-    rest_api_enabled: "{{ item.rest_api_enabled | default(omit) }}"
-    ssh_enabled: "{{ item.ssh_enabled | default(omit) }}"
-    replication_enabled: "{{ item.replication_enabled | default(omit) }}"
-    nfs_enabled: "{{ item.nfs_enabled | default(omit) }}"
-    smb_enabled: "{{ item.smb_enabled | default(omit) }}"
-    management_network: "{{ item.management_network | default(omit) }}"
-    cluster_port: "{{ qumulo_cluster_port | default(omit) }}"
+    previous_name: "{{ omit if item.previous_name | default(none) is none else item.previous_name }}"
+    web_ui_enabled: "{{ omit if item.web_ui_enabled | default(none) is none else item.web_ui_enabled }}"
+    rest_api_enabled: "{{ omit if item.rest_api_enabled | default(none) is none else item.rest_api_enabled }}"
+    ssh_enabled: "{{ omit if item.ssh_enabled | default(none) is none else item.ssh_enabled }}"
+    replication_enabled: "{{ omit if item.replication_enabled | default(none) is none else item.replication_enabled }}"
+    nfs_enabled: "{{ omit if item.nfs_enabled | default(none) is none else item.nfs_enabled }}"
+    smb_enabled: "{{ omit if item.smb_enabled | default(none) is none else item.smb_enabled }}"
+    management_network: "{{ omit if item.management_network | default(none) is none else item.management_network }}"
+    cluster_port: "{{ omit if qumulo_cluster_port | default(none) is none else qumulo_cluster_port }}"
     allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
-    planned_networks: "{{ item.planned_networks | default(omit) }}"
-    planned_tenants: "{{ item.planned_tenants | default(omit) }}"
+    planned_networks: "{{ omit if item.planned_networks | default(none) is none else item.planned_networks }}"
+    planned_tenants: "{{ omit if item.planned_tenants | default(none) is none else item.planned_tenants }}"
   loop: "{{ cluster_baseline_tenancy.step_3a }}"
   loop_control:
-    label: "{{ item.previous_name ~ ' to ' ~ item.name if item.previous_name is defined else item.name }}"
+    label: "{{ item.previous_name ~ ' to ' ~ item.name if item.previous_name | default(none) is not none else item.name }}"
   register: cluster_baseline_step_3a
 
 - name: Apply the network document (step 3)
@@ -133,18 +163,18 @@
 - name: Turn tenants' services off (step 3b)
   qumulo.cluster.tenant:
     name: "{{ item.name }}"
-    previous_name: "{{ item.previous_name | default(omit) }}"
-    web_ui_enabled: "{{ item.web_ui_enabled | default(omit) }}"
-    rest_api_enabled: "{{ item.rest_api_enabled | default(omit) }}"
-    ssh_enabled: "{{ item.ssh_enabled | default(omit) }}"
-    replication_enabled: "{{ item.replication_enabled | default(omit) }}"
-    nfs_enabled: "{{ item.nfs_enabled | default(omit) }}"
-    smb_enabled: "{{ item.smb_enabled | default(omit) }}"
-    management_network: "{{ item.management_network | default(omit) }}"
-    cluster_port: "{{ qumulo_cluster_port | default(omit) }}"
+    previous_name: "{{ omit if item.previous_name | default(none) is none else item.previous_name }}"
+    web_ui_enabled: "{{ omit if item.web_ui_enabled | default(none) is none else item.web_ui_enabled }}"
+    rest_api_enabled: "{{ omit if item.rest_api_enabled | default(none) is none else item.rest_api_enabled }}"
+    ssh_enabled: "{{ omit if item.ssh_enabled | default(none) is none else item.ssh_enabled }}"
+    replication_enabled: "{{ omit if item.replication_enabled | default(none) is none else item.replication_enabled }}"
+    nfs_enabled: "{{ omit if item.nfs_enabled | default(none) is none else item.nfs_enabled }}"
+    smb_enabled: "{{ omit if item.smb_enabled | default(none) is none else item.smb_enabled }}"
+    management_network: "{{ omit if item.management_network | default(none) is none else item.management_network }}"
+    cluster_port: "{{ omit if qumulo_cluster_port | default(none) is none else qumulo_cluster_port }}"
     allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
-    planned_networks: "{{ item.planned_networks | default(omit) }}"
-    planned_tenants: "{{ item.planned_tenants | default(omit) }}"
+    planned_networks: "{{ omit if item.planned_networks | default(none) is none else item.planned_networks }}"
+    planned_tenants: "{{ omit if item.planned_tenants | default(none) is none else item.planned_tenants }}"
   loop: "{{ cluster_baseline_tenancy.step_3b }}"
   loop_control:
     label: "{{ item.name }}"

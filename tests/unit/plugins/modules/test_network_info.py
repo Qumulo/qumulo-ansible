@@ -101,6 +101,16 @@ def test_every_subset_in_its_modules_shape(fake_api, run_module):
     assert writes(fake) == []
 
 
+def test_authoritative_dns_without_a_record_ttl_reads_it_as_null(fake_api, run_module):
+    """Qumulo Core 7.10.0.3's settings have no TTL."""
+    fake = fake_api(version="7.10.0.3")
+    fake.serve("/v1/authoritative-dns/settings", {"enabled": False, "fqdn": "", "host_restrictions": []})
+
+    facts = run_module(network_info, {**CONNECTION, "gather_subset": ["authoritative_dns"]})["network"]
+
+    assert facts["authoritative_dns"] == {"enabled": False, "fqdn": "", "host_restrictions": [], "record_ttl_seconds": None}
+
+
 def test_the_single_network_settings_the_cluster_refuses_are_unavailable(fake_api, run_module):
     """The deprecated /v1/network/settings answers 501 on host-managed networking, more than one network or a VLAN."""
     serve(fake_api)

@@ -6,12 +6,28 @@ argument_specs:
     short_description: Declare a replication relationship between two clusters, or remove it, refusing before any write
     version_added: 0.1.0
     description:
-      - Reaches both clusters from one host, with one set of connection options for each, so it runs once per
-        relationship. Each set is what C(module_defaults) for C(group/qumulo.cluster.qumulo) takes, and names its
-        cluster's UUID in C(expected_cluster_uuid). The relationship is identified by the two paths and the target's
-        UUID, never by a server id or the address.
+      - Reaches both clusters from one host, so it runs once per relationship. It names each cluster by its inventory
+        host, O(replication_pair_source_host) and O(replication_pair_target_host), and each task reaches that host with
+        the host's C(qumulo_*) connection variables and its C(qumulo_cluster_uuid). The relationship is identified by
+        the two paths and the target's UUID, never by a server id or the address.
       - It asserts its own inputs only. The inventory's rules, such as a target path declared on the target host, are
         the C(cluster_baseline) role's step 21, which calls this role for each relationship a source host declares.
+      - Before any call, the role refuses C(replication_pair_source), C(replication_pair_target),
+        C(replication_pair_target_port) and C(replication_pair_target_capacity), which it no longer takes, with a
+        message that begins C(The replication_pair role no longer takes), names what replaced each and tells the play to
+        remove it. Name each cluster's inventory host in O(replication_pair_source_host) or
+        O(replication_pair_target_host) and give its connection in that host's C(qumulo_*) variables, set the target
+        host's C(qumulo_replication_port), and set its C(qumulo_capacity) with the host in C(qumulo_edges).
+      - Before its first task, Ansible refuses a key that the options of O(replication_pair_relationship),
+        O(replication_pair_relationship.blackout_windows) or O(replication_pair_target_directories) do not list, with
+        C(Validation of arguments failed:) and the dotted path to the key.
+      - Before any call, for a target host in C(qumulo_edges) whose C(qumulo_capacity) is not null, the role checks that
+        variable against the C(cluster_baseline) role's options for it. It refuses a key they do not list, a
+        C(license) outside V(pending), V(required) and V(none), or a value of the wrong type, with the same message,
+        which names C(replication_pair_target_capacity), the role argument the check replaced, as the start of the
+        dotted path to a key or after C(found in) for a value. It reads the target host's C(qumulo_capacity) whatever a
+        C(replication_pair_target_capacity) in the play holds, which the role then refuses. A target outside
+        C(qumulo_edges) has its capacity neither read nor checked.
       - "With C(state=present) in O(replication_pair_relationship): 1. runs M(qumulo.cluster.replication_relationship)
         on the source and M(qumulo.cluster.replication_target) on the target in check mode, with the options their
         real passes take, the target check always, with C(source_creates) when the source predicts a create; 2. joins
@@ -41,24 +57,17 @@ argument_specs:
         their trailing slash and the UUID in lower case.
     author: Qumulo, Inc. (@Qumulo)
     options:
-      replication_pair_source:
-        description: Connection options for the source cluster, with C(expected_cluster_uuid).
-        type: dict
-        required: true
-      replication_pair_target:
-        description:
-          - Connection options for the target cluster, with C(expected_cluster_uuid).
-          - Unused with O(replication_pair_target_gone), when it need only name the target's UUID; when the target host
-            has left the inventory, the relationship's C(target_cluster_uuid) names it instead.
-        type: dict
       replication_pair_relationship:
-        description: The relationship, one entry of the source host's C(qumulo_replication_relationships).
+        description:
+          - The relationship, one entry of the source host's C(qumulo_replication_relationships).
+          - A null C(replication_enabled), C(map_local_ids_to_nfs_ids), C(source_root_read_only), C(blackout_windows) or
+            C(blackout_window_timezone) is left out of the module call, as an unset one is.
         type: dict
         required: true
         options:
-          source_path: {description: The source directory on the source cluster., type: str, required: true}
+          source_path: {description: The source directory on the source cluster., type: raw, required: true}
           target: {description: The target's inventory host; the role takes it from O(replication_pair_target_host)., type: str}
-          target_path: {description: The target directory on the target cluster., type: str, required: true}
+          target_path: {description: The target directory on the target cluster., type: raw, required: true}
           state:
             description: Whether the relationship exists.
             type: str
@@ -71,6 +80,24 @@ argument_specs:
             description: When replication pauses, as M(qumulo.cluster.replication_relationship) takes them.
             type: list
             elements: dict
+            options:
+              end_hour:
+                description: See O(qumulo.cluster.replication_relationship#module:blackout_windows[].end_hour).
+                type: int
+              end_minute:
+                description: See O(qumulo.cluster.replication_relationship#module:blackout_windows[].end_minute).
+                type: int
+              on_days:
+                description: See O(qumulo.cluster.replication_relationship#module:blackout_windows[].on_days).
+                type: list
+                elements: str
+                choices: [EVERY_DAY, SUN, MON, TUE, WED, THU, FRI, SAT]
+              start_hour:
+                description: See O(qumulo.cluster.replication_relationship#module:blackout_windows[].start_hour).
+                type: int
+              start_minute:
+                description: See O(qumulo.cluster.replication_relationship#module:blackout_windows[].start_minute).
+                type: int
           blackout_window_timezone: {description: The timezone of the blackout windows; it cannot be cleared once set., type: str}
           allow_non_empty_target:
             description:
@@ -83,7 +110,9 @@ argument_specs:
             type: bool
             default: false
           strict_capacity:
-            description: Refuse, rather than warn, when the source looks larger than the space the target can reuse.
+            description:
+              - Refuse, rather than warn, when the source looks larger than the space the target can reuse; see
+                O(replication_pair_strict_capacity).
             type: bool
             default: false
           target_gone:
@@ -91,33 +120,52 @@ argument_specs:
             type: bool
             default: false
           target_cluster_uuid:
-            description: The target's UUID, for O(replication_pair_target_gone) once the target host has left the inventory.
+            description:
+              - The target's UUID, used only for a target gone for good whose host has left the inventory.
+              - Any other target takes its host's C(qumulo_cluster_uuid), and the role refuses it without one.
             type: str
           previous_target_cluster_uuids:
-            description: The target's previous UUIDs, for O(replication_pair_target_gone) once the target host has left the inventory.
+            description:
+              - The target's previous UUIDs, such as those of a target host that has left the inventory.
+              - The role uses them together with O(replication_pair_previous_target_uuids), the two lists joined.
             type: list
             elements: str
       replication_pair_source_host:
         description:
-          - The source's inventory host. When a real pass pairs a relationship from a source with previous UUIDs while
+          - The source's inventory host, which every task on the source reaches with the host's C(qumulo_*) connection
+            variables and its C(qumulo_cluster_uuid). The role refuses a host that is not an inventory host, an empty
+            or null one included, before any call; to pair a cluster outside the inventory, add it first with
+            C(ansible.builtin.add_host).
+          - When a real pass pairs a relationship from a source with previous UUIDs while
             that host's newest rebuild report claims it, as after a copy and release, the role writes the restore stamp
-            that retires the claim, under the host's directory in C(edge_rebuild_artifact_dir), with mode 0600, creating
-            its C(restore) directory with mode 0700 when it is missing. A claim the controller cannot read, or a stamp
-            it cannot write, warns, and the relationship still passes. Empty, the role writes no stamp.
+            that retires the claim, under the host's directory in C(edge_rebuild_artifact_dir), beside the rebuild
+            report, with mode 0600, creating its C(restore) directory with mode 0700 when it is missing. The role reads
+            the claim under that directory and under the host's C(replication_pair_artifact_dir), so a stamp the host's
+            restore wrote retires it too. A claim the controller cannot read, or a stamp it cannot write, warns, and the
+            relationship still passes.
           - A held relationship's message names the restore when its holder allows one, by this host's
-            C(qumulo_replication_address) and C(qumulo_capacity.license) and whether it is in C(qumulo_edges); empty,
-            the message names only the copy and the release.
-        type: str
-        default: ""
+            C(qumulo_replication_address) and C(qumulo_capacity.license) and whether it is in C(qumulo_edges).
+        type: raw
+        required: true
       replication_pair_artifact_dir:
         description:
           - Where the restore's files go, under a directory named after the edge's inventory host. Defaults to
             C(edge_rebuild_artifact_dir), and without it to the C(edge_rebuild) role's default, an C(artifacts)
             directory beside the inventory source that defines the host.
+          - The stamp step does not read this option, and reads the claim under the source host's own
+            C(replication_pair_artifact_dir) and C(edge_rebuild_artifact_dir), as O(replication_pair_source_host) says.
         type: path
       replication_pair_target_host:
-        description: The target's inventory host, as release entries and hand-offs name it.
-        type: str
+        description:
+          - The target's inventory host, which every task on the target reaches, as release entries and hand-offs name
+            it. The role reads its C(qumulo_cluster_uuid), its C(qumulo_replication_port), which it leaves to the
+            module's default, V(3712), when it is unset or null, and, for a host in C(qumulo_edges), its
+            C(qumulo_capacity), which turns the capacity gate on.
+          - The role refuses a host that is not an inventory host before any call, unless
+            O(replication_pair_target_gone) or O(replication_pair_relationship.target_gone) is true. Then it does not
+            reach the target, and a host that has left the inventory takes its UUID from the relationship's
+            C(target_cluster_uuid). Any other target host must set C(qumulo_cluster_uuid).
+        type: raw
         required: true
       replication_pair_target_address:
         description:
@@ -128,33 +176,46 @@ argument_specs:
             every run, an established one included, while the tenant that serves the address has
             C(replication_enabled) false.
         type: str
-      replication_pair_target_port:
-        description: The port the source reaches the target's replication port at.
-        type: int
-        default: 3712
       replication_pair_target_directories:
         description:
           - The target host's C(qumulo_directories). The consent C(allow_non_empty_target) counts only for a target
             directory declared here, and the declared ancestors of the target directory are created, as declared,
-            before it.
+            before it. A null C(mode), C(owner) or C(group) of an ancestor is left out of the call, as an unset one is.
         type: list
         elements: dict
         default: []
-      replication_pair_target_capacity:
-        description:
-          - The target's C(qumulo_capacity), set only when the target is in C(qumulo_edges); the capacity gate then
-            applies, reading the license and planning C(clamp).
-        type: dict
+        options:
+          path:
+            description: See O(qumulo.cluster.directory#module:path).
+            type: str
+          mode:
+            description: See O(qumulo.cluster.directory#module:mode).
+            type: raw
+          owner:
+            description: See O(qumulo.cluster.directory#module:owner).
+            type: str
+          group:
+            description: See O(qumulo.cluster.directory#module:group).
+            type: str
+          state:
+            description: See O(qumulo.cluster.directory#module:state).
+            type: str
+            choices: [present, absent]
       replication_pair_release:
         description:
           - The C(qumulo_replication_release) entries that name this relationship, each
-            C(<target host>:<target path>@<record id>:<rows>). Pass them with C(-e) for one run, never in the
-            inventory; an entry that lifts nothing in the run fails it.
+            C(<target host>:<target path>@<record id>:<rows>). The role sets it V([]) in its own vars, which outrank
+            group_vars, host_vars and a play's vars, so a value there has no effect and a release it would have lifted is
+            refused as without it; the role does not refuse one at its start, since the baseline includes it after it has
+            written. Give it as a role parameter or in the include's C(vars), as C(cluster_baseline) does from
+            C(-e qumulo_replication_release) for one run. An entry that lifts nothing in the run fails it.
         type: list
         elements: str
         default: []
       replication_pair_previous_target_uuids:
-        description: The target's previous UUIDs, from the target host's C(qumulo_previous_cluster_uuids).
+        description:
+          - The target's previous UUIDs, from the target host's C(qumulo_previous_cluster_uuids).
+          - The role joins them to O(replication_pair_relationship.previous_target_cluster_uuids), so it uses both.
         type: list
         elements: str
         default: []
@@ -181,13 +242,18 @@ argument_specs:
       replication_pair_target_gone:
         description:
           - For C(state=absent), the target is gone for good. Only the source's delete runs, by the key and by any
-            previous target UUID, and the role builds no connection to the target.
+            previous target UUID, and the role does not reach the target.
+          - Has no default. O(replication_pair_relationship.target_gone) says the same, so set either, or both to one
+            value; the role refuses the two set to different values before it connects to either cluster. Neither set,
+            or this variable null, is V(false). With C(state=present), or with a release, the role refuses V(true).
         type: bool
-        default: false
       replication_pair_strict_capacity:
-        description: Refuse, rather than warn, when the source looks larger than the space the target can reuse.
+        description:
+          - Refuse, rather than warn, when the source looks larger than the space the target can reuse.
+          - Has no default. O(replication_pair_relationship.strict_capacity) says the same, so set either, or both to
+            one value; the role refuses the two set to different values before it connects to either cluster. Neither
+            set, or this variable null, is V(false).
         type: bool
-        default: false
       replication_pair_on_held:
         description:
           - V(fail) fails on a held relationship. V(report) records it in C(replication_pair_result) and writes
@@ -204,7 +270,10 @@ argument_specs:
         type: bool
         default: false
       replication_pair_wait_timeout:
-        description: Seconds the wait until ESTABLISHED may take.
+        description:
+          - Seconds the wait until ESTABLISHED is given.
+          - The wait for the source's record after the authorize polls past and ends on failed reads as
+            C(docs/explanation/authentication.md) says, under "What a wait polls past" and "How long a role's wait takes".
         type: int
         default: 600
   restore:
@@ -221,14 +290,31 @@ argument_specs:
         together, in rounds, and finishes each one as it lands.
       - In a real run it holds the edge's lock, C(<artifact dir>/<edge>/restore/lock), with
         M(qumulo.cluster.replication_restore_lock), so one restore runs per edge at a time on a controller, and removes
-        it however the run ends. Check mode takes no lock, changes nothing, and reports each relationship's predicted
-        steps.
+        it however the run ends. It takes the lock under each directory of the host's list,
+        C(replication_pair_restore_locks); C(docs/reference/upgrade.md) lists the directories, says when two runs
+        share one and when it skips one it cannot write. Check mode writes no lock, judges the take, so it reports the
+        refusal of a live lock another run holds and a takeover it would make, and reports each relationship's
+        predicted steps. With no directory at all, as for a host given with C(-i)
+        as a list, the restore takes no lock.
       - Sets the fact C(replication_pair_restore_outcomes), one entry per relationship with C(name), C(outcome), such as
         V(restored), V(done), V(refused), V(stopped), V(not restored), V(not applicable) or V(failed), C(fails), whether
         the outcome fails the run, C(message), C(summary), C(note), in check mode C(sequence), and for a V(restored) one
         C(snapshots_left), the replication snapshots the restore left on the target, each with C(host) and C(id). A
         failure inside one relationship is its V(failed) outcome, and the others go on; any other failure, such as a lock
         another run holds, fails the task, and the fact keeps the outcomes decided before it.
+      - Reaches the edge, its play host, and each target host by inventory host name, with each host's C(qumulo_*)
+        connection variables. Before any read it refuses C(replication_pair_connections), which it no longer takes, and
+        fails the edge on a target host of the edge's relationships whose C(qumulo_api_host) is unset, null or empty,
+        naming it. With V(playbook) in O(replication_restore_entry_point), as C(playbooks/replication_restore.yml)
+        passes, it counts the target of every relationship, absent ones too; with V(second_pass), only the present
+        ones.
+      - A read of a target host that the collection's connection plugin refuses, such as for a credential of that host
+        that does not render, never reached the target, which may be up, so it is not a target that did not answer. The
+        read in C(restore_targets.yml) stops the run with the plugin's message; in the second pass that fails the edge
+        with the plugin's message, and nothing is handed off as waiting on a target that did not answer. The
+        restore's own read of a relationship's target, before each step, fails that relationship with the plugin's
+        message. A read the cluster did not answer is kept as that target's error, and counts as a target that did not
+        answer.
       - C(playbooks/replication_restore.yml) and the second pass, C(playbooks/edge_license_complete.yml), run it.
       - Its messages and the timeouts below name the old record that holds the replica, X, the restore relationship, R,
         and the restore's nine steps by number, which the Replication restore section of
@@ -244,12 +330,6 @@ argument_specs:
         type: str
         required: true
         choices: [playbook, second_pass]
-      replication_pair_connections:
-        description:
-          - The connection options of the edge and of each target host of its relationships, by inventory host, as the
-            C(cluster_baseline) role's C(connections.yml) records them in C(cluster_baseline_connections).
-        type: dict
-        required: true
       replication_restore_targets:
         description:
           - The target read the second pass took, by target host, each with C(target_relationships) or C(error).
@@ -258,7 +338,8 @@ argument_specs:
       replication_restore_report_claims:
         description:
           - The edge's rebuild report claim the second pass read, with C(report), C(claimed) and C(stamped). Without it,
-            the restore reads the edge's newest rebuild report under O(replication_pair_artifact_dir).
+            the restore reads the edge's newest rebuild report, and the restore stamps that name it, under both
+            O(replication_pair_artifact_dir) and the edge's C(edge_rebuild_artifact_dir).
         type: dict
       qumulo_replication_restore:
         description:
@@ -269,10 +350,14 @@ argument_specs:
         elements: str
       replication_pair_artifact_dir:
         description:
-          - Where the restore's files go, the restore record, the restore stamp and the lock, under
-            C(<directory>/<edge>/restore/), with mode 0700 for directories and 0600 for files. Defaults to
+          - Where the restore's files go, the restore record and the restore stamp, under
+            C(<directory>/<edge>/restore/), with mode 0700 for directories and 0600 for files. The lock is also under
+            this directory, and under each other one the run may use, as the restore's description says. Defaults to
             C(edge_rebuild_artifact_dir), and without it to the C(edge_rebuild) role's default. Empty, no restore can
             start, since step 1 refuses it.
+          - The edge's rebuild report, and the baseline's stamp, are in C(edge_rebuild_artifact_dir), and the restore
+            reads the report and the stamps under both directories, so the two variables need not name the same
+            directory.
         type: path
       replication_pair_wait_timeout:
         description: Seconds step 3's authorize may wait until R is ESTABLISHED on the edge.

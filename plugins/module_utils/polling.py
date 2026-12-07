@@ -3,15 +3,13 @@
 """The base of resources that wait for the server, or send more than one write in one task.
 
 A wait owns its timing: it reads with no client retry, sleeps between reads until wait_timeout has passed, and treats
-a read the cluster did not answer as one more poll. A write that fails after an earlier write of the same task still
-reports changed, naming what the task had already done.
+a read the cluster did not answer as one more poll. Waits keeps the record of what the task's writes have done, for
+client.after_writes, so that a failure after them still reports changed, naming them.
 """
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, QumuloUnreachable
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloUnreachable, after_writes, answered
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Resource
 
 POLL_INTERVAL = 5.0
@@ -27,11 +25,14 @@ class Waits:
     def __init__(self, client, timeout):
         self.client = client
         self.done = []  # what this task's writes have changed so far, for a request that fails after them
+        self.unread = None  # the failure of the last poll that returned UNANSWERED, for a wait's timeout message
+        self.misses = 0  # the polls that returned UNANSWERED, so that a wait can tell whether any read of a pass failed
         self.restart(timeout)
 
     def restart(self, timeout):
         self.timeout = timeout
         self.deadline = self.client.clock() + timeout
+        self.last_failed = False  # whether the last poll since the restart returned UNANSWERED
 
     def pause(self, interval=POLL_INTERVAL):
         """Sleep before the next poll, at most interval; False once the deadline has passed."""
@@ -48,25 +49,31 @@ class Waits:
         """
         try:
             found = self.client.get_or_none(route, params=params, retry_timeout=0)
-        except QumuloUnreachable:
-            return UNANSWERED
+        except QumuloUnreachable as e:
+            return self.missed(e)
         except QumuloApiError as e:
             if e.status >= 500:
-                return UNANSWERED
+                return self.missed(e)
             raise
+        self.last_failed = False
         return None if found is None else found.data
 
-    @contextmanager
+    def missed(self, error):
+        """Record error as a poll's failure, one the wait polls past; UNANSWERED."""
+        self.unread, self.last_failed = error, True
+        self.misses += 1
+        return UNANSWERED
+
+    def unread_reason(self):
+        """What a wait that read nothing saw, for its timeout message: the last failure it polled past, as not ready when
+        the cluster answered and not answering when it did not."""
+        if self.unread is None:
+            return "not answering"
+        return f"{'not ready' if answered(self.unread) else 'not answering'} ({self.unread})"
+
     def after_writes(self):
         """A request that fails after an earlier write of this task still leaves the cluster changed, by self.done."""
-        try:
-            yield
-        except QumuloMaybeApplied:
-            raise  # the caller reads back after a lost write
-        except QumuloError as e:
-            if not self.done:
-                raise
-            raise QumuloError(f"{e}; this task had already {', '.join(self.done)}", **{**e.details, "changed": True}) from None
+        return after_writes(self.done)
 
 
 class PollingResource(Resource):

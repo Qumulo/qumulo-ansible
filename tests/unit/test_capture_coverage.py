@@ -50,7 +50,8 @@ def test_each_reason_says_why():
 
 
 def test_capture_areas_are_the_baseline_roles_areas_and_replication():
-    role_areas = yaml.safe_load((ROOT / "roles" / "cluster_baseline" / "vars" / "main.yml").read_text(encoding="utf-8"))["cluster_baseline_area_variables"]
+    ownership = ROOT / "roles" / "cluster_baseline" / "vars" / "main" / "ownership.yml"
+    role_areas = yaml.safe_load(ownership.read_text(encoding="utf-8"))["cluster_baseline_area_variables"]
     # A dotted area is a part of an area, which capture reads with its area and leave_out can name on its own.
     parts = {area for area in role_areas if "." in area}
     assert parts <= set(PARTS)

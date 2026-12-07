@@ -128,8 +128,8 @@ An installed collection carries it in `qumulo/cluster/examples/inventory`, under
 `inventory/group_vars/qumulo_clusters.yml` in the example already holds the connection.
 The hosts are REST endpoints, so the modules run on the controller
 ([Architecture](../explanation/architecture.md)).
-Every playbook in the collection hands these variables to every module with `module_defaults` for
-`group/qumulo.cluster.qumulo`.
+A task that names no `cluster` takes these variables from its play host, so a play needs no `module_defaults` header
+([the rules](../reference/variables.md#a-task-that-names-no-cluster)).
 
 1. Check that the group file has these lines, or write them:
 
@@ -178,7 +178,7 @@ It reads each cluster and changes nothing.
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Read the cluster's identity, version, license and capacity
@@ -192,9 +192,8 @@ It reads each cluster and changes nothing.
           Qumulo Core {{ first_run.cluster.version }}
 ```
 
-The `module_defaults` block is the header every playbook of the collection starts with.
-It is copied from [`playbooks/baseline.yml`](../../playbooks/baseline.yml).
-Copy it into any playbook of your own.
+The `module_defaults` block hands the inventory's connection variables to each module; the plays on these pages carry
+it, and a play works without it too.
 
 Run it, adding `--ask-vault-pass` or `--vault-password-file` when the inventory holds vault values:
 

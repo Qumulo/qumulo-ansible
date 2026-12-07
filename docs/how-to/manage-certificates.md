@@ -136,8 +136,8 @@ curl --cacert files/qumulo-ca.pem https://10.20.0.5:8000/v1/node/state
 
 To install the certificate without the rest of the baseline, run `qumulo.cluster.ssl_certificate` in a play of your
 own.
-The `module_defaults` block is the header of `playbooks/baseline.yml`
-([what each line does](../reference/playbooks-and-roles.md)):
+The `module_defaults` block hands the inventory's connection variables to each module
+([what each line does](../reference/variables.md#connection)):
 
 ```yaml
 # serve-certificate.yml
@@ -152,7 +152,7 @@ The `module_defaults` block is the header of `playbooks/baseline.yml`
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Install the certificate on the edge
@@ -235,6 +235,28 @@ The module warns when the first certificate of `certificate` is self-signed and 
 Issue it with that extension, or use a certificate your CA signs and pin that CA.
 [Authentication](../explanation/authentication.md#tls) explains why the controller's Python version matters.
 
+### If the install's answer was lost
+
+When the connection was lost after the PUT was sent, or a gateway answered it with HTTP 502 or 504, the module
+does not send it again.
+It probes the addresses as it does after any install, and the task fails when one does not serve the new certificate
+after `wait_timeout`.
+The message starts with the lost PUT's, and goes on `the new certificate is not served after <n>s:` and each such
+address, sorted by address, with its own state: `<address> serves <digest>` for one that serves another certificate, or
+`<address> is unreachable (<error>)` for one that did not answer.
+The result has `changed: true`, `maybe_applied: true` and `served`, which holds the digest each probed address serves, or
+`unreachable (<error>)` for one that did not answer.
+After an answered PUT the message reads `installed the certificate, but it is not served after <n>s:` and the same list,
+and the result has `changed: true` and `served` without `maybe_applied`.
+
+Run the task again.
+It installs the chain when any probed address still serves another certificate, and changes nothing once each serves the
+new one.
+While a probed address does not answer, the rerun fails with `cannot read the certificate <address> serves: <error>` and
+sends nothing, so wait until each probed address answers.
+For a slower reload, give the module a longer `wait_timeout`, as [Renew the certificate](#renew-the-certificate) says.
+[Troubleshooting](../reference/troubleshooting.md#a-change-that-may-or-may-not-have-been-applied) lists the message.
+
 ## Pin the TLS cipher suites
 
 `qumulo_ssl_ciphers` sets the TLS 1.2 and TLS 1.3 suites the cluster accepts.
@@ -283,7 +305,7 @@ To verify, run the apply command again.
 ### Change one TLS version only
 
 A play of your own can set one version's list and leave the other.
-The `module_defaults` block is the same header as in [the certificate play](#serve-a-certificate-from-a-play-of-your-own):
+The `module_defaults` block is the same as in [the certificate play](#serve-a-certificate-from-a-play-of-your-own):
 
 ```yaml
 # prefer-aes256.yml
@@ -298,7 +320,7 @@ The `module_defaults` block is the same header as in [the certificate play](#ser
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Set the TLS 1.3 suites

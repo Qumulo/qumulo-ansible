@@ -25,15 +25,15 @@
     # The entries that would set a key; a removal sets none.
     # A lock_key that is unset, null or "" sets no key, as the plan and step 20 read it.
     cluster_baseline_locked_policies: >-
-      {{ (qumulo_snapshot_policies | default([]) | selectattr('lock_key', 'defined') | selectattr('lock_key')
+      {{ (qumulo_snapshot_policies | default([], true) | selectattr('lock_key', 'defined') | selectattr('lock_key')
           | rejectattr('state', 'defined') | list)
-         + (qumulo_snapshot_policies | default([]) | selectattr('lock_key', 'defined') | selectattr('lock_key')
+         + (qumulo_snapshot_policies | default([], true) | selectattr('lock_key', 'defined') | selectattr('lock_key')
             | selectattr('state', 'defined') | rejectattr('state', 'equalto', 'absent') | list) }}
 
 - name: Plan the snapshot policies against the key store
   ansible.builtin.set_fact:
     cluster_baseline_policy_plan: >-
-      {{ qumulo_snapshot_policies | default([])
+      {{ qumulo_snapshot_policies | default([], true)
          | qumulo.cluster.policy_lock_keys(
              none if cluster_baseline_lock_key_store.unavailable_subsets | default({}) is truthy
              else cluster_baseline_lock_key_store.snapshots.security_keys | default([]),

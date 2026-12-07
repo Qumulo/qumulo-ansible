@@ -67,15 +67,14 @@ notes:
   - The tenant list that V(document) reads needs PRIVILEGE_TENANT_READ. A user without it, and a cluster that does not
     offer the list, get V(null) for C(tenant) in each network, and the subset is still gathered; the module warns of
     the missing privilege. Any other error reading the list fails the module.
-  - The C(tenant) of the V(document) subset resolves through the multitenancy REST API, which Qumulo marks as preview; a
-    later Qumulo Core release may change it.
   - The single-network settings of V(legacy_settings) are deprecated, and the cluster refuses them (HTTP 501) on
     networking its host manages, with more than one network, or with a VLAN; the subset is then unavailable. Any
     other error fails the module.
-  - An HTTP 500 from C(GET /v3/network/status), which the Qumulo Core container answers (G-NET-APPLY), and the 404,
-    405, 406 or 501 of a cluster that does not offer the status leave V(status) and V(api_host_network) listed in
-    RV(unavailable_subsets), with the status's reason for both from one read, unless O(api_host) is a name. The other
-    subsets are still gathered. Any other error fails the module.
+  - An HTTP 500 from C(GET /v3/network/status), which the Qumulo Core container answers (G-NET-APPLY), and the 404 with
+    an error class of Qumulo Core's, 405, 406 or 501 of a cluster that does not offer the status leave V(status) and
+    V(api_host_network) listed in RV(unavailable_subsets), with the status's reason for both from one read, unless
+    O(api_host) is a name. The other subsets are still gathered. A 404 without one fails the module
+    (C(docs/explanation/authentication.md)). Any other error fails the module.
   - The DNS servers and search domains that V(interfaces) shows on each network are the cluster's one DNS setting,
     the same on every network; V(dns) reads that one setting directly.
   - A cluster whose network its host manages, such as a container or a host-managed cloud cluster, lists no
@@ -83,8 +82,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options, except where a task names another cluster. Set them once for the play
-# with module_defaults for group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options, except where a task names another cluster. Each takes them from the play
+# host's qumulo_* variables or, under a module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from
+# that header; for a host with none of the variables, from the QUMULO_* environment variables.
 - name: Read every subset
   qumulo.cluster.network_info:
   register: network
@@ -109,12 +109,13 @@ EXAMPLES = r"""
   register: names
 
 # The subsets document, dns, dns_lookup_overrides and authoritative_dns have the option shape of the modules that
-# manage them. Both clusters must accept the credentials the play sets, since an api_token is bound to one cluster.
+# manage them. Each task's connection comes from the qumulo_* variables of the cluster it runs on: cluster names the
+# inventory host cluster01.example.com, and a task without it uses the play host.
 - name: Copy cluster01's lookup overrides to this cluster
   block:
     - name: Read cluster01's lookup overrides
       qumulo.cluster.network_info:
-        api_host: cluster01.example.com
+        cluster: cluster01.example.com
         gather_subset: [dns_lookup_overrides]
       register: source_network
 
@@ -222,7 +223,9 @@ network:
       type: dict
       sample: {overrides: [{ip_address: 10.0.0.10, aliases: [dc1.corp.example.com, dc1]}]}
     authoritative_dns:
-      description: The authoritative DNS settings, as M(qumulo.cluster.authoritative_dns) returns them.
+      description:
+        - The authoritative DNS settings, as M(qumulo.cluster.authoritative_dns) returns them.
+        - Its C(record_ttl_seconds) is V(null) on a release that has no such setting, such as 7.10.0.3.
       type: dict
       sample: {enabled: true, fqdn: edge01.corp.example.com., host_restrictions: [10.0.0.0-10.255.255.255], record_ttl_seconds: 0}
     status:

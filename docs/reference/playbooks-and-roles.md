@@ -25,11 +25,12 @@ Run one by name, as `ansible-playbook qumulo.cluster.<name>`, or copy it as the 
 
 All of them read the connection variables of [the inventory](variables.md) (`qumulo_api_host`, `qumulo_api_port`,
 `qumulo_api_username`, `qumulo_api_password`, `qumulo_api_token`, `qumulo_validate_certs`, `qumulo_ca_path` and
-`qumulo_cluster_uuid`) and hand them to the modules through `module_defaults` for `group/qumulo.cluster.qumulo`.
-`edge_license_complete.yml`, `replication_failover.yml` and `replication_restore.yml` take them from
-`cluster_baseline_connections`, which the
-`cluster_baseline` role's `tasks/connections.yml` records for the edge and for the hosts its relationships target.
-`upgrade.yml` connects to `qumulo_upgrade_api_host` in place of `qumulo_api_host` when it is set.
+`qumulo_cluster_uuid`). A task of theirs that names no cluster takes the connection from the play host's variables
+([the rules](variables.md#a-task-that-names-no-cluster)), so a play needs no `module_defaults` header for it, and
+none of them has one. `replication_failover.yml`, `edge_license_complete.yml` and `replication_restore.yml` hand their
+roles no connection options: `replication_failover` names the source host and each target host with `cluster`, and
+`replication_pair` names its source and target hosts the same way, but for its restore's reads of the edge, the play
+host, which take the edge's own `qumulo_*` variables as any task of the play does.
 
 No playbook targets the `qumulo_hubs` group itself.
 Hubs are in `qumulo_clusters` like every cluster.
@@ -39,10 +40,10 @@ The group names the hubs that edges pair with, and a rebuild finds an edge's hub
 |---|---|---|
 | [`admin_password_rotate.yml`](../../playbooks/admin_password_rotate.yml) | `qumulo_clusters` | Changes `admin`'s password to `qumulo_api_password_after`, unless `admin` already logs in with it. |
 | [`baseline.yml`](../../playbooks/baseline.yml) | `qumulo_clusters` | Brings each cluster to its inventory with the `cluster_baseline` role. A second run changes nothing. |
-| [`capture.yml`](../../playbooks/capture.yml) | `qumulo_clusters` | Reads each cluster and writes its settings in inventory form; with `-e qumulo_adopt=true`, its `host_vars` file. |
+| [`capture.yml`](../../playbooks/capture.yml) | `qumulo_clusters` | Reads each cluster and writes its settings in inventory form; with `-e qumulo_adopt=true`, its `host_vars` file. The play holds `qumulo_adopt` false and refuses a value the inventory gives. |
 | [`clone_edge.yml`](../../playbooks/clone_edge.yml) | Two plays: `localhost` checks the variables; then the one host named by `clone_edge_target`, which is in `qumulo_clusters` | Gives a fresh cluster another cluster's configuration under its own UUID and name: writes its `host_vars` file, then runs the baseline on it. Configuration only, no data. |
 | [`edge_cache_resize.yml`](../../playbooks/edge_cache_resize.yml) | `qumulo_edges`, one at a time | Brings each edge's cache to `qumulo_capacity.clamp` by the route the `edge_cache_resize` role chooses ([routes](#edge-cache-resize-routes)). A last play fails the run, naming each edge that failed. |
-| [`edge_license_complete.yml`](../../playbooks/edge_license_complete.yml) | `qumulo_edges`, one at a time, in three plays | The second pass. The license play applies `qumulo_capacity.license_document`, then sets the clamp, then declares the relationships other inventory hosts have into the edge. An edge with neither an active license nor a document for its UUID fails at once, unless it declares `qumulo_capacity.license: none`; the other edges go on. The restore play, tagged `restore`, runs the [replication restore](#replication-restore). The report play, tagged `always`, fails the run, naming each edge that failed. |
+| [`edge_license_complete.yml`](../../playbooks/edge_license_complete.yml) | `qumulo_edges`, one at a time, in three plays | The second pass. The license play first refuses a run whose inventory gives a run-level consent of the baseline, such as `qumulo_replication_release`, as that edge's failure. It then checks the edge's `qumulo_directories` and `qumulo_capacity` against the baseline's argument specification, and the `qumulo_directories` of the targets of the edge's present relationships, with an edge target's `qumulo_capacity`, before it contacts the edge, then applies `qumulo_capacity.license_document`, then sets the clamp, then declares the relationships other inventory hosts have into the edge. An edge with neither an active license nor a document for its UUID fails at once, unless it declares `qumulo_capacity.license: none`; the other edges go on. The restore play, tagged `restore`, runs the [replication restore](#replication-restore). The report play, tagged `always`, fails the run, naming each edge that failed. |
 | [`edge_predestroy.yml`](../../playbooks/edge_predestroy.yml) | `qumulo_edges`, one at a time | Phase `predestroy` of the `edge_rebuild` role: drains an edge before a rebuild and records that it is safe to destroy. |
 | [`edge_rebuild.yml`](../../playbooks/edge_rebuild.yml) | `qumulo_edges`, one at a time | Phase `replay` of the `edge_rebuild` role: forms the reinstalled edge, replays its inventory and pairs it with its hub again. |
 | [`replication_failover.yml`](../../playbooks/replication_failover.yml) | `replication_failover_hosts`, default `qumulo_clusters`; the play refuses a run that names more than one host | Runs the [replication failover](#replication-failover) action `replication_failover_action` names, for the relationships `replication_failover_relationships` names on one source host, and prints each one's outcome. |
@@ -58,11 +59,11 @@ The group names the hubs that edges pair with, and a rebuild finds an edge's hub
 | `capture.yml` | Reads each cluster and writes no file. Without `--check` it changes nothing on a cluster either. |
 | `clone_edge.yml` | With `--check --diff`, writes no file and changes nothing anywhere. `-e clone_edge_check_only=true` writes the file, then runs the baseline in check mode; it refuses a target whose inventory declares a portal or replication relationships, before it reads or writes anything. |
 | `edge_cache_resize.yml` | The role reports the route and its inputs and writes nothing. |
-| `edge_license_complete.yml` | The license play predicts the license step, the clamp and the relationships into the edge. The restore play takes no lock and reports each relationship as `predicted`, with its steps. |
+| `edge_license_complete.yml` | The license play predicts the license step, the clamp and the relationships into the edge. The restore play writes no lock, judges the take, so it reports the refusal of a live lock another run holds and a takeover it would make, and reports each relationship as `predicted`, with its steps. |
 | `edge_predestroy.yml` | Predicts the changes, drains nothing and writes no record. |
 | `edge_rebuild.yml` | A replay onto an UNCONFIGURED node stops after it predicts the formation. With `-e edge_rebuild_phase=all` the run stops before the reinstall. |
 | `replication_failover.yml` | The dry run. Reads both clusters, prints each relationship's state and every step left, with the refusals a real run would make, and changes nothing. It needs no consent. |
-| `replication_restore.yml` | Takes no lock, changes nothing and reports each relationship's predicted steps. |
+| `replication_restore.yml` | Changes nothing and writes no lock, judges the take, so it reports the refusal of a live lock another run holds and a takeover it would make, and reports each relationship's predicted steps. |
 | `upgrade.yml` | Predicts each host's first hop and the locks, and changes nothing on the clusters. |
 
 ### Variables the playbooks read
@@ -77,22 +78,22 @@ The variables of `capture.yml` are in [Capture and clone](capture-and-clone.md#c
 | Playbook | Variable | Meaning |
 |---|---|---|
 | `admin_password_rotate.yml` | `qumulo_api_password_after` | `admin`'s new password. The play fails for a host that does not set it. |
-| `edge_cache_resize.yml` | `qumulo_capacity.clamp`, `edge_cache_resize_*`, `edge_rebuild_reinstall_tasks` | The target and the role's variables. See [Other roles' variables](variables.md#other-roles-variables). The automatic `rebuild` route runs `edge_rebuild` with phase `all`, which needs that role's variables, `-e qumulo_rebuild=true` and `edge_rebuild_eula_accepted` among them. |
+| `edge_cache_resize.yml` | `qumulo_capacity.clamp`, `edge_cache_resize_*`, `edge_rebuild_reinstall_tasks` | The target and the role's variables. See [Other roles' variables](variables.md#other-roles-variables). The automatic `rebuild` route runs `edge_rebuild` with phase `all`, which needs that role's variables, `-e qumulo_rebuild=true` and `edge_rebuild_eula_accepted` among them. It starts only with `-e edge_cache_resize_allow_rebuild=true`, which the role does not read from `group_vars` or `host_vars` and refuses, at its start, when the inventory gives it. A run that allows the rebuild also has the role refuse any `portal_pair_state` given with `-e`, at its start, and `qumulo_replication_release` and `qumulo_replication_restore`, from any source, on the rebuild route before the rebuild starts, as the rebuild does. |
 | `edge_license_complete.yml` | `qumulo_capacity` | `license_document`, `license`, `clamp` and `free_threshold`. |
 | `edge_license_complete.yml` | `qumulo_replication_restore`, `replication_restore_*` | As for `replication_restore.yml`. A run that carries `qumulo_replication_release` restores nothing, and fails for each relationship with a restore to do. |
-| `edge_predestroy.yml` | `edge_rebuild_allow_data_loss`, `edge_rebuild_ad_leave`, `edge_rebuild_nexus_deregister`, `edge_rebuild_drain_timeout`, `edge_rebuild_ignore_drift`, `edge_rebuild_acknowledge`, `edge_rebuild_artifact_dir` | The `edge_rebuild` role's variables. |
+| `edge_predestroy.yml` | `edge_rebuild_allow_data_loss`, `edge_rebuild_ad_leave`, `edge_rebuild_nexus_deregister`, `edge_rebuild_drain_timeout`, `edge_rebuild_ignore_drift`, `edge_rebuild_acknowledge`, `edge_rebuild_artifact_dir` | The `edge_rebuild` role's variables. `edge_rebuild_allow_data_loss`, `edge_rebuild_ignore_drift` and `edge_rebuild_acknowledge` are consents: given with `-e` for the run that needs them. The role ignores an inventory value for them and for `edge_rebuild_old_edge_destroyed`, `qumulo_allow_deferred_policy_lock_keys`, `qumulo_allow_management_disruption` and the declaration `qumulo_rebuild`, and refuses, at its start, a run whose inventory gives one ([why](../explanation/refusals-and-guards.md#a-consent)). |
 | `edge_rebuild.yml` | `qumulo_rebuild` | Must be `true`, given with `-e`. The replay fails without it. |
 | `edge_rebuild.yml` | `qumulo_new_cluster_uuid` | The new edge's UUID, for an edge formed by hand. |
-| `edge_rebuild.yml` | `edge_rebuild_eula_accepted`, `edge_rebuild_admin_password`, `edge_rebuild_old_edge_destroyed`, `edge_rebuild_validate_factory_certs`, and the variables of `edge_predestroy.yml` | The `edge_rebuild` role's variables. `-e edge_rebuild_phase=all` runs the predestroy phase, the tasks file in `edge_rebuild_reinstall_tasks` and the replay in one run. |
+| `edge_rebuild.yml` | `edge_rebuild_eula_accepted`, `edge_rebuild_admin_password`, `edge_rebuild_old_edge_destroyed`, `edge_rebuild_validate_factory_certs`, `edge_rebuild_pass_network_delay`, and the variables of `edge_predestroy.yml` | The `edge_rebuild` role's variables; `edge_rebuild_old_edge_destroyed` is a consent, given with `-e`. `-e edge_rebuild_phase=all` runs the predestroy phase, the tasks file in `edge_rebuild_reinstall_tasks` and the replay in one run. |
 | `replication_failover.yml` | `replication_failover_action`, `replication_failover_relationships` | Required. The action and the relationships it acts on. See [Variables](variables.md#replication-failover-variables). |
-| `replication_failover.yml` | `replication_failover_allow_data_loss`, `replication_failover_allow_newer_writes`, `replication_failover_allow_partial_job` | The run's consents. The role sets them in its own `vars/main.yml`, so a value in `group_vars`, `host_vars`, a play's `vars` or `vars_files` is ignored. Anything a playbook sets closer to the role or during the run lifts them: `-e`, the include's `vars`, a block's `vars`, role parameters, `set_fact` and `include_vars`. |
-| `replication_failover.yml` | `replication_failover_artifact_dir` | Default: `edge_rebuild_artifact_dir`. Where the restore's records are. See [Failover refusals before the first write](#failover-refusals-before-the-first-write). |
+| `replication_failover.yml` | `replication_failover_allow_data_loss`, `replication_failover_allow_newer_writes`, `replication_failover_allow_partial_job` | The run's consents. The role sets them in its own `vars/main.yml`, so a value in `group_vars`, `host_vars`, a play's `vars` or `vars_files` is ignored, and the role refuses, at its start, a run whose inventory gives one. Anything a playbook sets closer to the role or during the run lifts them: `-e`, the include's `vars`, a block's `vars`, role parameters, `set_fact` and `include_vars`. |
+| `replication_failover.yml` | `replication_failover_artifact_dir` | No default. One more directory to look in for a restore record, beside `replication_pair_artifact_dir`, `edge_rebuild_artifact_dir` and `artifacts` beside the inventory. See [Failover refusals before the first write](#failover-refusals-before-the-first-write). |
 | `replication_failover.yml` | `replication_failover_wait_timeout`, `replication_failover_sync_timeout`, `replication_failover_source_timeout`, `replication_failover_hosts` | See [Replication failover timeouts](#replication-failover-timeouts) and the play's hosts. |
 | `replication_restore.yml` | `qumulo_replication_restore` | Which relationships to restore, each `<target host>:<target path>`. Default: every `present` relationship out of the edge. |
 | `replication_restore.yml` | `replication_restore_hosts` | The play's hosts. Default: `qumulo_clusters`. |
 | `replication_restore.yml`, `edge_license_complete.yml` | `replication_restore_wait_timeout`, `replication_restore_poll_delay`, `replication_restore_reverse_timeout`, `replication_restore_reconnect_timeout`, `replication_restore_resume_window` | See [Timeouts](#timeouts). |
-| `upgrade.yml` | `qumulo_upgrade_api_host` | The address to connect to in place of `qumulo_api_host`. A prepare holds one request open for up to 45 minutes, which a load balancer or NAT gateway that closes idle connections cuts. |
-| `upgrade.yml` | `cluster_upgrade_artifact_dir`, `edge_rebuild_artifact_dir` | Where the commit records and reports go, and where the restore locks are. |
+| `upgrade.yml` | `qumulo_upgrade_api_host` | The address to connect to in place of `qumulo_api_host` ([Inventory variables](upgrade.md#inventory-variables)). A prepare holds one request open for up to 45 minutes, which a load balancer or NAT gateway that closes idle connections cuts. |
+| `upgrade.yml` | `cluster_upgrade_artifact_dir`, `replication_pair_artifact_dir`, `edge_rebuild_artifact_dir` | Where the commit records and reports go, and where the restore locks are: under each directory of the host's list, as a restore of the host takes its own ([Restore locks](upgrade.md#restore-locks)). |
 
 ### Files the playbooks write
 
@@ -108,9 +109,9 @@ writes in [Capture and clone](capture-and-clone.md#clone-files).
 | Written by | File | Contents |
 |---|---|---|
 | `edge_predestroy.yml` | `<artifact dir>/<edge>/captured-<UTC>.yml` | The facts of the info modules, a record for people that nothing replays. |
-| `edge_predestroy.yml` | `<artifact dir>/<edge>/predestroy-<UTC>.yml` | The old UUID, each portal and whether it was drained, deleted or forced, the drift (what the rebuild loses, tenant networks among it, and a tenant it gains or a network tenant 1 gains that the edge held in no tenant, each marked `added: true`) and the acknowledged areas, the `management_network` the preflight returned and the `management_api_host` it was found by, and `safe_to_destroy`. |
-| `edge_rebuild.yml` | `<artifact dir>/<edge>/rebuild-<UTC>.yml` | The `host_vars` patch and what is left to do by hand, including the held relationships. |
-| `replication_restore.yml`, `edge_license_complete.yml`, `upgrade.yml` | `<artifact dir>/<edge>/restore/` | The restore's lock, record and stamp. `upgrade.yml` takes and renews only the lock. See [The restore's files](#the-restores-files). |
+| `edge_predestroy.yml` | `<artifact dir>/<edge>/predestroy-<UTC>.yml` | The old UUID, each portal and whether it was drained, deleted or forced, the drift (what the rebuild loses, tenant networks and unbound networks among it, and a tenant it gains or a network tenant 1 gains that the edge held in no tenant, each marked `added: true`) and the acknowledged areas, the `management_network` the preflight returned and the `management_api_host` it was found by, `unconfirmed`, what the preflight passed without being able to tell whether the replay keeps its connection, `drains_started`, the hubs whose drain the run started, `pass_model`, the edge the preflight took the replay's tenant 1 pass to leave, and `safe_to_destroy`. |
+| `edge_rebuild.yml` | `<artifact dir>/<edge>/rebuild-<UTC>.yml` | The `host_vars` patch and what is left to do by hand, including the held relationships, `unconfirmed`, the predestroy record's list of what the preflight could not tell, `baseline_step_2_reads`, what the baseline's step 2 first read on the new edge after the tenant 1 pass, to compare with the record's `pass_model`, and `pass_network_wait`, what the replay's wait for the tenant 1 pass's HOST network saw (null where the wait did not run; the README in the [role's directory](../../roles/edge_rebuild/) lists its fields). |
+| `replication_restore.yml`, `edge_license_complete.yml`, `upgrade.yml` | `<artifact dir>/<edge>/restore/` | The restore's lock, record and stamp. `upgrade.yml` takes and renews only the lock. The lock is under each directory of [the host's list](upgrade.md#restore-locks), the record and the stamp under the first. See [The restore's files](#the-restores-files). |
 | `upgrade.yml` | `<cluster_upgrade_artifact_dir>/<host>/upgrade/commit.yml` and the reports | See [The upgrade](upgrade.md). |
 | the `cluster_baseline` role (`baseline.yml`, `clone_edge.yml`, `edge_rebuild.yml`) | `<cluster_baseline_artifact_dir>/<host>/secrets/s3-<user>-<access_key_id>.yml`, one for each new S3 access key | The secret, which the cluster shows once. The directory and the file are readable only by their owner. |
 
@@ -122,56 +123,69 @@ Each role directory has a README.
 
 | Role | Entry points | Called by | What it does |
 |---|---|---|---|
-| [`cluster_baseline`](../../roles/cluster_baseline/) | `main`; `connections.yml`, `license.yml`, `replication.yml`, `spoke_paths.yml`, `mode_and_acl.yml`, `ownership.yml` and `tenants.yml` (`tasks_from`) | `main`: `baseline.yml`, `clone_edge.yml`, the `edge_rebuild` role. The other entry points: see below | Brings a cluster to the baseline its inventory declares, in the order of the 22 numbered steps in its README, with the tenant steps 3a, 3b and 20a, area by area, in the order the server needs. An unset area is left alone. |
+| [`cluster_baseline`](../../roles/cluster_baseline/) | `main`; `license.yml`, `replication.yml`, `replication_states.yml`, `opening_checks.yml`, `consents.yml`, `stored_consents.yml`, `ownership.yml`, `tenants.yml` and `other_hosts_keys.yml` (`tasks_from`) | `main`: `baseline.yml`, `clone_edge.yml`, the `edge_rebuild` role. The other entry points: see below | Brings a cluster to the baseline its inventory declares, in the order of the 22 numbered steps in its README, with the tenant steps 3a, 3b and 20a, area by area, in the order the server needs. An unset area is left alone. |
 | [`portal_pair`](../../roles/portal_pair/) | `main` | `cluster_baseline` (step 16), `edge_rebuild` (the drain) | Pairs a spoke with its hub through a portal, or, with `portal_pair_state: absent`, drains and deletes the pairing. |
 | [`replication_pair`](../../roles/replication_pair/) | `main`; `restore.yml`, `restore_targets.yml` and `restore_claims.yml` (`tasks_from`) | `cluster_baseline` (step 21) for `main`; `replication_restore.yml` and the second pass for `restore`; see below for the others | `main` declares a replication relationship between two clusters, or removes it, refusing before any write. `restore.yml`, the `restore` entry point, is the [replication restore](#replication-restore). |
 | [`replication_failover`](../../roles/replication_failover/) | `main` | `replication_failover.yml` | Fails a source host's named relationships over to their targets, copies the targets' writes back, or fails them back, one step at a time from fresh reads of both clusters ([states and steps](#replication-failover)). |
 | [`edge_cache_resize`](../../roles/edge_cache_resize/) | `main` | `edge_cache_resize.yml` | Brings an edge's cache to a target size by the least disruptive route ([routes](#edge-cache-resize-routes)). |
-| [`edge_rebuild`](../../roles/edge_rebuild/) | `main`, with `edge_rebuild_phase` set to `predestroy`, `replay` or `all` | `edge_predestroy.yml`, `edge_rebuild.yml`, the `edge_cache_resize` role (its `rebuild` route) | Drains an edge and records that it is safe to destroy; after the edge is reinstalled, forms it again, replays its inventory, pairs it with its hub and reports what is left to do by hand. |
-| [`cluster_upgrade`](../../roles/cluster_upgrade/) | `main` | `upgrade.yml` | Runs an upgrade plan's hops across a fleet in lock-step. It runs only in a linear play without `serial`. |
+| [`edge_rebuild`](../../roles/edge_rebuild/) | `main`, with `edge_rebuild_phase` set to `predestroy`, `replay` or `all`; `consents.yml` and `later_runs.yml` (`tasks_from`) | `edge_predestroy.yml`, `edge_rebuild.yml`, the `edge_cache_resize` role (its `rebuild` route) | Drains an edge and records that it is safe to destroy; after the edge is reinstalled, forms it again, replays its inventory, pairs it with its hub and reports what is left to do by hand. |
+| [`cluster_upgrade`](../../roles/cluster_upgrade/) | `main`; `keys.yml` and `removed.yml` (`tasks_from`) | `main`: `upgrade.yml`. The other entry points: see below | Runs an upgrade plan's hops across a fleet in lock-step. It runs only in a linear play without `serial`. |
 
 Entry points other than `main`, with the files that run them:
 
 | Role | `tasks_from` | Run by |
 |---|---|---|
-| `cluster_baseline` | `connections.yml` | `replication_restore.yml`, `replication_failover.yml`, `edge_license_complete.yml`, the `edge_rebuild` role |
 | `cluster_baseline` | `license.yml`, `replication.yml` | `edge_license_complete.yml` |
-| `cluster_baseline` | `spoke_paths.yml`, `mode_and_acl.yml` | the `edge_rebuild` role (`preconditions.yml`) |
-| `cluster_baseline` | `ownership.yml` | the `edge_rebuild` role (`predestroy.yml`, and `replay.yml`'s tenant 1 pass) |
+| `cluster_baseline` | `opening_checks.yml` | the `edge_rebuild` role (`predestroy.yml`, and `preconditions.yml` before a replay) |
+| `cluster_baseline` | `other_hosts_keys.yml` | step 2, through `opening_checks.yml` (so the `edge_rebuild` role too), `edge_license_complete.yml` (each edge's license play), and `replication_pair`'s `restore.yml` |
+| `cluster_baseline` | `consents.yml` | `edge_license_complete.yml`, which runs it first in each edge's license play |
+| `cluster_baseline` | `stored_consents.yml` | The start check of every entry point that has run-level consents: the `consents.yml` of `cluster_baseline` and of `edge_rebuild`, the `edge_cache_resize` and `replication_failover` roles, and, with `include_role`, `capture.yml`, `clone_edge.yml` and `replication_restore.yml` |
+| `cluster_baseline` | `replication_states.yml` | step 2, through `opening_checks.yml`, and step 21 (both entry points), `edge_license_complete.yml` (the start of each edge's license play), `replication_pair`'s `restore.yml`, the `replication_failover` role, `upgrade.yml` (before its plan), the `cluster_upgrade` role (before its first call), the `edge_rebuild` role (`predestroy.yml` and `preconditions.yml`) |
+| `cluster_baseline` | `ownership.yml` | the `edge_rebuild` role (`replay.yml`'s tenant 1 pass) |
 | `cluster_baseline` | `tenants.yml` | the `edge_rebuild` role (`replay.yml`'s tenant 1 pass) |
+| `cluster_upgrade` | `keys.yml` | `upgrade.yml` (right after its state check), and the role's own `main.yml` |
+| `cluster_upgrade` | `removed.yml` | `upgrade.yml` (its first task after the three address checks), and the role's own `main.yml` (its first task) |
+| `edge_rebuild` | `consents.yml` | the `edge_cache_resize` role, at its start, when the run allows a rebuild |
+| `edge_rebuild` | `later_runs.yml` | `preconditions.yml` before a replay, and the `edge_cache_resize` role, at its start, when the run allows a rebuild |
 | `replication_pair` | `restore.yml` | `replication_restore.yml`, `edge_license_complete.yml` |
 | `replication_pair` | `restore_targets.yml`, `restore_claims.yml` | `edge_license_complete.yml` |
 
-`connections.yml` takes `cluster_baseline_connection_hosts`, the list of inventory hosts whose connection options it
-records in `cluster_baseline_connections` ([Facts the roles set](#facts-the-roles-set)). It reads each host's
-`qumulo_api_host`, which the host must define, and its other `qumulo_api_*`, `qumulo_validate_certs`,
-`qumulo_ca_path` and `qumulo_cluster_uuid`.
-
-`portal_pair` and `replication_pair` take role arguments, `portal_pair_*` and `replication_pair_*`, and no `qumulo_*`
-inventory variable.
+`portal_pair` takes role arguments, `portal_pair_*`, among them the inventory hosts of its two clusters, and reads
+those hosts' `qumulo_*` connection variables and `qumulo_cluster_uuid`.
+`replication_pair` takes role arguments, `replication_pair_*`, among them the inventory hosts of its two clusters, and
+no `qumulo_*` inventory variable as an argument.
 `cluster_baseline` and `edge_rebuild` build their arguments from `qumulo_portal`, `qumulo_portal_hosts` and
 `qumulo_replication_relationships`, and from the target host's variables.
-`replication_pair`'s `main` entry point also reads the `qumulo_replication_address` and `qumulo_capacity` of the source
-host named in `replication_pair_source_host`, that host's `edge_rebuild_artifact_dir`, and that host's membership in
-`qumulo_edges`.
+`replication_pair`'s `main` entry point also reads the connection variables of the hosts named in
+`replication_pair_source_host` and `replication_pair_target_host`, the target host's `qumulo_replication_port` and, for
+a target host in `qumulo_edges`, its `qumulo_capacity`.
+It reads the `qumulo_replication_address` and `qumulo_capacity` of the source host, that host's
+`edge_rebuild_artifact_dir`, its `replication_pair_artifact_dir`, and its membership in `qumulo_edges`.
+It reads the host's report claim under both directories, and writes its stamp under `edge_rebuild_artifact_dir`.
 The `replication_failover` role takes role arguments, `replication_failover_*`, and reads the source host's
-`qumulo_cluster_uuid`, `qumulo_previous_cluster_uuids`, `qumulo_replication_relationships`, `qumulo_replication_address`
-and `qumulo_replication_port`, and each target host's `qumulo_cluster_uuid`, `qumulo_replication_address` and
-`qumulo_replication_port`.
-It also looks for a restore record in `<replication_failover_artifact_dir>/<source host>/restore/`, and writes nothing
-there.
+`qumulo_api_host`, `qumulo_cluster_uuid`, `qumulo_previous_cluster_uuids`, `qumulo_replication_relationships`,
+`qumulo_replication_address`, `qumulo_replication_port`, `replication_pair_artifact_dir` and `edge_rebuild_artifact_dir`,
+and each target host's `qumulo_api_host`, `qumulo_cluster_uuid`, `qumulo_replication_address` and
+`qumulo_replication_port`. Its tasks connect to each of those hosts with `cluster`, which reads the host's other
+connection variables as [The `cluster` option](variables.md#the-cluster-option) says.
+It also looks for a restore record in `<dir>/<source host>/restore/` for each `<dir>` that
+[Failover refusals before the first write](#failover-refusals-before-the-first-write) names, and writes nothing there.
 The `restore` entry point reads the edge's own `qumulo_cluster_uuid`, `qumulo_previous_cluster_uuids`,
 `qumulo_directories`, `qumulo_replication_relationships` and `qumulo_capacity`, its `qumulo_replication_address` and
 `qumulo_replication_port`, its membership in `qumulo_edges`, `qumulo_replication_restore` and
 `qumulo_replication_release`.
-It reads the `qumulo_replication_address` and `qumulo_replication_port` of each target host, and the
-`qumulo_cluster_uuid` of every inventory host.
+It reads the connection variables of the edge and of each target host, the `qumulo_replication_address` and
+`qumulo_replication_port` of each target host, and the `qumulo_cluster_uuid` of every inventory host.
+
+The consents of `portal_pair`, `edge_rebuild`, `edge_cache_resize` and `replication_failover` are run-level variables,
+and the declaration `qumulo_rebuild` is one too. Each role sets them in its own vars, so an inventory value has no
+effect, and `edge_rebuild`, `edge_cache_resize` and `replication_failover` refuse a run whose inventory gives one, at
+their start ([Run-level variables](variables.md#run-level-variables)).
 
 ### Facts the roles set
 
 | Role | Fact | Holds |
 |---|---|---|
-| `cluster_baseline` | `cluster_baseline_connections` | The connection options of each host that `connections.yml` was run for, by inventory host. |
 | `cluster_baseline` | `cluster_baseline_s3_access_keys` | Each new S3 access key with the file that holds its secret, never the secret. |
 | `portal_pair` | `portal_pair_portals` | The portal as each side reports it, under `spoke` and `hub`, in the shape of `portal_info`. After a decommission both are `null`. |
 | `replication_pair` (`main`) | `replication_pair_result` | `status` of `paired`, `failover`, `deferred`, `held` or `removed`, with `hand_off` for `deferred` and `message`, `releases`, `holders`, `key` and `restore_form` for `held`. |
@@ -182,16 +196,13 @@ It reads the `qumulo_replication_address` and `qumulo_replication_port` of each 
 
 ### The tenancy steps of `cluster_baseline`
 
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
-
 The role's `tasks/tenants.yml` runs steps 3a, 3 and 3b, and `tasks/tenants_absent.yml` runs step 20a, both included from
 `tasks/main.yml`. [`tenancy_plan`](../../plugins/modules/tenancy_plan.py), which sends no request, computes what they
 send.
 
 | Step | Runs | Reads and writes |
 |---|---|---|
-| 2 | The ownership check, then, when the inventory declares `qumulo_tenants`, `qumulo_network`, `qumulo_smb_shares`, `qumulo_nfs_exports`, `qumulo_nfs_settings` or `qumulo_factory_defaults`, one read of the cluster and `tenancy_plan` | Reads the tenants (`tenant_info`), the network document (`network_info`), its status only when the cluster has two or more tenants or the run creates one, the shares (`smb_info`), the exports and the NFS settings and overrides (`nfs_info`), and `cluster_info`'s protection type when `qumulo_tenants` is declared and `qumulo_cluster_kind` is not. Refuses before any write. When step 3a will write and step 3's document differs from the cluster's, checks that document with `network_config` in check mode. Writes nothing. |
+| 2 | The opening checks (`opening_checks.yml`: the ownership check and the other checks that read only the inventory, among them step 21's check of a present relationship's target path, as its target host declares it), the lock key check, then, when the inventory declares `qumulo_tenants`, `qumulo_network`, `qumulo_smb_shares`, `qumulo_nfs_exports`, `qumulo_nfs_settings` or `qumulo_factory_defaults`, one read of the cluster and `tenancy_plan` | Reads the tenants (`tenant_info`), the network document (`network_info`), its status when the cluster has two or more tenants, the run creates one, or `qumulo_api_host_after` is another address than `qumulo_api_host`, the shares (`smb_info`), the exports and the NFS settings and overrides (`nfs_info`), and `cluster_info`'s protection type when `qumulo_tenants` is declared and `qumulo_cluster_kind` is not, and the key store (`snapshot_info`) when a policy declares a `lock_key`. Refuses before any write. When step 3a will write and step 3's document differs from the cluster's, checks that document with `network_config` in check mode. Writes nothing. |
 | 3a | `tenant`: the renames, then the services turned on, then the creates | Tenant PATCH and POST |
 | 3 | `network_config`, with the document the plan built from the tenants' `networks` and `qumulo_network` | One network PUT, each network with its tenant |
 | 3b | `tenant`: the services turned off | Tenant PATCH |
@@ -236,7 +247,7 @@ The module compares sizes with a margin, `edge_cache_resize_margin_bytes`, which
 |---|---|---|
 | `within` | C is within the margin of T. | Applies `qumulo_capacity.free_threshold` if declared. |
 | `below_floor` | C is more than the margin above T, and T is below the floor. | Fails unless `qumulo_capacity.free_threshold` is declared; applies it when it is. |
-| `rebuild` | C is more than the margin above T, and T is not below the floor. | Fails with the plan to rebuild the edge. With `edge_cache_resize_allow_rebuild: true` and `edge_rebuild_reinstall_tasks`, runs the `edge_rebuild` role with phase `all` instead, which needs that role's variables, `-e qumulo_rebuild=true` and `edge_rebuild_eula_accepted` among them. |
+| `rebuild` | C is more than the margin above T, and T is not below the floor. | Fails with the plan to rebuild the edge. With `-e edge_cache_resize_allow_rebuild=true` and `edge_rebuild_reinstall_tasks`, runs the `edge_rebuild` role with phase `all` instead, which needs that role's variables, `-e qumulo_rebuild=true` and `edge_rebuild_eula_accepted` among them. |
 | `blocked_license` | C is more than the margin below T, and L is below T. | Fails. The message names T, the cluster's UUID, `qumulo_capacity.license_document` and the `edge_license_complete` playbook. |
 | `platform_limited` | C is more than the margin below T, and R already allows T. | Writes no clamp and reports why. Applies `free_threshold` if declared. |
 | `grow` | Otherwise: C is more than the margin below T, R does not allow T yet, and L allows T. | Raises the clamp to T with `capacity_clamp`, which re-forms quorum once, then reads the file system size again. If C is still more than the margin below T, the route becomes `platform_limited` and the role reports it. Applies `free_threshold` if declared. |
@@ -279,7 +290,14 @@ The messages of the restore name the records and steps below.
 
 ### The restore's files
 
-All of them are under `<artifact dir>/<edge>/restore/`, with mode 0700 for the directory and 0600 for the files.
+The restore's own files are all under `<artifact dir>/<edge>/restore/`, with mode 0700 for the directory and 0600 for
+the files.
+For the restore, `<artifact dir>` is `replication_pair_artifact_dir`, else `edge_rebuild_artifact_dir`, else `artifacts`
+beside the inventory.
+The `edge_rebuild` role writes the rebuild report under `edge_rebuild_artifact_dir`, and the baseline writes its stamp,
+of the same shape, under `<edge_rebuild_artifact_dir>/<edge>/restore/`, beside the report.
+The restore, its second pass and the baseline read the newest report and the stamps that name it under both
+directories.
 A record and a stamp are named by the SHA-256 of the relationship's key: its source path, the target's UUID in lower
 case and its target path, each path without a trailing slash.
 The target host's name is not hashed.
@@ -289,7 +307,7 @@ Another controller, or an inventory that adds a trailing slash or renames the ta
 |---|---|
 | `<digest>.yml` | The restore record, `format: 1`: `key` (`source_path`, `target_host`, `target_cluster_uuid`, `target_path`), `r_id`, `x_id`, `x_source_cluster_uuid`, `x_source_path`, `x_snapshot_ids`, `recovery_point`, `recovery_point_snapshot_id`, `written_at`, and `reconnected: true` once step 8 has marked it. A record of another format fails the edge's run, naming the file. |
 | `done-<digest>.yml` | The restore stamp: `format`, `key`, `r_id`, `report`, `written_at`. |
-| `lock` | The controller's lock on the edge's restore. A JSON file, `format` 1, with the holder, a random token for the run, the controller's host name, boot id and PID namespace, the `ansible-playbook` process's id, its start in clock ticks and its start time, and the lease's expiry. |
+| `lock` | The controller's lock on the edge's restore. A JSON file, `format` 1, with the holder, a random token for the run, the controller's host name, boot id and PID namespace, the `ansible-playbook` process's id, its start in clock ticks and its start time, the lease's expiry, and, for a restore's lock, the directory it keeps its records under (`artifact_dir`). |
 | `lock.guard` | The file a takeover or a removal holds an exclusive `flock` on while it reads the lock again. The file is kept. A run waits at most 60 seconds for it, then refuses. |
 | `lock.tmp-<token>` | A lock being written. The take removes any older than its lease. |
 
@@ -297,8 +315,10 @@ The lock keeps a second restore, or a restore and an upgrade, of the same host f
 controller.
 A restore takes it with holder `restore`, and [an upgrade](upgrade.md#restore-locks) with holder `upgrade`.
 It belongs to the controller: two controllers can both restore one edge.
-A real run takes it before its first step and removes it however the run ends; check mode takes none, and neither does
-a run whose artifact directory is empty.
+A real run takes it before its first step, in each directory the restore or an upgrade of the edge may use, and removes it
+however the run ends; [Restore locks](upgrade.md#restore-locks) lists the directories, says when two runs share one and when a
+directory the run cannot write is skipped. Check mode judges the take, so it refuses a live lock another run holds, and predicts a skip and a
+failure to write, and writes none. A run with no artifact directory at all takes none.
 The lease is the longest the restore of the picked relationships can take: the number of picked relationships times
 (`replication_pair_wait_timeout` + `replication_restore_reverse_timeout` + `replication_restore_reconnect_timeout` + 600)
 seconds, plus `replication_restore_wait_timeout`.
@@ -307,7 +327,7 @@ Another run's lock is taken over, with a warning, when its process is gone, if i
 host name, boot id and PID namespace), or once its lease has run out, if it was taken on another controller or on one without `/proc`.
 A lock whose process is alive on this controller is never taken over.
 Any other lock refuses, naming its holder, its process, its controller and the end of its lease.
-A run that is killed leaves its lock.
+A run that is killed leaves its lock, one file under each directory it locked.
 [Troubleshooting](troubleshooting.md#restore-locks) lists the lock's messages.
 
 ### Steps
@@ -366,7 +386,8 @@ The restore refuses a relationship, before step 1 and before any write, with a m
 - X is not both ESTABLISHED and read-only, an ENDED record lies at the target path beside X, or X has no recovery point;
 - the edge's source directory holds a file;
 - the edge's or the target's `qumulo_replication_address` is missing or not an IP literal;
-- `edge_rebuild_artifact_dir` is empty, or the restore directory cannot be written;
+- the restore's artifact directory, `replication_pair_artifact_dir`, else `edge_rebuild_artifact_dir`, else `artifacts` beside
+  the inventory file, is empty, or the restore directory cannot be written;
 - the edge is in `qumulo_edges`, expects a license (`qumulo_capacity.license` other than `none`) and holds no active
   license;
 - the edge declares a `qumulo_capacity.clamp` that differs from the stored clamp, or the clamp plan fails;
@@ -377,8 +398,13 @@ The restore refuses a relationship, before step 1 and before any write, with a m
 - the check of the create on the target or of the authorize on the edge refuses.
 
 Step 1's refusals are per relationship, with outcome `refused`, on both entry points.
+On both entry points the restore first fails the edge, before any relationship and before any call to a cluster, when an
+entry of the edge's `qumulo_replication_relationships`, or of the `qumulo_directories` of the edge or of a target of one
+of its relationships that is not `absent`, has a `state` other than `present` or `absent`, or is not a mapping
+([Inventory variables](variables.md#areas) gives the messages).
 `replication_restore.yml` (entry point `playbook`) also refuses the whole run, before any relationship, for a release in
-the run, an edge with no `qumulo_previous_cluster_uuids`, a name in `qumulo_replication_restore` that is not
+the run (its play's vars hold the release null, so only `-e` gives one, and a release the inventory gives is refused
+at the start), an edge with no `qumulo_previous_cluster_uuids`, a name in `qumulo_replication_restore` that is not
 `<target host>:<target path>` or matches no `present` relationship, and nested source paths among the relationships to
 restore whose X exists.
 On the second pass (entry point `second_pass`), nested relationships are each `refused`, and a name that matches nothing
@@ -461,6 +487,8 @@ A state an action does not start from is refused, naming the action that does.
 ### Failover steps
 
 A verb step runs the polls beside it after the verb, each read every 5 seconds within `replication_failover_wait_timeout`.
+A poll polls past and ends on failed reads by [What a wait polls past](../explanation/authentication.md#what-a-wait-polls-past);
+the message that ends the wait says which, as [Troubleshooting](troubleshooting.md#failing-over) lists.
 Each step is the plan's answer for the records at that moment, so a step already done is dropped.
 
 | Step | Runs on | What it does | Polls until |
@@ -517,13 +545,16 @@ The role refuses:
   or ENDED beside a target record that reads ESTABLISHED, and a state the action does not start from;
 - a `resync` or `failback` when the source did not answer (read once in the run, then every relationship is refused) or
   holds no record of the relationship;
-- a `resync` or `failback` of a relationship whose restore record is in
-  `<replication_failover_artifact_dir>/<source host>/restore/`, which `playbooks/replication_restore.yml` finishes; a
-  `failover` notes the record and goes on;
+- a `resync` or `failback` of a relationship a restore is under way on, which `playbooks/replication_restore.yml`
+  finishes: its record is in `<dir>/<source host>/restore/` for any of `replication_failover_artifact_dir`,
+  `replication_pair_artifact_dir`, `edge_rebuild_artifact_dir` and `artifacts` beside the inventory (a null or empty one
+  is skipped), and the refusal names each directory that holds one; a `failover` notes the record and goes on;
 - a make-writable on a target with no recovery point, and a failover for a job running on a source that answers, unless
   `replication_failover_allow_partial_job` lifts it;
 - a reverse toward an address that is not an IP literal, and a reverse into a tenant that has `replication_enabled` off
   ([The replication address](troubleshooting.md#the-replication-address));
+- an entry of the source host's `qumulo_replication_relationships` with a `state` other than `present` or `absent`, or
+  that is not a mapping ([Inventory variables](variables.md#areas) gives the messages);
 - a real run with a step left and no `replication_failover_allow_data_loss`.
 
 ### Failover outcomes

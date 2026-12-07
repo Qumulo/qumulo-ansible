@@ -115,33 +115,37 @@ def read_yaml(path):
         return None
 
 
-def report_claims(host_dir):
-    """{report, claimed, stamped}: the newest rebuild-*.yml in host_dir by name, as roles/edge_rebuild/tasks/previous.yml
-    picks it, the normalized keys of its held: list that no stamp naming that report retires, and the key hashes of every
-    stamp that names it, which shows a relationship restored or paired since that rebuild.
+def report_claims(host_dirs):
+    """{report, claimed, stamped}: the newest rebuild-*.yml by name in host_dirs, a host's directory or a list of them,
+    as roles/edge_rebuild/tasks/previous.yml picks it, read from the first directory that holds that name; the normalized
+    keys of its held: list that no stamp naming that report retires; and the key hashes of every stamp that names it,
+    which shows a relationship restored or paired since that rebuild. A stamp in any of the directories counts.
+
+    The edge_rebuild role writes the report, and the baseline its stamp, under edge_rebuild_artifact_dir, while the
+    restore writes its own stamps under replication_pair_artifact_dir, so the restore reads both.
 
     A report with no held: list, as one written before the restore existed, claims nothing, and so does no report, a report that cannot
-    be read as YAML, or a held: entry without a key of the restore record's shape. A host_dir that cannot be listed
-    raises OSError.
+    be read as YAML, or a held: entry without a key of the restore record's shape. A directory that cannot be listed
+    raises OSError, naming it. None, like an empty string or list, claims nothing.
     """
-    listed = os.listdir(host_dir) if host_dir and os.path.isdir(host_dir) else []
-    reports = sorted(name for name in listed if name.startswith(REPORT_PREFIX) and name.endswith(REPORT_SUFFIX))
-    if not reports:
+    host_dirs = [d for d in ([host_dirs] if isinstance(host_dirs, str) else host_dirs or []) if d]
+    holding = {}
+    for host_dir in host_dirs:
+        for name in os.listdir(host_dir) if os.path.isdir(host_dir) else []:
+            if name.startswith(REPORT_PREFIX) and name.endswith(REPORT_SUFFIX):
+                holding.setdefault(name, host_dir)
+    if not holding:
         return {"report": None, "claimed": [], "stamped": []}
-    newest = reports[-1]
-    report = read_yaml(os.path.join(host_dir, newest))
+    newest = max(holding)
+    report = read_yaml(os.path.join(holding[newest], newest))
     held = (report.get("held") if isinstance(report, dict) else None) or []
-    directory = os.path.join(host_dir, RESTORE)
-    claimed = []
-    for entry in held if isinstance(held, list) else []:
-        key = _held_key(entry)
-        if key is None:
-            continue
-        if not _names_report(read_yaml(stamp_path(directory, key)), newest):
-            claimed.append(key)
-    stamps = sorted(name for name in (os.listdir(directory) if os.path.isdir(directory) else []) if STAMP.fullmatch(name))
-    stamped = [STAMP.fullmatch(name)[1] for name in stamps if _names_report(read_yaml(os.path.join(directory, name)), newest)]
-    return {"report": newest, "claimed": claimed, "stamped": stamped}
+    stamped = set()
+    for directory in dict.fromkeys(os.path.join(host_dir, RESTORE) for host_dir in host_dirs):
+        for name in os.listdir(directory) if os.path.isdir(directory) else []:
+            if STAMP.fullmatch(name) and _names_report(read_yaml(os.path.join(directory, name)), newest):
+                stamped.add(STAMP.fullmatch(name)[1])
+    claimed = [key for key in map(_held_key, held if isinstance(held, list) else []) if key is not None and key_hash(key) not in stamped]
+    return {"report": newest, "claimed": claimed, "stamped": sorted(stamped)}
 
 
 def _names_report(written, report):

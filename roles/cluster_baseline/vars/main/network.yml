@@ -1,0 +1,24 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The network variables of step 2's plan and step 3: the parts of the network document the role writes and the address
+# after the network step. roles/edge_rebuild's predestroy loads this file, after it runs
+# tasks/ownership.yml, for the parts of the network document the replay writes.
+
+# The parts of the network document the role writes. Step 2's plan, its check of step 3's document and step 3 itself
+# take the same list, so they agree. reject keeps the list's order, which difference does not.
+cluster_baseline_owned_parts: >-
+  {{ ['interfaces', 'networks', 'floating_ips']
+     | reject('in', ['floating_ips'] if not qumulo_take_over_from_terraform | default(false) | bool
+                    and 'network.floating_ips' in cluster_baseline_owned else []) | list }}
+
+# network_config's take_over_from_terraform, which it reads only with managed_by terraform_provider and then needs
+# whenever floating_ips is owned. cluster_baseline_owned_parts holds floating_ips once the owned list leaves them out
+# or qumulo_take_over_from_terraform is set, and either way they are the role's.
+cluster_baseline_take_over_floating: >-
+  {{ qumulo_managed_by | default('none') == 'terraform_provider' and 'floating_ips' in cluster_baseline_owned_parts }}
+
+# qumulo_api_host_after as step 2 and the network step take it, "" when unset or null; each reader leaves it out then.
+# edge_rebuild's tenant 1 pass sets this variable to null, not qumulo_api_host_after itself, which an extra var would
+# outrank, and a null reads as unset too.
+cluster_baseline_api_host_after: "{{ qumulo_api_host_after | default('', true) }}"

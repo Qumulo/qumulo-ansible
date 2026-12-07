@@ -206,8 +206,6 @@ notes:
     portal spoke, GET /v1/portal/spokes/eviction-settings; for O(replication_address), GET /v1/multitenancy/tenants/,
     which needs PRIVILEGE_TENANT_READ, and, with two or more tenants, GET /v3/network, which needs
     PRIVILEGE_NETWORK_READ."
-  - O(replication_address) is checked through the multitenancy REST API, which Qumulo marks as preview; a later Qumulo
-    Core release may change it.
   - Idempotency gaps G-REPL-ONESHOT and G-REPL-OVERWRITE apply. A rebuilt source's old record holds the replica until
     a release (G-REPL-PEER). The source tells the target of a delete only once, so a removal deletes on the source and
     then here (G-REPL-NOTIFY). A deleted record leaves its recovery-point snapshot, owned by nothing, which the result
@@ -219,8 +217,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Preview the authorize before the source creates the relationship
   # Run against the target cluster. directory_pending counts a target directory that an earlier task creates.
   qumulo.cluster.replication_target:

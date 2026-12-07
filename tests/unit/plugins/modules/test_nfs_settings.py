@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from urllib.error import URLError
+
 import pytest
 from ansible_collections.qumulo.cluster.plugins.modules import nfs_settings
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID, NO_HEADER
@@ -11,6 +13,7 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qum
 CONNECTION = {"api_host": "qumulo.example.com", "api_password": "secret", "expected_cluster_uuid": CLUSTER_ID}
 SETTINGS = "/v2/nfs/settings"
 EXPORTS = "/v3/nfs/exports/"
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
 STORED = {"v4_enabled": False, "krb5_enabled": True, "krb5p_enabled": True, "krb5i_enabled": True, "auth_sys_enabled": True, "idmap_domain": None}
 OPTIONS = {"v4_enabled": False, "krb5_enabled": True, "krb5i_enabled": True, "krb5p_enabled": True, "auth_sys_enabled": True, "idmap_domain": ""}
 
@@ -61,6 +64,20 @@ def test_empty_idmap_domain_clears_it(fake_api, run_module):
 
     assert result["changed"] is True
     assert result["nfs_settings"]["idmap_domain"] == ""
+
+
+def test_a_lost_write_is_reconciled_when_another_client_changed_an_undeclared_field(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=STORED)
+    fake.expect("PATCH", SETTINGS, body={"auth_sys_enabled": False}, raises=LOST)
+    fake.expect("GET", SETTINGS, response={**STORED, "auth_sys_enabled": False, "krb5_enabled": False})
+
+    result = run(run_module, auth_sys_enabled=False)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (True, ["write reconciled after a lost connection"])
+    assert result["nfs_settings"]["krb5_enabled"] is False
+    assert len(writes(fake)) == 1
 
 
 @pytest.mark.parametrize("check_mode", [False, True], ids=["apply", "check_mode"])
@@ -177,6 +194,22 @@ def test_inherit_checks_the_tenants_exports_when_the_global_settings_turn_v4_on(
     assert result["msg"].endswith("remove or move one of them before inherit, which turns NFSv4.1 on from the global settings")
 
 
+def test_inherit_when_another_client_deleted_the_tenant_since_the_read_is_unchanged(fake_api, run_module):
+    """The cluster deletes a tenant's overrides with it; the tenant list read at the start of the task still names it."""
+    fake = fake_api()
+    fake.serve(TENANTS, TENANT_LIST)
+    fake.expect("GET", OVERRIDE, response=STORED, etag='"o1"')
+    fake.expect("GET", SETTINGS, response=STORED)
+    fake.expect("DELETE", OVERRIDE, if_match='"o1"', status=404, response={"error_class": "tenant_does_not_exist_error", "description": "no tenant 2"})
+    fake.expect("GET", TENANTS, response={"entries": TENANT_LIST["entries"][:1]})
+
+    result = run(run_module, tenant="eng", state="inherit")
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["nfs_settings"]) == (False, {})
+    assert result["notes"] == ["another client deleted the NFS override of tenant 'eng' after this task read it"]
+
+
 def test_present_creates_the_override_by_put_of_every_field_from_the_global_settings(fake_api, run_module):
     """QUIRK-115: the PUT would take the factory default for each field it left out, not the global setting."""
     fake = fake_api()
@@ -194,3 +227,120 @@ def test_present_creates_the_override_by_put_of_every_field_from_the_global_sett
     put = next(e for e in fake.log if e.method == "PUT")
     assert set(put.body) == set(STORED)
     assert (put.body["krb5_enabled"], put.body["auth_sys_enabled"]) == (False, False)
+
+
+def test_a_412_on_a_tenants_override_resends_only_the_declared_field_with_the_rereads_if_match(fake_api, run_module):
+    """Another client turned krb5 off in the override between the read and the PATCH; that change stands."""
+    raced = {**STORED, "krb5_enabled": False}
+    fake = fake_api()
+    fake.serve(TENANTS, TENANT_LIST)
+    fake.expect("GET", OVERRIDE, response=STORED, etag='"o1"')
+    fake.expect("PATCH", OVERRIDE, body={"auth_sys_enabled": False}, if_match='"o1"', status=412, response={"error_class": "db_revision_mismatch_error"})
+    fake.expect("GET", OVERRIDE, response=raced, etag='"o2"')
+    fake.expect("PATCH", OVERRIDE, body={"auth_sys_enabled": False}, if_match='"o2"', response={**raced, "auth_sys_enabled": False})
+    fake.expect("GET", OVERRIDE, response={**raced, "auth_sys_enabled": False}, etag='"o3"')
+
+    result = run(run_module, tenant="eng", auth_sys_enabled=False)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["nfs_settings"]["krb5_enabled"] is False
+
+
+def test_a_new_override_whose_read_back_differs_from_the_global_settings_fails(fake_api, run_module):
+    """A create sends every field, so the read-back is held to every field, not only to the declared one (QUIRK-115)."""
+    fake = fake_api()
+    fake.serve(TENANTS, TENANT_LIST)
+    fake.expect("GET", OVERRIDE, status=404, response={"error_class": "api_nfs_tenant_settings_do_not_exist_error", "description": "test"})
+    fake.expect("GET", SETTINGS, response=STORED)
+    fake.expect("PUT", OVERRIDE, if_match=NO_HEADER)
+    fake.expect("GET", OVERRIDE, response={**STORED, "auth_sys_enabled": False, "krb5_enabled": False}, etag='"o1"')
+
+    result = run(run_module, tenant="eng", auth_sys_enabled=False)
+
+    assert result["failed"] is True
+    assert result["msg"] == "the NFS override of tenant 'eng' did not converge on krb5_enabled"
+
+
+def test_a_lost_create_of_an_override_is_held_to_every_field_on_reading_back(fake_api, run_module):
+    """The create may have reached the cluster with every field, so the reconcile checks every field, not only the declared one."""
+    fake = fake_api()
+    fake.serve(TENANTS, TENANT_LIST)
+    fake.expect("GET", OVERRIDE, status=404, response={"error_class": "api_nfs_tenant_settings_do_not_exist_error", "description": "test"})
+    fake.expect("GET", SETTINGS, response=STORED)
+    fake.expect("PUT", OVERRIDE, if_match=NO_HEADER, raises=LOST)
+    fake.expect("GET", OVERRIDE, response={**STORED, "auth_sys_enabled": False, "krb5_enabled": False}, etag='"o1"')
+
+    result = run(run_module, tenant="eng", auth_sys_enabled=False)
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith("reading back did not confirm it: the NFS override of tenant 'eng' did not converge on krb5_enabled")
+
+
+# A 412 on the inherit's DELETE reads the override again, checks it again, and deletes again (#489).
+MISSING = {"error_class": "api_nfs_tenant_settings_do_not_exist_error", "description": "no override"}
+REVISION = {"error_class": "db_revision_mismatch_error"}
+
+
+def expect_inherit_412(fake, stored=None, global_settings=None):
+    fake.serve(TENANTS, TENANT_LIST)
+    fake.expect("GET", OVERRIDE, response=stored or STORED, etag='"o1"')
+    fake.expect("GET", SETTINGS, response=global_settings or STORED)
+    fake.expect("DELETE", OVERRIDE, if_match='"o1"', status=412, response=REVISION)
+
+
+def test_a_412_on_the_inherit_reads_the_override_again_and_deletes_it_with_the_rereads_if_match(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_inherit_412(fake)
+    fake.expect("GET", OVERRIDE, response={**STORED, "krb5_enabled": False}, etag='"o2"')
+    fake.expect("GET", SETTINGS, response=STORED)  # the global settings, read again for the re-read's check (#629)
+    fake.expect("DELETE", OVERRIDE, if_match='"o2"')
+
+    result = run(run_module, diff=True, tenant="eng", state="inherit")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"]["before"]["krb5_enabled"] is False
+
+
+def test_a_412_on_the_inherit_whose_reread_turns_v4_off_checks_the_tenants_exports_again(fake_api, run_module, fake_clock):
+    """QUIRK-114: the first read kept v4 on, so no nesting check ran; the re-read has it off, under global settings with it on."""
+    fake = fake_api()
+    expect_inherit_412(fake, stored={**STORED, "v4_enabled": True}, global_settings={**STORED, "v4_enabled": True})
+    fake.expect("GET", OVERRIDE, response={**STORED, "v4_enabled": False}, etag='"o2"')
+    fake.expect("GET", SETTINGS, response={**STORED, "v4_enabled": True})
+    fake.expect("GET", EXPORTS, response=NESTED_IN_ENG)
+
+    result = run(run_module, tenant="eng", state="inherit")
+
+    assert result["failed"] is True
+    assert result["msg"].endswith("remove or move one of them before inherit, which turns NFSv4.1 on from the global settings")
+    assert len([e for e in fake.log if e.method == "DELETE"]) == 1
+
+
+def test_a_412_on_the_inherit_judges_the_reread_against_the_global_settings_read_again(fake_api, run_module, fake_clock):
+    """#629: another client turned NFSv4.1 on in the global settings, which does not move the override's ETag; the
+    first check passed with it off, and the retry's check reads it again and finds the tenant's exports nested."""
+    fake = fake_api()
+    expect_inherit_412(fake)
+    fake.expect("GET", OVERRIDE, response=STORED, etag='"o2"')
+    fake.expect("GET", SETTINGS, response={**STORED, "v4_enabled": True})
+    fake.expect("GET", EXPORTS, response=NESTED_IN_ENG)
+
+    result = run(run_module, tenant="eng", state="inherit")
+
+    assert result["failed"] is True
+    assert result["msg"].endswith("remove or move one of them before inherit, which turns NFSv4.1 on from the global settings")
+    assert len([e for e in fake.log if e.method == "DELETE"]) == 1
+
+
+def test_a_412_on_the_inherit_whose_reread_finds_the_override_gone_is_satisfied(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_inherit_412(fake)
+    fake.expect("GET", OVERRIDE, status=404, response=MISSING)
+    fake.expect("GET", OVERRIDE, status=404, response=MISSING)  # the lookup through the tenant's name finds none either
+
+    result = run(run_module, tenant="eng", state="inherit")
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (False, ["another client deleted the NFS override of tenant 'eng' after this task read it"])

@@ -21,18 +21,18 @@
         apply:
           check_mode: true
       vars:
-        replication_pair_source: "{{ replication_pair_connections[inventory_hostname] }}"
-        replication_pair_target: "{{ replication_pair_connections[replication_pair_restore_target_host] }}"
-        replication_pair_relationship: "{{ replication_pair_restore_declared }}"
+        replication_pair_source_host: "{{ inventory_hostname }}"
+        # Without the entry's target_gone, strict_capacity and previous_target_cluster_uuids, the check pass judges the
+        # relationship by the role's variables alone: those two unset, and so false, unless the inventory sets them, and
+        # the target host's previous UUIDs.
+        replication_pair_relationship: >-
+          {{ replication_pair_restore_declared | dict2items
+             | rejectattr('key', 'in', ['target_gone', 'strict_capacity', 'previous_target_cluster_uuids']) | items2dict }}
         replication_pair_target_host: "{{ replication_pair_restore_target_host }}"
-        replication_pair_target_address: "{{ hostvars[replication_pair_restore_target_host].qumulo_replication_address | default('') }}"
-        replication_pair_target_port: "{{ hostvars[replication_pair_restore_target_host].qumulo_replication_port | default(3712) | int }}"
-        replication_pair_target_directories: "{{ hostvars[replication_pair_restore_target_host].qumulo_directories | default([]) }}"
-        replication_pair_target_capacity: >-
-          {{ hostvars[replication_pair_restore_target_host].qumulo_capacity | default(none)
-             if replication_pair_restore_target_host in groups['qumulo_edges'] | default([]) else none }}
-        replication_pair_previous_target_uuids: "{{ hostvars[replication_pair_restore_target_host].qumulo_previous_cluster_uuids | default([]) }}"
-        replication_pair_previous_source_uuids: "{{ qumulo_previous_cluster_uuids | default([]) }}"
+        replication_pair_target_address: "{{ hostvars[replication_pair_restore_target_host].qumulo_replication_address | default('', true) }}"
+        replication_pair_target_directories: "{{ hostvars[replication_pair_restore_target_host].qumulo_directories | default([], true) }}"
+        replication_pair_previous_target_uuids: "{{ hostvars[replication_pair_restore_target_host].qumulo_previous_cluster_uuids | default([], true) }}"
+        replication_pair_previous_source_uuids: "{{ qumulo_previous_cluster_uuids | default([], true) }}"
         replication_pair_inventory_cluster_uuids: "{{ replication_pair_restore_uuids.values() | list }}"
         replication_pair_on_held: report
         replication_pair_check_pass: true

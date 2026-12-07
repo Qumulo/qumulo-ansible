@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from urllib.error import URLError
+
 import pytest
 from ansible_collections.qumulo.cluster.plugins.modules import nfs_export
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
@@ -26,6 +28,7 @@ def fake_api(fake_api):
 
 CONNECTION = {"api_host": "qumulo.example.com", "api_password": "secret", "expected_cluster_uuid": CLUSTER_ID}
 EXPORTS = "/v3/nfs/exports/"
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
 ROOT_SQUASH = {"user_mapping": "NFS_MAP_ROOT", "map_to_user": {"id_type": "LOCAL_USER", "id_value": "guest"}}
 
 
@@ -511,3 +514,257 @@ def test_a_tenant_id_alone_that_no_tenant_holds_is_refused_before_the_export_is_
 
     assert result["msg"] == "tenant_id 7 is no tenant on the cluster; name its tenant with tenant"
     assert [e for e in fake.log if e.path == EXPORTS] == []
+
+
+def test_the_read_back_ignores_another_writers_change_to_an_option_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', response=export(description="Project data"))
+    expect_found(fake, export(description="Project data", fields_to_present_as_32_bit=["FILE_IDS"]), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["nfs_export"]["fields_to_present_as_32_bit"] == ["FILE_IDS"]
+
+
+def test_a_lost_write_is_reconciled_when_another_writer_changed_an_option_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', raises=LOST)
+    expect_found(fake, export(description="Project data", fields_to_present_as_32_bit=["FILE_IDS"]), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert result["nfs_export"]["fields_to_present_as_32_bit"] == ["FILE_IDS"]
+
+
+def test_a_lost_write_that_did_not_apply_fails_as_maybe_applied_on_the_description_alone(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', raises=LOST)
+    expect_found(fake, export(fields_to_present_as_32_bit=["FILE_IDS"]), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on description")
+
+
+def test_the_read_back_holds_an_fs_path_the_task_sets_though_this_run_did_not_write_it(fake_api, run_module):
+    """fs_path matched at the first read, so only the description was written; another client's later change still fails."""
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', response=export(description="Project data"))
+    expect_found(fake, export(description="Project data", fs_path="/data/other"), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["changed"] is True
+    assert result["msg"].endswith("did not converge on fs_path")
+
+
+# A 412 on the PATCH reads the export again and builds the write on that read (#489).
+PRECONDITION_FAILED = {"error_class": "http_precondition_failed_error", "description": "test"}
+EXPORT_GONE = {"error_class": "nfs_export_doesnt_exist_error", "description": "no such export"}
+ORPHANED = [restriction(user_mapping="NFS_MAP_ALL", map_to_user={"id_type": "LOCAL_USER", "id_value": ""})]
+
+
+def test_a_412_reads_again_and_keeps_another_writers_change_to_an_option_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", response=export(fields_to_present_as_32_bit=["FILE_IDS"]), etag='"5"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"5"', response=export())
+    expect_found(fake, export(description="Project data", fields_to_present_as_32_bit=["FILE_IDS"]), etag='"6"')
+
+    result = run(run_module, diff=True, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["nfs_export"]["fields_to_present_as_32_bit"] == ["FILE_IDS"]
+    assert result["diff"]["before"]["fields_to_present_as_32_bit"] == ["FILE_IDS"]
+
+
+def test_a_412_whose_reread_already_holds_the_change_writes_nothing_more(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", response=export(description="Project data"), etag='"5"')
+    expect_found(fake, export(description="Project data"), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_every_attempt_fails_with_the_412_and_no_change(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    for etag in ('"5"', '"6"'):
+        fake.expect("GET", f"{EXPORTS}2", response=export(), etag=etag)
+        fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match=etag, status=412, response=PRECONDITION_FAILED)
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert (result["status"], result["error_class"]) == (412, "http_precondition_failed_error")
+    assert not result.get("changed")
+    assert len(writes(fake)) == 3
+
+
+def test_a_412_whose_reread_finds_the_export_deleted_fails_as_deleted(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", status=404, response=EXPORT_GONE)
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "NFS export '/projects' was deleted by another client after this task read it, so the task's write to it was not applied; "
+        "re-run the task (HTTP 404 nfs_export_doesnt_exist_error: no such export)"
+    )
+    assert not result.get("changed")
+
+
+def test_a_412_whose_reread_shows_the_export_at_another_path_writes_nothing(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", response=export(path="/archive"), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "NFS export '/projects' was moved to export path '/archive' by another client after this task read it, so the task's "
+        "write to it was not applied; re-run the task"
+    )
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_whose_reread_shows_the_export_in_another_tenant_writes_nothing(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export("3", tenant_id=2), etag='"4"', others=[export("2", tenant_id=1)])
+    fake.expect("PATCH", f"{EXPORTS}3", body={"description": "Project data"}, if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}3", response=export("3", tenant_id=1), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data", tenant="eng")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("NFS export '/projects' was moved to another tenant by another client after this task read it")
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_whose_reread_maps_users_to_a_deleted_user_refuses_as_the_first_read_would(fake_api, run_module):
+    """G-MAPTO: the cluster refuses every change but new restrictions, so the retry refuses before it writes."""
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", response=export(restrictions=ORPHANED), etag='"5"')
+
+    result = run(run_module, export_path="/projects", description="Project data")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("NFS export '/projects': restriction 1 maps users to a local user that no longer exists")
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_whose_reread_shows_the_export_in_another_tenant_writes_nothing_though_the_task_names_none(fake_api, run_module):
+    """A PATCH can move an export between tenants; the export the task found is no longer where it found it."""
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("PATCH", f"{EXPORTS}2", body={"description": "Project data"}, if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", response=export(tenant_id=2), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("NFS export '/projects' was moved to another tenant by another client after this task read it")
+    assert len(writes(fake)) == 1
+
+
+def test_an_export_moved_to_another_tenant_between_the_list_and_its_read_is_not_written(fake_api, run_module):
+    """The list shows the export in the task's tenant, and the read by id, made after it, in another."""
+    fake = fake_api()
+    fake.expect("GET", EXPORTS, response={"entries": [export("2", tenant_id=1), export("3", tenant_id=2)]})
+    fake.expect("GET", f"{EXPORTS}3", response=export("3", tenant_id=1), etag='"4"')
+
+    result = run(run_module, **DESIRED, description="Project data", tenant="eng")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("NFS export '/projects' was moved to another tenant by another client after this task read it")
+    assert writes(fake) == []
+
+
+# A 412 on the DELETE reads the export again by id, checks it is still the task's, and deletes again (#489).
+
+
+def test_a_412_on_the_delete_reads_again_and_deletes_an_export_another_client_changed(fake_api, run_module):
+    """A change no check looks at does not stop the delete: the task said absent."""
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("DELETE", f"{EXPORTS}2", if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", response=export(description="changed elsewhere"), etag='"5"')
+    fake.expect("DELETE", f"{EXPORTS}2", if_match='"5"')
+
+    result = run(run_module, diff=True, export_path="/projects", state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"]["before"]["description"] == "changed elsewhere"
+
+
+@pytest.mark.parametrize(
+    ("reread", "change"),
+    [(export(path="/archive"), "was moved to export path '/archive'"), (export(tenant_id=2), "was moved to another tenant")],
+    ids=["path", "tenant"],
+)
+def test_a_412_on_the_delete_whose_reread_is_no_longer_the_tasks_export_deletes_nothing(fake_api, run_module, reread, change):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("DELETE", f"{EXPORTS}2", if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", response=reread, etag='"5"')
+
+    result = run(run_module, export_path="/projects", state="absent")
+
+    assert result["failed"] is True
+    assert result["msg"] == f"NFS export '/projects' {change} by another client after this task read it, so the task's delete was not applied; re-run the task"
+    assert not result.get("changed")
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_delete_whose_reread_finds_the_export_gone_is_satisfied(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, export(), etag='"4"')
+    fake.expect("DELETE", f"{EXPORTS}2", if_match='"4"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{EXPORTS}2", status=404, response=EXPORT_GONE)
+    fake.expect("GET", EXPORTS, response={"entries": []})  # the lookup by path finds no export there either
+
+    result = run(run_module, export_path="/projects", state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["notes"] == ["another client deleted NFS export '/projects' after this task read it"]
+
+
+def test_an_export_moved_to_another_tenant_between_the_list_and_its_read_is_not_deleted(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", EXPORTS, response={"entries": [export("2", tenant_id=1), export("3", tenant_id=2)]})
+    fake.expect("GET", f"{EXPORTS}3", response=export("3", tenant_id=1), etag='"4"')
+
+    result = run(run_module, export_path="/projects", state="absent", tenant="eng")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("NFS export '/projects' was moved to another tenant by another client after this task read it, so the task's delete")
+    assert writes(fake) == []

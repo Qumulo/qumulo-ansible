@@ -8,7 +8,7 @@ import calendar
 import re
 from datetime import UTC, datetime, timedelta
 
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, Response, Route, reading_back
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import SubsetUnavailable
 from ansible_collections.qumulo.cluster.plugins.module_utils.files import attributes, canonical_path, file_id, inside, require_directory
 from ansible_collections.qumulo.cluster.plugins.module_utils.normalize import canonical_days
@@ -28,6 +28,24 @@ POLICY_DELETE = Route(
 )
 
 
+# The fields of each frequency's schedule. The cluster refuses a schedule without any of them, on a create and on a
+# PATCH alike, and fills in none (spec 006, R15).
+SCHEDULE_FIELDS = {
+    "SCHEDULE_HOURLY_OR_LESS": (
+        "timezone",
+        "on_days",
+        "fire_every",
+        "fire_every_interval",
+        "window_start_hour",
+        "window_start_minute",
+        "window_end_hour",
+        "window_end_minute",
+    ),
+    "SCHEDULE_DAILY_OR_WEEKLY": ("timezone", "on_days", "hour", "minute"),
+    "SCHEDULE_MONTHLY": ("timezone", "day_of_month", "hour", "minute"),
+}
+
+
 def canonical_schedule(schedule):
     """A schedule option without its unset fields, with EVERY_DAY written as the seven days the server lists."""
     out = {key: value for key, value in schedule.items() if value is not None}
@@ -41,8 +59,11 @@ def canonical_ttl(ttl):
 
 
 def policy_lock_key_id(data):
-    """The id of the key that locks a policy's snapshots, or None: lock_key_ref in a policy, lock_key in a status entry."""
-    held = data.get("lock_key_ref") or data.get("lock_key")
+    """The id of the key that locks a policy's snapshots, or None: lock_key_ref in a policy, lock_key in a status entry.
+
+    A policy read over its status entry, as fetch() makes it, has both, and the policy's GET is the later read.
+    """
+    held = data["lock_key_ref"] if "lock_key_ref" in data else data.get("lock_key")
     return None if held in (None, "") else str(held)
 
 
@@ -85,14 +106,30 @@ class SnapshotPolicy(Resource):
             wanted["expiration_time_to_live"] = canonical_ttl(params["expiration_time_to_live"])
         if params.get("schedule") is not None:
             wanted["schedule"] = canonical_schedule(params["schedule"])
+            self._check_schedule(wanted["schedule"])
         self.wanted = wanted
         self.lock_key = params.get("lock_key")  # a key's name or id; "" takes the key off; None leaves it
         self.key_ids = {}  # the name of each key the run read -> its id, which the policy holds
         self.disabled_keys = set()  # the names of the keys the run read that are disabled
         self.unread_keys = set()  # the ids of held keys the API user may not read, whose state is unknown
+        self.first_read = None  # run()'s read, normalized, which desired() keeps for update()'s first build
 
     def describe(self):
         return f"snapshot policy '{self.name}'"
+
+    def _check_schedule(self, schedule):
+        """Refuse what the cluster refuses whatever the policy holds: a field of another frequency, or an empty on_days
+        (spec 006, R15)."""
+        others = sorted(set(schedule) - {"frequency", *SCHEDULE_FIELDS[schedule["frequency"]]})
+        if others:
+            raise QumuloError(
+                f"{self.describe()}: schedule gives {', '.join(others)}, which a {schedule['frequency']} schedule does not use and "
+                f"the cluster refuses; leave {'it' if len(others) == 1 else 'them'} out"
+            )
+        if schedule.get("on_days") == []:
+            raise QumuloError(
+                f"{self.describe()}: schedule's on_days is empty, which the cluster refuses; list at least one day, or leave on_days out to keep the policy's"
+            )
 
     def fetch(self):
         found = [entry for entry in self.client.get(POLICY_STATUSES).data["entries"] if entry["policy_name"] == self.name]
@@ -101,7 +138,12 @@ class SnapshotPolicy(Resource):
             listed = ", ".join(f"{entry['id']} on {entry['source_file_path']}" for entry in found)
             raise QumuloError(f"snapshot policy '{self.name}' names more than one policy ({listed}); rename all but one of them")
         response = self.client.get_or_none(POLICY, params={"id": found[0]["id"]}) if found else None
-        return Current(response.data["id"], {**found[0], **response.data}, response.etag) if response else None
+        if response is None:
+            return None
+        if self.params["state"] == "present" and response.data["policy_name"] != self.name:
+            # Refused whether or not the task has anything to write: the task's policy no longer holds its name.
+            raise self.moved_by_another_client(f"was renamed to '{response.data['policy_name']}'")
+        return Current(response.data["id"], {**found[0], **response.data}, response.etag)
 
     def normalize(self, current):
         held = policy_lock_key_id(current.data)
@@ -139,11 +181,16 @@ class SnapshotPolicy(Resource):
         return key
 
     def desired(self, before):
+        self.first_read = before
         if not before:
             if "path" not in self.wanted or "schedule" not in self.wanted:
                 raise QumuloError(f"snapshot policy '{self.name}' does not exist; set path and schedule to create it")
             before = {"policy_name": self.name, "enabled": True, "expiration_time_to_live": ""}
         after = {**before, **self.wanted}
+        if "schedule" in before and self.same("schedule", before["schedule"], self.wanted.get("schedule")):
+            after["schedule"] = before["schedule"]  # the task's fields match: report the schedule as the cluster lists it
+        elif "schedule" in self.wanted:
+            after["schedule"] = self._whole_schedule(before.get("schedule") or {})
         if self.lock_key is not None:
             after["lock_key"] = self._wanted_key(before) if self.lock_key != "" else None
         else:
@@ -161,24 +208,47 @@ class SnapshotPolicy(Resource):
                 f"{self.describe()}: a recreate would set the key {after['lock_key']} on the new policy, and the key is disabled, which "
                 'the cluster refuses; enable it with enabled: true on qumulo.cluster.security_key, or take it off with lock_key: ""'
             )
-        if "schedule" in before and self.same("schedule", before["schedule"], after["schedule"]):
-            after["schedule"] = before["schedule"]  # the same schedule; report it with the fields the cluster filled in
         return after
+
+    def _whole_schedule(self, held, reread=False):
+        """The task's schedule, with each field its frequency needs that the task leaves out taken from held, the schedule
+        of the read a write is built on, so the task manages only the fields it gives. A field held lacks is refused."""
+        wanted = self.wanted["schedule"]
+        fields = SCHEDULE_FIELDS[wanted["frequency"]]
+        whole = {**{field: held[field] for field in fields if held.get(field) is not None}, **wanted}
+        missing = [field for field in fields if whole.get(field) is None]
+        if missing:
+            had = f"holds a {held['frequency']} schedule" if held else "does not exist"
+            if reread:
+                had += ", which another client set after this task read it"
+            raise QumuloError(
+                f"{self.describe()} {had}, and the cluster takes a {wanted['frequency']} schedule only with {', '.join(missing)}; "
+                f"set {'it' if len(missing) == 1 else 'them'} in schedule"
+            )
+        return whole
+
+    def declared(self, after):
+        # self.wanted holds the task's own schedule, where desired() reports the whole schedule, the read's fields included.
+        lock_key = {"lock_key": after["lock_key"]} if self.lock_key is not None else {}
+        return {"policy_name": after["policy_name"], **lock_key, **self.wanted}
 
     def _wanted_key(self, before):
         """The name of the key lock_key names; a disabled key is refused, as the cluster refuses it, unless already held."""
         key = self._key(self.lock_key)
         label = key_label(key)
         if key["disabled"] and before.get("lock_key") != label:
-            raise QumuloError(
-                f"{self.describe()}: the key {label} is disabled, and the cluster sets no disabled key on a policy; enable it "
-                "first with enabled: true on qumulo.cluster.security_key"
-            )
+            raise self._disabled_key(label)
         return label
+
+    def _disabled_key(self, label):
+        return QumuloError(
+            f"{self.describe()}: the key {label} is disabled, and the cluster sets no disabled key on a policy; enable it "
+            "first with enabled: true on qumulo.cluster.security_key"
+        )
 
     def same(self, key, a, b):
         if key == "schedule" and a is not None and b is not None:
-            # The server fills in fields a schedule left out, so only the fields the task gives are compared.
+            # A field the task leaves out is taken from the policy, so only the fields the task gives are compared.
             return all(a.get(field) == value for field, value in b.items())
         return super().same(key, a, b)
 
@@ -197,17 +267,41 @@ class SnapshotPolicy(Resource):
         self.client.post(POLICIES, body=body)
 
     def update(self, current, after, keys):
+        attempts = 0
+
+        def build(data):
+            nonlocal attempts
+            attempts += 1  # the first is built on the first read, passed as first; each later one on a re-read
+            if data["policy_name"] != self.name:
+                raise self.moved_by_another_client(f"was renamed to '{data['policy_name']}'")
+            # The policy's GET has no source_file_path, so a re-read takes it from the first read's status entry, and
+            # nothing else: that entry's lock_key is the first read's. The first read itself is normalized already.
+            path = {"source_file_path": current.data["source_file_path"]}
+            seen = self.first_read if attempts == 1 else self.normalize(Current(current.id, {**data, **path}))
+            changed = self.left_to_write(seen, after)
+            if "lock_key" in changed and after["lock_key"] in self.disabled_keys:
+                raise self._disabled_key(after["lock_key"])  # a re-read that no longer holds the disabled key
+            return self._body(after, changed, seen) or None
+
+        # After a 412, the re-read may show another writer already set every option the task sets; then nothing is written.
+        first = Response(200, current.data, current.etag)
+        self.wrote = self.client.read_modify_write(POLICY, build, method="PATCH", params={"id": current.id}, first=first) is not None
+
+    def _body(self, after, keys, seen):
+        """The PATCH of keys, built on seen, the read the write is built on."""
         body = {key: after[key] for key in ("enabled", "snapshot_name_template") if key in keys}
         if "lock_key" in keys:
             body["lock_key_ref"] = None if after["lock_key"] is None else self.key_ids[after["lock_key"]]
         schedule = {}
         if "schedule" in keys:  # QUIRK-006: sending a creation_schedule restarts the schedule's timing
-            schedule["creation_schedule"] = after["schedule"]
+            # The task's own fields over seen's, not after's, which were the first read's: a retry keeps the value another
+            # client gave a field the task leaves out.
+            schedule["creation_schedule"] = self._whole_schedule(seen["schedule"], reread=seen is not self.first_read)
         if "expiration_time_to_live" in keys:
             schedule["expiration_time_to_live"] = after["expiration_time_to_live"]
         if schedule:
             body["schedule"] = schedule
-        self.client.patch(POLICY, params={"id": current.id}, body=body, if_match=current.etag)
+        return body
 
     def delete(self, current):
         self.client.delete(POLICY_DELETE, params={"id": current.id})
@@ -253,7 +347,12 @@ SNAPSHOT_INFO_SUBSETS = {"snapshots": _snapshots, "policies": _policies, "capaci
 
 
 SNAPSHOTS = Route("/v3/snapshots/", ("POST",))
-SNAPSHOT_DELETE = Route("/v3/snapshots/{id}", ("DELETE",), etag="omit", why="the delete is sent only for a snapshot the module itself just created")
+SNAPSHOT_DELETE = Route(
+    "/v3/snapshots/{id}",
+    ("DELETE",),
+    etag="omit",
+    why="QUIRK-008: the server accepts If-Match on a snapshot DELETE and ignores it; the delete is sent only for a snapshot the module itself just created",
+)
 CHANGES_SINCE = Route("/v2/snapshots/{newer_id}/changes-since/{older_id}", ("GET",))  # paged, entries of {op, path}
 TTL = re.compile(r"^([1-9][0-9]*)\s*(minute|hour|day|week|month)s?$", re.IGNORECASE)
 UNIT = {"minute": timedelta(minutes=1), "hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1)}
@@ -359,7 +458,9 @@ class Snapshot(Action):
             raise QumuloError(
                 f"{lost}; a snapshot named OnDemand may have been taken of {self.path}; list the snapshots before running again", **lost.details
             ) from None
-        new = [entry for entry in self._named() if entry["id"] not in self.seen]
+        with reading_back(lost):
+            named = self._named()
+        new = [entry for entry in named if entry["id"] not in self.seen]
         if not new:
             raise QumuloError(f"{lost}; no new snapshot named {self.name} of {self.path} was found", **lost.details) from None
         self.notes.append("write reconciled after a lost connection")
@@ -498,7 +599,8 @@ class SnapshotLock:
             self._reconcile(lost, entry, locked=False)
 
     def _reconcile(self, lost, entry, locked):
-        now = self.client.get(SNAPSHOT_STATUS, params={"id": entry["id"]}).data["lock_key"]
+        with reading_back(lost):
+            now = self.client.get(SNAPSHOT_STATUS, params={"id": entry["id"]}).data["lock_key"]
         if (now is not None) != locked:
             raise QumuloError(f"{lost}; reading back shows snapshot {entry['name']} still {'unlocked' if locked else 'locked'}", **lost.details) from None
         self.notes.append("write reconciled after a lost connection")

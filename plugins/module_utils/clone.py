@@ -181,6 +181,18 @@ ACCESS_KEY_WHY = (
 # The clone takes the roles, their members and the AD join, but not the SAML settings that kept their password away.
 SSO_WHY = "the source requires AD users to sign in through the IdP; until qumulo_saml is declared for the clone, they sign in to it with a password"
 INVENTORY_WHY = "the target's inventory, or -e, defines it, and a host_vars file would outrank it, so that value applies"
+EMPTY_MAPPING_WHY = (
+    "the target's inventory, or -e, gives it as a mapping in which every key is null, or the empty string for a secret, which "
+    "defines nothing, as a null does, so the source's value is kept here. It outranks the inventory's mapping, so the baseline "
+    "applies it from now on"
+)
+# Deleting the file's mapping would leave a mapping of secret placeholders in force.
+EMPTY_MAPPING_SECRETS = "; give its secrets in clone_edge_supply, as its supply lines say"
+EMPTY_MAPPING_DELETE = "; delete it here to leave the inventory's in force"
+TENANTS_WHY = (
+    f"{INVENTORY_WHY}; each share and export of the source's tenants that the inventory does not declare is written in "
+    "qumulo_smb_shares or qumulo_nfs_exports, naming its tenant in tenants"
+)
 
 
 def _root(variable):
@@ -204,6 +216,16 @@ def _without_secrets(variable, value):
     return value
 
 
+def _not_written(variable, value):
+    """The end of the note on a flat share or export list the inventory defines, naming each of the source's entries."""
+    noun, key = {SHARES: ("SMB share", "share_name"), EXPORTS: ("NFS export", "export_path")}.get(variable, (None, None))
+    names = [str(entry[key]) for entry in value or [] if isinstance(entry, dict) and entry.get(key) is not None] if noun else []
+    if not names:
+        return ""
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"; the source's {noun}{'' if len(names) == 1 else 's'} {listed} {'is' if len(names) == 1 else 'are'} not written"
+
+
 def _sorted(entries, key):
     unique = {(entry[key], entry["why"]): entry for entry in entries}
     return [unique[pair] for pair in sorted(unique)]
@@ -218,6 +240,7 @@ class Clone:
         self.name = params["cluster_name"]
         # Each variable the target's inventory defines, with its keys when it is a mapping, else None.
         self.inventory_defines = dict(params["inventory_defines"] or {})
+        self.inventory_blank = dict(params.get("inventory_blank") or {})
         self.names_in_use = params["names_in_use"] or []
         self.target = (params["target"] or {}).get("host_vars") or {}
         # Capture notes a missing tenant 1 whatever it writes for it, and the clone's read of the target writes no entry.
@@ -225,6 +248,7 @@ class Clone:
         self.allow_configured_target = params["allow_configured_target"]
         self.supplied = set(params["supplied"] or [])
         self.inventory_supplied = set()  # the secrets of a kept variable the inventory gives, which the first pass takes
+        self.captured_tenants = None  # the tenants as the file would hold them, when the inventory defines qumulo_tenants
         self.host_vars, self.supply, self.left_out = {}, [], []
         source_vars = self.capture.get("host_vars") or {}
         portal_roots = [root["spoke_root"] for root in (source_vars.get(PORTAL) or {}).get("roots", [])]
@@ -258,6 +282,7 @@ class Clone:
             "left_out": _sorted(self.left_out, "what"),
             "first_pass_needs": self.first_pass_needs(),
             "source_uuid": source_uuid,
+            "captured_tenants": self.captured_tenants,
         }
 
     def check_identity(self, source_uuid, source_name):
@@ -480,11 +505,18 @@ class Clone:
     def leave_out_what_the_inventory_defines(self):
         """A host_vars file outranks the inventory's own variables, so it leaves out each one the inventory defines,
         unless the inventory's is a mapping of secrets alone: the source's other settings are then kept, and the supply
-        lines name the secrets to add beside them."""
+        lines name the secrets to add beside them. A mapping in which every key is empty defines nothing, as a null does,
+        so the source's is kept."""
         dropped = set()
         for variable in sorted(set(self.inventory_defines) & set(self.host_vars)):
             keys = self.inventory_defines[variable]
             secrets = SECRET_KEYS.get(variable, ())
+            if keys is not None:
+                # An empty string clears a setting, but is only a placeholder for a secret.
+                keys = sorted({*keys, *(key for key in self.inventory_blank.get(variable) or [] if key not in secrets)})
+            if keys == [] and isinstance(self.host_vars[variable], dict):
+                self.note(variable, EMPTY_MAPPING_WHY + (EMPTY_MAPPING_SECRETS if secrets else EMPTY_MAPPING_DELETE))
+                continue
             if keys is not None and isinstance(self.host_vars[variable], dict) and set(keys) <= set(secrets):
                 self.note(
                     variable,
@@ -494,9 +526,12 @@ class Clone:
                 )
                 self.inventory_supplied |= {f"{variable}.{key}" for key in keys}
                 continue
+            if variable == TENANTS:
+                # host_vars_duplicates judges them against the inventory's, entry by entry.
+                self.captured_tenants = self.host_vars[variable]
+            self.note(variable, TENANTS_WHY if variable == TENANTS else INVENTORY_WHY + _not_written(variable, self.host_vars[variable]))
             del self.host_vars[variable]
             dropped.add(variable)
-            self.note(variable, INVENTORY_WHY)
         self.supply = [entry for entry in self.supply if _root(entry["variable"]) not in dropped]
 
     def first_pass_needs(self):
@@ -504,9 +539,10 @@ class Clone:
         the target lacks, since a user is created with one, and the join credentials while the target is not joined to
         the domain. The others guard what the first pass skips or hands off."""
         needs = []
-        on_target = {*BUILT_IN_USERS, *(user["name"] for user in self.target.get(LOCAL_USERS) or [])}
+        # The cluster keeps local names unique under case folding, so a user the target holds in another letter case is the same user.
+        on_target = {name.casefold() for name in (*BUILT_IN_USERS, *(user["name"] for user in self.target.get(LOCAL_USERS) or []))}
         for user in self.host_vars.get(LOCAL_USERS) or []:
-            if user["name"] not in on_target and user.get("state", "present") == "present":
+            if user["name"].casefold() not in on_target and user.get("state", "present") == "present":
                 needs.append(_user_password(user["name"]))
         joined = (self.target.get(AD) or {}).get("domain", "").lower()
         if AD in self.host_vars and joined != self.host_vars[AD]["domain"].lower():

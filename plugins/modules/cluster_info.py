@@ -46,13 +46,15 @@ notes:
     and on an object-backed cluster /v1/cluster/nodes/; V(upgrade_blocked) GET /v2/upgrade/blocked."
   - The product type has no REST endpoint of its own. It is read from the labels of the C(qumulo_info) sample on the
     cluster's metrics endpoint.
-  - A route this cluster does not offer (HTTP 404, 405, 406 or 501) makes its subset unavailable. Any other error,
+  - A route this cluster does not offer (HTTP 404 with an error class of Qumulo Core's, 405, 406 or 501) makes its subset
+    unavailable. A 404 without one fails the module (C(docs/explanation/authentication.md)). Any other error,
     such as a missing RBAC privilege, fails the module.
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Read the default facts
   qumulo.cluster.cluster_info:
   register: info
@@ -250,6 +252,35 @@ unavailable_subsets:
   returned: when a subset was unavailable
   type: dict
   sample: {portals: "GET /v2/portal/spokes/ failed: HTTP 404 ..."}
+status:
+  description: >-
+    The HTTP status of a read answered with an error, by the cluster or by a reverse proxy or a load balancer at
+    O(api_host). The collection-wide return keys are listed in C(docs/reference/README.md).
+  returned: on a failure the cluster, or a proxy at O(api_host), answered with an HTTP error
+  type: int
+  sample: 503
+error_class:
+  description: The error class the cluster named for that read, or V(unknown).
+  returned: on a failure the cluster answered with an HTTP error
+  type: str
+  sample: unknown
+cluster_unanswered:
+  description: >-
+    V(true) when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from
+    one that refused. Step 1 of the C(cluster_upgrade) role, in its waits for a reboot and for the preflight, polls past
+    it through the P(qumulo.cluster.polled_past#test) test.
+  returned: on a failure because the cluster did not answer
+  type: bool
+  sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused. Step 1 of the C(cluster_upgrade) role, in its waits for a reboot
+    and for the preflight, polls past it through the P(qumulo.cluster.polled_past#test) test.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
 """
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import CLUSTER_INFO_SUBSETS, DEFAULT_SUBSETS

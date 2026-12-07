@@ -65,12 +65,14 @@ notes:
   - "API: GET /v1/node/state (no login), GET /v1/version (no login), GET /v1/files/%2F/info/attributes;
     O(mode=rebuilt) also GET /v2/metrics/endpoints/default/data, /v1/cluster/settings, /v2/portal/spokes/,
     /v2/portal/hubs/, /v3/smb/shares/ and /v3/nfs/exports/."
-  - The module warns when the cluster runs a Qumulo Core release older than the oldest one this collection is tested against.
+  - The module warns when the cluster runs a Qumulo Core release older than the collection's floor, the oldest release it
+    supports, which C(docs/reference/tested-versions.md) gives. It refuses no release.
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # Run the guard first in a play, before any task that writes.
 - name: Stop unless api_host is the expected cluster, and wait until it is ready
   qumulo.cluster.cluster_guard:

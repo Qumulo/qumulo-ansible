@@ -61,8 +61,9 @@ seealso:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Create the project tree and cap it at 2 TiB
   # The cluster refuses a quota on a directory inside a portal spoke's root (G-SPOKE-PATHS).
   block:
@@ -132,13 +133,15 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options that read back differently.
-  returned: when the cluster did not converge on what was written
+  description: The values the read-back had to show, for the options that read back differently.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {limit: 2199023255552}
 observed:
   description: The values the cluster holds for the same options.
-  returned: when the cluster did not converge on what was written
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {limit: 1099511627776}
 """

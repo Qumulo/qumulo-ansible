@@ -132,12 +132,14 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options the read-back after the write did not return as written.
-  returned: on a failure when the read-back differs from what was written
+  description: The values the read-back had to show, for the options that did not converge.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 observed:
   description: The values the cluster returned on that read-back, for the options in RV(expected).
-  returned: on a failure when the read-back differs from what was written
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 """
 

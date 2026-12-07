@@ -171,6 +171,26 @@ def test_a_subset_reads_only_its_own_list(fake_api, run_module, subset, path, fa
     assert [e.path for e in fake.log if not e.background] == [path]
 
 
+@pytest.mark.parametrize(
+    ("answer", "details"),
+    [
+        ({"status": 404, "response": b"<html><body>404 Not Found</body></html>"}, {}),
+        ({"status": 500, "response": {"error_class": "internal_error", "description": "starting"}}, {"status": 500, "error_class": "internal_error"}),
+    ],
+    ids=["a gateway's 404", "a 500"],
+)
+def test_a_status_to_the_identity_read_before_the_login_fails_the_read_as_answered(fake_api, run_module, answer, details):
+    # replication_failover's source read fails the run on this result rather than failing over, as spec 025's FR-010 says.
+    fake_api().expect("GET", "/v1/node/state", **answer)
+
+    result = run_module(replication_info, {**CONNECTION, "gather_subset": ["source"]})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("identity guard: cannot read the node state of https://qumulo.example.com:8000 (GET /v1/node/state failed: ")
+    assert result["msg"].endswith("; no credentials were sent")
+    assert {key: result[key] for key in ("cluster_unanswered", "status", "error_class") if key in result} == details
+
+
 def test_check_mode_reads_and_changes_nothing(fake_api, run_module):
     fake = fake_api()
     expect_everything(fake)

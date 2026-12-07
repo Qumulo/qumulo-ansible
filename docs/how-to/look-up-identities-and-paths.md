@@ -45,7 +45,7 @@ Every play on this page starts with the header that hands the inventory's connec
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks: []
 ```
@@ -448,8 +448,8 @@ Each answer is in `filesystem.found_files`, under the term as you wrote it.
   For a name the node had cached, the cluster answers `HTTP 500 network_timeout_error` after about a minute.
   If that comes within `request_timeout`, the task fails with it.
   With the default of 60 seconds it usually does not, so the client sends the find again until `retry_timeout` and the
-  task fails with `<address> unreachable for 300s: ...`, the number being `retry_timeout` (300 by default) and the reason
-  ending in `timed out`.
+  task fails with `<address> unreachable at the end of its retry limit (300s): ...`, the number being `retry_timeout`
+  (300 by default) and the reason ending in `timed out`.
   Restore the route to the domain controller and run again.
   `find_ad_objects` answered an object the node had cached with the domain controller away; an object it had not cached
   was not read.

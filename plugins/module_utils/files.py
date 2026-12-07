@@ -12,7 +12,15 @@ import re
 from typing import ClassVar
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.acl import ACE_FLAGS, CONTROL_FLAGS, FILE_RIGHTS, SPECIAL_PERMISSIONS, file_rights, in_order
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import READ_ONLY_WHY, QumuloApiError, QumuloError, Response, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import (
+    READ_ONLY_WHY,
+    QumuloApiError,
+    QumuloDeleted,
+    QumuloError,
+    QumuloMaybeApplied,
+    Response,
+    Route,
+)
 from ansible_collections.qumulo.cluster.plugins.module_utils.identity import IdentityResolver, parse_trustee, render, well_known_trustee
 from ansible_collections.qumulo.cluster.plugins.module_utils.portal import spoke_roots
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Current, Resource
@@ -156,8 +164,8 @@ def holds_objects(client, directory):
     return next(objects_under(client, directory), None) is not None
 
 
-def make_directories(client, path):
-    """Create the missing directory path and any missing parents, as mkdir -p does; returns the leaf's attributes."""
+def make_directories(client, path, made):
+    """Create the missing directory path and any missing parents, as mkdir -p does; appends to made each one this call created."""
     missing = [path]
     while (above := parent(missing[-1])) != "/":
         found = attributes(client, above)
@@ -166,13 +174,15 @@ def make_directories(client, path):
             break
         missing.append(above)
     for each in reversed(missing):
-        created = _create_directory(client, each)
-    return created
+        if _create_directory(client, each):
+            made.append(each)
 
 
 def _create_directory(client, path):
+    """True when this POST created the directory; False when another client made it first."""
     try:
-        return client.post(ENTRIES, params={"ref": parent(path)}, body={"name": path.rsplit("/", 1)[1], "action": "CREATE_DIRECTORY"}).data
+        client.post(ENTRIES, params={"ref": parent(path)}, body={"name": path.rsplit("/", 1)[1], "action": "CREATE_DIRECTORY"})
+        return True
     except QumuloApiError as e:
         if not e.is_("fs_entry_exists_error"):
             raise
@@ -181,7 +191,7 @@ def _create_directory(client, path):
     if found is None:
         raise QumuloError(f"{path} was reported to exist, but cannot be read")
     require_directory(path, found.data)
-    return found.data
+    return False
 
 
 def details_trustee(details):
@@ -244,29 +254,47 @@ class Directory(Resource):
         wanted = {"path": self.path, "mode": self.mode, **{key: self.params.get(key) for key in self.TRUSTEES}}
         return {**before, **{key: value for key, value in wanted.items() if value is not None}}
 
+    def declared(self, after):
+        return {key: after[key] for key in self.MANAGED if self.params.get(key) is not None}
+
     def same(self, key, a, b):
         if key in self.TRUSTEES and a is not None and b is not None:
             return a == b or self.identities.same(a, b)
         return super().same(key, a, b)
 
     def create(self, after):
-        make_directories(self.client, self.path)
-        self._set(after)
+        made = []
+        try:
+            make_directories(self.client, self.path, made)
+            self.wrote = bool(made)  # a directory another client made first is not this task's change
+            if self._set(after) is not None:
+                self.wrote = True
+        except QumuloMaybeApplied:
+            self.wrote = True  # the lost write may have applied; Resource reads back to tell
+            raise
+        except QumuloDeleted:
+            raise  # Resource reports a directory deleted after a create that made one as changed
+        except QumuloError as e:
+            if not made:
+                raise
+            raise QumuloError(f"{e}; this task had already created {', '.join(made)}", **{**e.details, "changed": True}) from None
 
     def update(self, current, after, keys):
-        self._set(after, first=Response(200, current.data, current.etag))
+        # After a 412, the re-read may show another writer already set every option the task sets; then nothing is written.
+        self.wrote = self._set(after, first=Response(200, current.data, current.etag)) is not None
 
     def _set(self, after, first=None):
-        managed = [key for key in self.MANAGED if key in after]
-        if not managed:
-            return
+        """Write the options the task sets that differ from the latest read; None when nothing was written."""
+        if not self.declared(after):
+            return None
 
         def build(data):
-            before = self.normalize(Current(None, data))
-            changed = [key for key in managed if not self.same(key, before.get(key), after[key])]
-            return {key: after[key] if key == "mode" else self.identities.resolve(after[key])["auth_id"] for key in changed} or None
+            changed = self.left_to_write(self.normalize(Current(None, data)), after)
+            if not changed:
+                return None
+            return {key: after[key] if key == "mode" else self.identities.resolve(after[key])["auth_id"] for key in changed}
 
-        self.client.read_modify_write(ATTRIBUTES, build, method="PATCH", params={"ref": self.path}, first=first)
+        return self.client.read_modify_write(ATTRIBUTES, build, method="PATCH", params={"ref": self.path}, first=first)
 
     def delete(self, current):
         try:
@@ -337,6 +365,9 @@ class FileAcl(Resource):
     def describe(self):
         return f"the ACL of {self.path}"
 
+    def deleted_subject(self):
+        return self.path
+
     def fetch(self):
         if attributes(self.client, self.path) is None:
             if not self.module.check_mode:
@@ -354,6 +385,9 @@ class FileAcl(Resource):
         if "aces" in before and self.same("aces", before["aces"], after["aces"]):
             after["aces"] = before["aces"]  # the same entries; report them as the cluster names them
         return after
+
+    def declared(self, after):
+        return {key: after[key] for key in self.wanted}
 
     def same(self, key, a, b):
         if key == "aces" and a is not None and b is not None:
@@ -385,12 +419,13 @@ class FileAcl(Resource):
     def update(self, current, after, keys):
         def build(data):
             seen = self.normalize(Current(None, data))
-            if not Resource.changes(self, seen, after, creating=False):
-                self.reread = seen
+            if not self.left_to_write(seen, after):
                 return None
+            # After a 412, data is a re-read that may hold another writer's control flags or special bits; those stand.
+            acl = {**seen, **self.declared(after)}
             return {
-                "control": after["control"],
-                "posix_special_permissions": after["posix_special_permissions"],
+                "control": acl["control"],
+                "posix_special_permissions": acl["posix_special_permissions"],
                 "aces": [
                     {
                         "type": ace["type"],
@@ -398,7 +433,7 @@ class FileAcl(Resource):
                         "trustee": {"auth_id": self.identities.resolve(ace["trustee"])["auth_id"]},
                         "rights": ace["rights"],
                     }
-                    for ace in after["aces"]
+                    for ace in acl["aces"]
                 ],
             }
 

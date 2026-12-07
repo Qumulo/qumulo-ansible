@@ -2,22 +2,35 @@
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
 # Step 3: the document step 2's plan built, with the management network and planned tenants the plan gives its write,
-# so network_config reads no status. tenants.yml includes this file when the plan's document is not empty.
+# and the network status step 2 read, so network_config reads no status. tenants.yml includes this file when the plan's
+# document is not empty.
 - name: Apply the network document, keeping the parts Terraform owns
   qumulo.cluster.network_config:
-    frontend_networks: "{{ cluster_baseline_tenancy.network.frontend_networks | default(omit) }}"
-    managed_interfaces: "{{ cluster_baseline_tenancy.network.managed_interfaces | default(omit) }}"
+    frontend_networks: >-
+      {{ omit if cluster_baseline_tenancy.network.frontend_networks | default(none) is none
+         else cluster_baseline_tenancy.network.frontend_networks }}
+    managed_interfaces: >-
+      {{ omit if cluster_baseline_tenancy.network.managed_interfaces | default(none) is none
+         else cluster_baseline_tenancy.network.managed_interfaces }}
     owned_parts: "{{ cluster_baseline_owned_parts }}"
     managed_by: "{{ qumulo_managed_by | default('none') }}"
     take_over_from_terraform: "{{ cluster_baseline_take_over_floating }}"
     allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
-    api_host_after: "{{ qumulo_api_host_after | default(omit) }}"
-    management_network: "{{ cluster_baseline_tenancy.network.management_network | default(omit) }}"
-    cluster_port: "{{ qumulo_cluster_port | default(omit) }}"
-    planned_tenants: "{{ cluster_baseline_tenancy.network.planned_tenants | default(omit) }}"
+    api_host_after: "{{ cluster_baseline_api_host_after or omit }}"
+    management_network: >-
+      {{ omit if cluster_baseline_tenancy.network.management_network | default(none) is none
+         else cluster_baseline_tenancy.network.management_network }}
+    cluster_port: "{{ omit if qumulo_cluster_port | default(none) is none else qumulo_cluster_port }}"
+    planned_tenants: >-
+      {{ omit if cluster_baseline_tenancy.network.planned_tenants | default(none) is none
+         else cluster_baseline_tenancy.network.planned_tenants }}
+    network_status: "{{ omit if cluster_baseline_network_read.network.status | default(none) is none else cluster_baseline_network_read.network.status }}"
+    network_status_unavailable: >-
+      {{ omit if cluster_baseline_network_read.unavailable_subsets.status | default(none) is none
+         else cluster_baseline_network_read.unavailable_subsets.status }}
   register: cluster_baseline_network
 
-# The play's module_defaults read this inventory variable, so the switch must set it under its own name.
+# Each task's connection reads this inventory variable, so the switch must set it under its own name.
 - name: Connect to the cluster's new address from here on
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
     qumulo_api_host: "{{ cluster_baseline_network.api_host }}"

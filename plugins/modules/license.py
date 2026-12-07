@@ -92,8 +92,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Report whether the edge holds a license for its UUID
   # Without a document the module changes nothing.
   qumulo.cluster.license:
@@ -205,7 +206,8 @@ file_system_size_bytes:
   type: int
   sample: 996432412672
 maybe_applied:
-  description: True when the activation was sent over a connection that was lost and the license read back is not the document.
+  description: True when the activation was sent over a connection that was lost, or a gateway answered it with HTTP 502 or 504, and reading
+    the license back did not show the document, or failed. The task fails with C(changed) true.
   returned: on such a failure
   type: bool
   sample: true

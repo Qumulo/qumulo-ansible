@@ -1,0 +1,74 @@
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+---
+DOCUMENTATION:
+  name: carries_host_network
+  short_description: Whether a network status shows a HOST network on a frontend device
+  version_added: 0.2.0
+  author: Qumulo, Inc. (@Qumulo)
+  description:
+    - Tells whether the network status that M(qumulo.cluster.network_info) returns in its V(status) subset shows a HOST
+      network on a frontend device of any node. It is the device check that step 2 of the C(cluster_baseline) role makes for
+      a HOST network that carries the play's connection, and the C(edge_rebuild) role's wait after the tenant 1 pass
+      uses it.
+    - A device counts as a frontend device when its use is C(FRONTEND) or C(FRONTEND_AND_BACKEND). The use is the
+      C(use_for) of the device's C(network_details), which Qumulo Core 7.11.0 answers, or, for a build that answers the
+      field under its OpenAPI name, the C(type) of its C(api_network_specific_fields). The first of the two that names a
+      use is read.
+    - True when such a device lists, under C(qumulo_ip_addresses), an entry whose C(assigned_by) is C(HOST), as the
+      interface of a virtual edge does once the edge has applied a HOST network.
+    - False for any other status, an empty list included. That is a status with no frontend device, with only
+      backend devices, or with only entries assigned by C(DHCP) or C(STATIC). The addresses a device lists under
+      C(host_routable_ip_addresses) do not count, since a host-managed node lists them whether or not it holds a HOST
+      network. The entry's C(network_id) is not read, so a true result does not say which HOST network is on the device.
+  options:
+    _input:
+      description:
+        - The network status, a list of mappings with one entry per node.
+        - A value that is not a list of mappings fails the test.
+      type: list
+      elements: dict
+      required: true
+
+EXAMPLES: |
+  # These tasks carry no connection options. Set them once for the play with module_defaults for
+  # group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+  - name: Read the network status, to test it for a HOST network on a device
+    # The status is not available on every cluster: one that answers 500 to it (G-NET-APPLY) or does not offer it has
+    # network_info list the subset under unavailable_subsets, with no network.status. Test only where it is there.
+    qumulo.cluster.network_info:
+      gather_subset: [status]
+    register: network_read
+
+  - name: Show whether a frontend device carries a HOST network
+    ansible.builtin.debug:
+      msg: "{{ network_read.network.status is qumulo.cluster.carries_host_network }}"
+    when: "'status' not in network_read.unavailable_subsets | default({})"
+
+  - name: Wait until a frontend device carries a HOST network the edge has just been given
+    # The status shows a HOST network on a device only once the edge has applied it, so after a network write this
+    # polls for it. retry_timeout: 0 sends each read once, and retries and delay set the wait's timing: up to 13
+    # reads 5 seconds apart, about a minute when each read answers at once; a read the cluster does not answer takes
+    # up to request_timeout of its own. If no frontend device carries one by the last read, the task fails. A read that
+    # got no answer, a cluster that is not ready and a server error other than 500 or 501 are polled past. A status
+    # the edge does not answer, as the 500 of G-NET-APPLY, ends the wait at once, and the task goes on. Any other
+    # failed read ends the wait at once, and the task then fails with that read's message.
+    qumulo.cluster.network_info:
+      gather_subset: [status]
+      retry_timeout: 0
+    register: status_read
+    until: >-
+      (status_read.network is not defined and status_read is not qumulo.cluster.polled_past)
+      or 'status' in status_read.unavailable_subsets | default({})
+      or status_read.network.status | default([]) is qumulo.cluster.carries_host_network
+    retries: 12
+    delay: 5
+
+RETURN:
+  _value:
+    description:
+      - V(true) when a frontend device of any node lists an address entry assigned by HOST, V(false) for any other
+        status.
+    returned: always
+    type: boolean
+    sample: true

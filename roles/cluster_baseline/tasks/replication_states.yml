@@ -1,0 +1,73 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The check of the entries a run reads from hosts whose argument check it does
+# not run. Each host's own baseline refuses a state that is set but neither
+# present nor absent, null included, so a run that reads such an entry of
+# another host refuses it the same way rather than guess. It reads:
+# - with cluster_baseline_states_into, true unless given, every relationship
+#   any inventory host declares into this cluster, as step 21's second entry
+#   point pairs them;
+# - every relationship of each host in cluster_baseline_states_relationships_of;
+# - the targets of the relationships of each host in
+#   cluster_baseline_states_targets_of that are not absent: every
+#   qumulo_directories entry of each target, as the pairing reads a target's,
+#   and, with cluster_baseline_states_into_targets, every relationship into
+#   each target, as step 21's check of overlapping target paths reads them;
+# - every qumulo_directories entry of each host in
+#   cluster_baseline_states_directories_of.
+# It asks whether the run reads an entry before it reads the entry's state, so
+# that the entries of a host it never reads, whatever they hold, are left to
+# that host's own baseline. An entry it reads that is not a mapping is refused
+# by host, variable and index. Each caller runs it before its first call to a
+# cluster.
+
+- name: Check the state of each relationship and directory entry this run reads from other hosts
+  ansible.builtin.assert:
+    that: cluster_baseline_states_problems == []
+    fail_msg: "{{ inventory_hostname }}: {{ cluster_baseline_states_problems | join('; ') }}"
+    quiet: true
+  vars:
+    cluster_baseline_states_problems: >-
+      {%- set found = namespace(shapes=[], into=[], relationships=[], directories=[]) -%}
+      {%- set into = cluster_baseline_states_into | default(true) | bool -%}
+      {%- set hosts = cluster_baseline_states_relationships_of | default([], true) -%}
+      {%- set targets = namespace(hosts=[]) -%}
+      {%- for name in cluster_baseline_states_targets_of | default([], true) if name in hostvars -%}
+        {%- for entry in hostvars[name].qumulo_replication_relationships | default([], true) if entry.state | default('present', true) != 'absent' -%}
+          {%- set targets.hosts = targets.hosts + [entry.target | default('', true)] -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- set into_of = targets.hosts if cluster_baseline_states_into_targets | default(false) | bool else [] -%}
+      {%- for name in groups['all'] -%}
+        {%- for entry in hostvars[name].qumulo_replication_relationships | default([], true) -%}
+          {%- set target = entry.target | default('', true) -%}
+          {%- if (into and target == inventory_hostname) or name in hosts or target in into_of -%}
+            {%- if entry is not mapping -%}
+              {%- set found.shapes = found.shapes + [name ~ "'s qumulo_replication_relationships[" ~ loop.index0 ~ '] is not a mapping'] -%}
+            {%- elif 'state' in entry and entry.state not in ['present', 'absent'] and into and target == inventory_hostname -%}
+              {%- set found.into = found.into + [name ~ ':' ~ entry.source_path | default('?', true) ~ ' (' ~ entry.state | to_json ~ ')'] -%}
+            {%- elif 'state' in entry and entry.state not in ['present', 'absent'] -%}
+              {%- set found.relationships = found.relationships
+                    + [name ~ ':' ~ entry.source_path | default('?', true) ~ ' to ' ~ (target or '?') ~ ' (' ~ entry.state | to_json ~ ')'] -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- for name in (cluster_baseline_states_directories_of | default([], true) + targets.hosts) | unique(case_sensitive=true) if name in hostvars -%}
+        {%- for entry in hostvars[name].qumulo_directories | default([], true) -%}
+          {%- if entry is not mapping -%}
+            {%- set found.shapes = found.shapes + [name ~ "'s qumulo_directories[" ~ loop.index0 ~ '] is not a mapping'] -%}
+          {%- elif 'state' in entry and entry.state not in ['present', 'absent'] -%}
+            {%- set found.directories = found.directories + [name ~ ':' ~ entry.path | default('?', true) ~ ' (' ~ entry.state | to_json ~ ')'] -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- set fix = "; set state to present or absent on that host's entry; its own baseline refuses it too" -%}
+      {{ found.shapes
+         + (['qumulo_replication_relationships entries into this cluster with a state other than present or absent: '
+             ~ found.into | join(', ') ~ fix] if found.into else [])
+         + (['qumulo_replication_relationships entries with a state other than present or absent: ' ~ found.relationships | join(', ') ~ fix]
+            if found.relationships else [])
+         + (['qumulo_directories entries with a state other than present or absent: ' ~ found.directories | join(', ') ~ fix]
+            if found.directories else []) }}

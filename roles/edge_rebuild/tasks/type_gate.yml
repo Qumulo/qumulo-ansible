@@ -1,0 +1,21 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The replay's baseline sets the declared paused or suspended type at step 16,
+# where the portal_pair role refuses either on a hub below 7.11.0; by then the
+# old edge is drained and destroyed and the new one formed. So the predestroy
+# phase runs this file before it drains anything, and the replay before it
+# forms the edge, with the portal_pair role's own check.
+- name: Read the hub's version
+  qumulo.cluster.cluster_info:
+    cluster: "{{ qumulo_portal.hub }}"
+    gather_subset: [version]
+  register: edge_rebuild_type_gate_hub
+
+- name: Refuse paused and suspended on a hub below 7.11.0
+  ansible.builtin.include_role:
+    name: qumulo.cluster.portal_pair
+    tasks_from: type_gate.yml
+  vars:
+    portal_pair_type: "{{ qumulo_portal.type }}"
+    portal_pair_hub_release: "{{ edge_rebuild_type_gate_hub.cluster.version }}"

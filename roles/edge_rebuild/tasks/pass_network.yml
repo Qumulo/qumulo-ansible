@@ -1,0 +1,121 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The tenant 1 pass writes the new edge's network, which the edge applies
+# after the write returns, and the baseline's step 2 reads the network status
+# seconds later: it refuses a HOST network the status shows on no device
+# (#568). Where the pass wrote a HOST network, wait until a frontend device of
+# the status carries one. A status the edge does not answer before any read
+# has, as the Qumulo Core container's, ends the wait at once, since step 2 then
+# judges no device; once a read has answered, it is waited through, since the
+# edge may be applying the network. A wait that runs out goes on, and step 2
+# refuses with its own message. A check run wrote nothing to wait for. The wait
+# runs wherever the pass wrote a HOST network, not only where step 2 checks the
+# device, which costs only time. What the wait saw goes in the rebuild report
+# as pass_network_wait, the figure its bound is settled from; null where it did
+# not run.
+- name: Note whether the pass wrote a HOST network, and when the wait for it starts
+  ansible.builtin.set_fact:
+    edge_rebuild_pass_host_network: >-
+      {{ not ansible_check_mode
+         and edge_rebuild_first_pass.network.frontend_networks | default([]) | selectattr('type', 'defined')
+             | selectattr('type', 'equalto', 'HOST') | list | length > 0 }}
+    edge_rebuild_pass_network_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+    # Seconds on the controller's UTC clock, for the record, which keeps them to a tenth of a second; the bound reads the
+    # whole seconds above. now(utc=true) is a naive UTC time, which timestamp() would read as local time.
+    # same on ansible-core 2.16: read only through float, which takes the text as it takes the number
+    edge_rebuild_pass_network_clock: "{{ (now(utc=true) - '1970-01-01' | to_datetime('%Y-%m-%d')).total_seconds() }}"
+    edge_rebuild_pass_network_wait: null
+
+# A read that got no answer, a cluster that is not ready and a 5xx are waited through; any other failed read ends the
+# wait and fails the task with its message. Each read is sent once, with retry_timeout 0, every
+# edge_rebuild_pass_network_delay seconds. The wait ends at the first read to return once
+# edge_rebuild_pass_network_timeout has passed since the whole second it started in: up to a second before the timeout
+# has passed since it started, and at most one delay and one read after it, plus the first loop's end note where the
+# bound falls between the loops; a read the edge does not answer takes up to request_timeout of its own.
+- name: Wait until the new edge's network status shows the pass's HOST network on a device
+  when: edge_rebuild_pass_host_network | bool
+  vars:
+    # Provisional until a VM edge measures how long the network takes to apply (#568): the Qumulo Core container never
+    # shows the status. The bound is for the network write to apply, not for the baseline. Extra vars outrank task
+    # vars, so -e edge_rebuild_pass_network_timeout still sets it.
+    edge_rebuild_pass_network_timeout: 60
+    edge_rebuild_pass_network_answered: >-
+      {{ edge_rebuild_pass_status.network.status is defined
+         and edge_rebuild_pass_status.network.status is not qumulo.cluster.carries_host_network }}
+  block:
+    - name: Read the status until it answers
+      qumulo.cluster.network_info:
+        gather_subset: [status]
+        retry_timeout: 0
+      register: edge_rebuild_pass_status
+      until: >-
+        (edge_rebuild_pass_status.network is not defined and edge_rebuild_pass_status is not qumulo.cluster.polled_past)
+        or 'status' in edge_rebuild_pass_status.unavailable_subsets | default({})
+        or edge_rebuild_pass_status.network.status is defined
+        or edge_rebuild_pass_network_started | qumulo.cluster.seconds_since >= edge_rebuild_pass_network_timeout | int
+      retries: "{{ (edge_rebuild_pass_network_timeout | int / [edge_rebuild_pass_network_delay | int, 1] | max) | round(0, 'ceil') | int }}"
+      delay: "{{ edge_rebuild_pass_network_delay | int }}"
+      failed_when: edge_rebuild_pass_status.network is not defined and edge_rebuild_pass_status is not qumulo.cluster.polled_past
+
+    - name: Note when the first read loop ended
+      ansible.builtin.set_fact:
+        # same on ansible-core 2.16: read only through float, which takes the text as it takes the number
+        edge_rebuild_pass_network_first_ended: "{{ (now(utc=true) - '1970-01-01' | to_datetime('%Y-%m-%d')).total_seconds() }}"
+
+    # The status answered without the HOST network: read it again a delay later, as the loop above would have.
+    - name: Wait a delay before the next read
+      ansible.builtin.wait_for:
+        timeout: "{{ edge_rebuild_pass_network_delay | int }}"  # same on ansible-core 2.16: wait_for's integer option reads the number
+      delegate_to: localhost
+      when: edge_rebuild_pass_network_answered | bool
+
+    - name: Read the status until a device carries a HOST network, waiting through a status it no longer answers
+      qumulo.cluster.network_info:
+        gather_subset: [status]
+        retry_timeout: 0
+      register: edge_rebuild_pass_status_again
+      until: >-
+        (edge_rebuild_pass_status_again.network is not defined and edge_rebuild_pass_status_again is not qumulo.cluster.polled_past)
+        or edge_rebuild_pass_status_again.network.status | default([]) is qumulo.cluster.carries_host_network
+        or edge_rebuild_pass_network_started | qumulo.cluster.seconds_since >= edge_rebuild_pass_network_timeout | int
+      retries: "{{ (edge_rebuild_pass_network_timeout | int / [edge_rebuild_pass_network_delay | int, 1] | max) | round(0, 'ceil') | int }}"
+      delay: "{{ edge_rebuild_pass_network_delay | int }}"
+      failed_when: edge_rebuild_pass_status_again.network is not defined and edge_rebuild_pass_status_again is not qumulo.cluster.polled_past
+      when: edge_rebuild_pass_network_answered | bool
+
+  # A loop's attempts count its reads. The wait ran out unless a device carried the network, the status went unanswered
+  # before any read had answered, or a read failed.
+  always:
+    - name: Note when the wait ended
+      ansible.builtin.set_fact:
+        # same on ansible-core 2.16: read only through float, which takes the text as it takes the number
+        edge_rebuild_pass_network_ended: "{{ (now(utc=true) - '1970-01-01' | to_datetime('%Y-%m-%d')).total_seconds() }}"
+
+    # One template that gives a dict, so that the counts, the seconds and the nulls keep their type on ansible-core
+    # 2.16, which renders a value written as a template of its own as text: a count as "3", which + then joins to
+    # another, and a null as "".
+    - name: Record what the wait saw
+      ansible.builtin.set_fact:
+        edge_rebuild_pass_network_wait: >-
+          {%- set first = edge_rebuild_pass_status | default({}) -%}
+          {%- set again = edge_rebuild_pass_status_again | default({}) -%}
+          {%- set first_reads = first.attempts | default(1) | int -%}
+          {%- set again_reads = 0 if again is skipped or again == {} else again.attempts | default(1) | int -%}
+          {%- set first_answered = first.network.status is defined -%}
+          {%- set first_carried = first.network.status | default([]) is qumulo.cluster.carries_host_network -%}
+          {%- set again_carried = again.network.status | default([]) is qumulo.cluster.carries_host_network -%}
+          {%- set seconds = (edge_rebuild_pass_network_ended | float - edge_rebuild_pass_network_clock | float) | round(1) -%}
+          {%- set first_seconds = (edge_rebuild_pass_network_first_ended | default(edge_rebuild_pass_network_ended) | float
+                                   - edge_rebuild_pass_network_clock | float) | round(1) -%}
+          {{ {'reads': first_reads + again_reads,
+              'seconds': seconds,
+              'reads_until_answered': first_reads if first_answered else none,
+              'seconds_until_answered': first_seconds if first_answered else none,
+              'reads_until_carried': first_reads if first_carried else (first_reads + again_reads) if again_carried else none,
+              'seconds_until_carried': first_seconds if first_carried else seconds if again_carried else none,
+              'ran_out': not (first_carried or again_carried)
+                         and not ('status' in first.unavailable_subsets | default({}) and not first_answered)
+                         and first is not failed and again is not failed,
+              'timeout': edge_rebuild_pass_network_timeout | int,
+              'delay': edge_rebuild_pass_network_delay | int} }}

@@ -1,0 +1,71 @@
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+---
+DOCUMENTATION:
+  name: polled_past
+  short_description: Whether a failed read is one a wait polls past
+  version_added: 0.2.0
+  author: Qumulo, Inc. (@Qumulo)
+  description:
+    - Tells whether a module's registered result is a failed read that a wait goes on past, as one gives while a node
+      restarts behind a gateway, or a result that polling cannot clear. The role waits that test a failed read all use it.
+    - True when the result has C(cluster_unanswered) true, C(cluster_not_ready) true, or a C(status) of 500 or more.
+      C(status) is read as a number, so a numeric string counts, and a value that is not a number counts as 0.
+    - False for any other result. That is an answered read, and also a failed read that polling does not clear, such as a
+      401, a 403, a certificate that does not verify, or the identity guard's finding another cluster at the address.
+    - C(docs/explanation/authentication.md) says which reads carry the keys, and C(docs/reference/README.md) lists them.
+  options:
+    _input:
+      description:
+        - A module's registered result.
+        - A value that is not a mapping fails the test.
+      type: dict
+      required: true
+
+EXAMPLES: |
+  # These tasks carry no connection options. Set them once for the play with module_defaults for
+  # group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+  - name: Wait until the cluster's upgrade reads idle, and stop at a failed read that waiting cannot clear
+    # retry_timeout: 0 sends each read once, so retries and delay are the wait's whole timing. A read that got no
+    # answer, a cluster that is not ready and a 5xx status are polled past. Any other failed read, such as a 401, ends
+    # the wait at once, and the task fails with that read's message.
+    qumulo.cluster.cluster_info:
+      gather_subset: [upgrade]
+      retry_timeout: 0
+    register: upgrade_read
+    until: >-
+      (upgrade_read.cluster is not defined and upgrade_read is not qumulo.cluster.polled_past)
+      or upgrade_read.cluster.upgrade.status.state | default('') == 'UPGRADE_STATE_IDLE'
+    retries: 60
+    delay: 10
+
+  - name: Poll each relationship's record on the DR cluster until it reads ESTABLISHED
+    # In a loop, a read that ends its own poll leaves the other items polling to their end. failed_when keeps the task
+    # from failing before the next task has looked at every item.
+    qumulo.cluster.replication_info:
+      relationship_id: "{{ item }}"
+      side: target
+      retry_timeout: 0
+    loop: "{{ relationship_ids }}"
+    register: dr_records
+    until: >-
+      (dr_records.replication is not defined and dr_records is not qumulo.cluster.polled_past)
+      or (dr_records.replication.relationship | default({}, true)).state | default('') == 'ESTABLISHED'
+    retries: 60
+    delay: 5
+    failed_when: false
+
+  - name: Fail with the first read of those polls that waiting could not clear
+    ansible.builtin.fail:
+      msg: "{{ refused[0].msg }}"
+    when: refused | length > 0
+    vars:
+      refused: "{{ dr_records.results | rejectattr('replication', 'defined') | reject('qumulo.cluster.polled_past') | list }}"
+
+RETURN:
+  _value:
+    description:
+      - V(true) when the result is a failed read that a wait polls past, V(false) for any other result.
+    returned: always
+    type: boolean
+    sample: true

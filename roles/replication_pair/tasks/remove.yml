@@ -8,27 +8,25 @@
 # a holder deletes it for this run alone.
 - name: Delete the relationship on the source, and the records of the target's previous UUIDs
   qumulo.cluster.replication_relationship:
+    cluster: "{{ replication_pair_source_host }}"
     source_path: "{{ replication_pair_relationship.source_path }}"
     target_cluster_uuid: "{{ replication_pair_target_uuid }}"
     target_path: "{{ replication_pair_relationship.target_path }}"
-    previous_target_cluster_uuids: "{{ replication_pair_previous_target_uuids }}"
+    previous_target_cluster_uuids: "{{ replication_pair_previous_targets }}"
     state: absent
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_source }}"
   register: replication_pair_source_result
 
 - name: Delete the target's records of it, keeping the directory and its data
   qumulo.cluster.replication_target:
+    cluster: "{{ replication_pair_target_host }}"
     source_cluster_uuid: "{{ replication_pair_source_uuid }}"
     source_path: "{{ replication_pair_relationship.source_path }}"
     target_path: "{{ replication_pair_relationship.target_path }}"
     release: "{{ replication_pair_release }}"
     previous_source_cluster_uuids: "{{ replication_pair_previous_source_uuids }}"
     state: absent
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_target }}"
   register: replication_pair_target_result
-  when: not replication_pair_target_gone | bool
+  when: not replication_pair_gone | bool
 
 - name: Check that each release deleted the record it is bound to
   qumulo.cluster.replication_pair_plan:
@@ -37,7 +35,7 @@
     target_host: "{{ replication_pair_target_host }}"
     target_path: "{{ replication_pair_relationship.target_path }}"
   register: replication_pair_plan
-  when: not replication_pair_target_gone | bool
+  when: not replication_pair_gone | bool
 
 - name: Record what the removal deleted and left
   ansible.builtin.set_fact:
@@ -48,8 +46,8 @@
       holders: "{{ replication_pair_target_result.holders | default([]) }}"
       notes: >-
         {{ replication_pair_source_result.notes | default([]) + replication_pair_target_result.notes | default([])
-           + (['the target ' ~ replication_pair_target_host ~ ' was not touched, since replication_pair_target_gone says it is gone for good']
-              if replication_pair_target_gone | bool else []) }}
+           + (['the target ' ~ replication_pair_target_host ~ ' was not touched, since target_gone says it is gone for good']
+              if replication_pair_gone | bool else []) }}
 
 - name: Fail on a release that lifted nothing
   ansible.builtin.fail:

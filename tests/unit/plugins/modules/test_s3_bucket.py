@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from urllib.error import URLError
+
 import pytest
 from ansible_collections.qumulo.cluster.plugins.modules import s3_bucket
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID, NO_HEADER
@@ -15,6 +17,7 @@ BUCKET = "/v1/s3/buckets/photos"
 SPOKES = "/v2/portal/spokes/"
 NO_SPOKES = {"entries": []}
 UNLOCKED = {"enabled": False, "default_retention": None}
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
 
 
 def bucket(name="photos", path="/s3/photos", versioning="Unversioned", lock=None):
@@ -92,6 +95,156 @@ def test_create_with_versioning_and_retention_patches_after_the_post(fake_api, r
     assert result["changed"] is True
     assert result["s3_bucket"]["versioning"] == "Enabled"
     assert result["s3_bucket"]["default_retention"] == {"value": 1, "units": "years"}
+
+
+def test_a_patch_refused_after_the_create_fails_as_a_change_naming_the_create(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect(
+        "POST",
+        BUCKETS,
+        body={"name": "photos", "path": "/s3/photos", "create_fs_path": False, "object_lock_enabled": True},
+        response=bucket(versioning="Enabled", lock={"enabled": True, "default_retention": None}),
+    )
+    fake.expect("PATCH", BUCKET, status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, path="/s3/photos", object_lock=True, default_retention={"value": 1, "units": "years"})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert "maybe_applied" not in result
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert result["msg"].endswith("; this task had already created S3 bucket 'photos'")
+
+
+def test_a_refused_create_reports_no_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect("POST", BUCKETS, status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, path="/s3/photos", object_lock=True, default_retention={"value": 1, "units": "years"})
+
+    assert result["failed"] is True
+    assert not result.get("changed")
+    assert "this task had already" not in result["msg"]
+
+
+def test_a_lost_patch_after_the_create_is_read_back_and_fails_as_maybe_applied_without_the_ending(fake_api, run_module):
+    created = bucket(versioning="Enabled", lock={"enabled": True, "default_retention": None})
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect("POST", BUCKETS, body={"name": "photos", "path": "/s3/photos", "create_fs_path": False, "object_lock_enabled": True}, response=created)
+    fake.expect("PATCH", BUCKET, raises=LOST)
+    fake.expect("GET", BUCKETS, response=listed(created))
+
+    result = run(run_module, path="/s3/photos", object_lock=True, default_retention={"value": 1, "units": "years"})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back did not confirm it" in result["msg"]
+    assert "this task had already" not in result["msg"]
+    assert "not sent" not in result["msg"]  # the PATCH is the create's last write
+
+
+def test_a_lost_create_that_needed_a_patch_names_the_patch_never_sent(fake_api, run_module):
+    """The create's POST carries no retention, so the PATCH that sets it was never sent after the lost POST."""
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect("POST", BUCKETS, raises=LOST)
+    fake.expect("GET", BUCKETS, response=listed())  # the list that would show the create took (#637)
+    fake.expect("GET", BUCKETS, response=listed())
+
+    result = run(run_module, path="/s3/photos", object_lock=True, default_retention={"value": 1, "units": "years"})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith("is missing after the write; not sent after the lost write: set default_retention; run the task again")
+    assert [e.method for e in writes(fake)] == ["POST"]
+
+
+def test_a_lost_create_of_an_unlocked_bucket_names_the_versioning_patch(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect("POST", BUCKETS, raises=LOST)
+    fake.expect("GET", BUCKETS, response=listed())
+    fake.expect("GET", BUCKETS, response=listed())
+
+    result = run(run_module, path="/s3/photos", versioning="Enabled")
+
+    assert (result["failed"], result["maybe_applied"]) == (True, True)
+    assert result["msg"].endswith("; not sent after the lost write: set versioning; run the task again")
+
+
+# A lost create the list shows took is settled, so the PATCH after it, never sent, is sent (#637).
+
+
+def test_a_lost_create_the_list_shows_carries_on_with_the_patch(fake_api, run_module):
+    created = bucket(versioning="Enabled", lock={"enabled": True, "default_retention": None})
+    lock = {"enabled": True, "default_retention": {"units": "years", "value": 1}}
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect("POST", BUCKETS, raises=LOST)
+    fake.expect("GET", BUCKETS, response=listed(created))
+    fake.expect("PATCH", BUCKET, body={"lock_config": {"enabled": True, "default_retention": {"value": 1, "units": "years"}}}, if_match=NO_HEADER)
+    fake.expect("GET", BUCKETS, response=listed(bucket(versioning="Enabled", lock=lock)))
+
+    result = run(run_module, path="/s3/photos", object_lock=True, default_retention={"value": 1, "units": "years"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert "maybe_applied" not in result
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert result["s3_bucket"]["default_retention"] == {"value": 1, "units": "years"}
+
+
+def test_a_lost_create_whose_list_shows_the_patch_made_sends_none(fake_api, run_module):
+    """Another client set the versioning after the lost create; the PATCH would send nothing new."""
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect("POST", BUCKETS, raises=LOST)
+    fake.expect("GET", BUCKETS, response=listed(bucket(versioning="Enabled")))
+    fake.expect("GET", BUCKETS, response=listed(bucket(versioning="Enabled")))
+
+    result = run(run_module, path="/s3/photos", versioning="Enabled")
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (True, ["write reconciled after a lost connection"])
+    assert [e.method for e in writes(fake)] == ["POST"]
+
+
+def test_a_bucket_of_the_name_at_another_path_is_not_the_lost_creates(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect("POST", BUCKETS, raises=LOST)
+    fake.expect("GET", BUCKETS, response=listed(bucket(path="/s3/other")))
+    fake.expect("GET", BUCKETS, response=listed(bucket(path="/s3/other")))
+
+    result = run(run_module, path="/s3/photos", versioning="Enabled")
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith("; not sent after the lost write: set versioning; run the task again")
+    assert [e.method for e in writes(fake)] == ["POST"]
+
+
+def test_a_lost_create_whose_list_fails_names_the_patch_never_sent(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed())
+    expect_new_path(fake)
+    fake.expect("POST", BUCKETS, raises=LOST)
+    fake.expect("GET", BUCKETS, status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, path="/s3/photos", versioning="Enabled")
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "; reading back failed: " in result["msg"]
+    assert result["msg"].endswith("; not sent after the lost write: set versioning; run the task again")
+    assert [e.method for e in writes(fake)] == ["POST"]
 
 
 def test_create_fs_path_creates_the_directory_without_checking_it(fake_api, run_module):
@@ -353,6 +506,39 @@ def test_allow_data_loss_aborts_the_unfinished_uploads_then_deletes(fake_api, ru
     assert result["changed"] is True
 
 
+BUCKET_MISSING = error("http_not_found_error", "NoSuchBucket")  # QUIRK-051
+BUCKET_DELETED = "another client deleted S3 bucket 'photos' after this task read it"
+
+
+def test_a_bucket_another_client_deleted_after_this_task_aborted_an_upload_is_a_change(fake_api, run_module):
+    """The abort this task sent destroyed an upload, so the task changed the cluster though another client deleted the bucket."""
+    uploads = {"uploads": [{"id": "u1", "key": "big.iso", "initiated": "2026-11-01T00:00:00Z"}], "paging": {"next": None}}
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed(bucket()))
+    fake.expect("GET", f"{BUCKET}/uploads/?limit=1000", response=uploads)
+    fake.expect("DELETE", f"{BUCKET}/uploads/u1")
+    fake.expect("DELETE", f"{BUCKET}?delete-root-dir=false", status=404, response=BUCKET_MISSING)
+    fake.expect("GET", BUCKETS, response=listed())
+
+    result = run(run_module, state="absent", allow_data_loss=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["s3_bucket"], result["notes"]) == (True, {}, [BUCKET_DELETED])
+
+
+def test_a_bucket_another_client_deleted_before_its_uploads_were_listed_is_unchanged(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed(bucket()))
+    fake.expect("GET", f"{BUCKET}/uploads/?limit=1000", status=404, response=BUCKET_MISSING)
+    fake.expect("GET", BUCKETS, response=listed())
+
+    result = run(run_module, state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (False, [BUCKET_DELETED])
+    assert writes(fake) == []
+
+
 def test_a_lost_delete_is_reconciled_by_listing(fake_api, run_module):
     fake = fake_api()
     fake.expect("GET", BUCKETS, response=listed(bucket()))
@@ -379,3 +565,60 @@ def test_a_lost_create_is_reconciled_by_listing(fake_api, run_module):
     assert not result.get("failed"), result.get("msg")
     assert result["changed"] is True
     assert result["notes"] == ["write reconciled after a lost connection"]
+
+
+def test_the_read_back_ignores_another_writers_lock_when_the_task_leaves_it_unset(fake_api, run_module):
+    locked = {"enabled": True, "default_retention": None}
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed(bucket()))
+    fake.expect("PATCH", BUCKET, body={"versioning": "Enabled"}, if_match=NO_HEADER)
+    fake.expect("GET", BUCKETS, response=listed(bucket(versioning="Enabled", lock=locked)))
+
+    result = run(run_module, versioning="Enabled")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["s3_bucket"]["object_lock"] is True
+
+
+def test_a_lost_write_is_reconciled_when_another_writer_locked_the_bucket(fake_api, run_module):
+    locked = {"enabled": True, "default_retention": None}
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed(bucket()))
+    fake.expect("PATCH", BUCKET, body={"versioning": "Enabled"}, raises=LOST)
+    fake.expect("GET", BUCKETS, response=listed(bucket(versioning="Enabled", lock=locked)))
+
+    result = run(run_module, versioning="Enabled")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert result["s3_bucket"]["object_lock"] is True
+
+
+def test_a_lost_write_that_did_not_apply_fails_as_maybe_applied_on_versioning_alone(fake_api, run_module):
+    locked = {"enabled": True, "default_retention": None}
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed(bucket(versioning="Enabled")))
+    fake.expect("PATCH", BUCKET, body={"versioning": "Suspended"}, raises=LOST)
+    fake.expect("GET", BUCKETS, response=listed(bucket(versioning="Enabled", lock=locked)))
+
+    result = run(run_module, versioning="Suspended")
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on versioning")
+
+
+def test_the_read_back_holds_an_object_lock_the_task_sets_though_this_run_did_not_write_it(fake_api, run_module):
+    """The task's object_lock matches the read, so only versioning is sent; another writer's lock still fails the task."""
+    locked = {"enabled": True, "default_retention": None}
+    fake = fake_api()
+    fake.expect("GET", BUCKETS, response=listed(bucket()))
+    fake.expect("PATCH", BUCKET, body={"versioning": "Enabled"}, if_match=NO_HEADER)
+    fake.expect("GET", BUCKETS, response=listed(bucket(versioning="Enabled", lock=locked)))
+
+    result = run(run_module, versioning="Enabled", object_lock=False)
+
+    assert result["failed"] is True
+    assert result["changed"] is True
+    assert result["msg"].endswith("did not converge on object_lock")

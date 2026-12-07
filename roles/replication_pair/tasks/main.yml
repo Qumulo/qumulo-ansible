@@ -3,29 +3,125 @@
 # SPDX-License-Identifier: MIT
 # The role asserts its own inputs only, as portal_pair does; the inventory's
 # rules are cluster_baseline's step 21, so a play can call the role directly.
+
 - name: Forget the result of an earlier relationship
   ansible.builtin.set_fact:
     replication_pair_result: {}
 
+# The capacity gate reads a target edge's qumulo_capacity from its host, so the role checks it against the baseline's
+# own options for it, before any call, refusing a key they do not list, a license outside their choices or a value of
+# the wrong type, as its argument check did when the capacity was a role argument. The value is given as
+# provided_arguments, which the task's variables of the same name, from a caller or -e, cannot outrank.
+- name: Refuse a target edge's qumulo_capacity that the baseline's options do not take
+  ansible.builtin.validate_argument_spec:
+    argument_spec:
+      replication_pair_target_capacity: >-
+        {{ (lookup('ansible.builtin.file', role_path ~ '/../cluster_baseline/meta/argument_specs.yml') | ansible.builtin.from_yaml)
+           .argument_specs.main.options['qumulo_capacity'] }}
+    provided_arguments:
+      replication_pair_target_capacity: "{{ hostvars[replication_pair_target_host].qumulo_capacity }}"
+  when:
+    - replication_pair_target_host | default('', true) | string in groups['qumulo_edges'] | default([])
+    - hostvars[replication_pair_target_host].qumulo_capacity | default(none) is not none
+
+# The argument check passes a variable its options do not list, so a play written for the arguments these replaced
+# would run with them ignored: an existing relationship's port reset to the target host's, or a capacity that no
+# longer gates. The role refuses them instead, before any call.
+- name: Refuse an argument the role no longer takes, naming what replaced it
+  ansible.builtin.assert:
+    that: replication_pair_removed == []
+    fail_msg: >-
+      The replication_pair role no longer takes
+      {{ replication_pair_removed | map('extract', replication_pair_replaced_by) | join('; ') }}. Remove
+      {{ replication_pair_removed | join(', ') }} from the play.
+    quiet: true
+  vars:
+    replication_pair_removed: >-
+      {{ query('ansible.builtin.varnames', '^replication_pair_(source|target|target_port|target_capacity)$') | sort }}
+    replication_pair_replaced_by:
+      replication_pair_source: >-
+        replication_pair_source: name the source's inventory host in replication_pair_source_host, and give its
+        connection in that host's qumulo_* variables
+      replication_pair_target: >-
+        replication_pair_target: name the target's inventory host in replication_pair_target_host, and give its
+        connection in that host's qumulo_* variables
+      replication_pair_target_port: "replication_pair_target_port: set the target host's qumulo_replication_port"
+      replication_pair_target_capacity: >-
+        replication_pair_target_capacity: set the target host's qumulo_capacity, with the host in qumulo_edges
+
+# Each cluster's UUID is its inventory host's qumulo_cluster_uuid, the UUID the connection plugin's guard checks. Only a
+# target gone for good that has left the inventory, which no task reaches, takes its relationship's target_cluster_uuid.
 - name: Name the relationship and its two clusters
   ansible.builtin.set_fact:
-    replication_pair_state: "{{ replication_pair_relationship.state | default('present') }}"
-    replication_pair_source_uuid: "{{ replication_pair_source.expected_cluster_uuid | default('') | lower }}"
+    replication_pair_state: "{{ replication_pair_relationship.state | default('present', true) }}"
+    replication_pair_source_uuid: >-
+      {{ (hostvars[replication_pair_source_host] | default({})).qumulo_cluster_uuid | default('', true) | lower }}
     replication_pair_target_uuid: >-
-      {{ ((replication_pair_target | default({}, true)).expected_cluster_uuid
-          | default(replication_pair_relationship.target_cluster_uuid | default(''), true)) | lower }}
+      {{ (replication_pair_relationship.target_cluster_uuid | default('', true)
+          if replication_pair_gone | bool and replication_pair_target_host | default('', true) | string not in groups['all']
+          else (hostvars[replication_pair_target_host] | default({})).qumulo_cluster_uuid | default('', true)) | lower }}
     replication_pair_name: >-
-      {{ replication_pair_relationship.source_path | default('') }} to
-      {{ replication_pair_target_host }}:{{ replication_pair_relationship.target_path | default('') }}
+      {{ replication_pair_relationship.source_path | default('', true) }} to
+      {{ replication_pair_target_host }}:{{ replication_pair_relationship.target_path | default('', true) }}
+
+# Neither wins, since target_gone decides whether the target is touched and strict_capacity whether a shortfall
+# refuses. cluster_baseline's step 21 sets each variable as the entry does.
+- name: Refuse a role variable set apart from the relationship's key
+  ansible.builtin.assert:
+    that: replication_pair_set_apart | length == 0
+    fail_msg: "{{ replication_pair_name }}: {{ replication_pair_set_apart | join('; ') }}; set one of them, or both alike"
+    quiet: true
+  vars:
+    replication_pair_set_apart: >-
+      {{ ([replication_pair_gone_set_apart]
+          if replication_pair_target_gone | default(none) is not none
+             and replication_pair_relationship.target_gone | default(none) is not none
+             and replication_pair_target_gone | bool != replication_pair_relationship.target_gone | bool
+          else [])
+         + ([replication_pair_strict_set_apart]
+            if replication_pair_strict_capacity | default(none) is not none
+               and replication_pair_relationship.strict_capacity | default(none) is not none
+               and replication_pair_strict_by_variable != replication_pair_strict_by_key
+            else []) }}
+    # target_gone as replication_pair_gone reads the variable; strict_capacity as replication_target reads it.
+    replication_pair_gone_set_apart: >-
+      replication_pair_target_gone is {{ 'true' if replication_pair_target_gone | bool else 'false' }}, but the
+      relationship's target_gone is {{ 'true' if replication_pair_relationship.target_gone | bool else 'false' }}
+    replication_pair_strict_by_variable: >-
+      {{ (replication_pair_strict_capacity | string | trim | lower) in replication_pair_true_spellings }}
+    replication_pair_strict_by_key: >-
+      {{ (replication_pair_relationship.strict_capacity | string | trim | lower) in replication_pair_true_spellings }}
+    replication_pair_strict_set_apart: >-
+      replication_pair_strict_capacity is {{ 'true' if replication_pair_strict_by_variable else 'false' }}, but the
+      relationship's strict_capacity is {{ 'true' if replication_pair_strict_by_key else 'false' }}
 
 # The restore's files are named by this key's hash, and a rebuild report's held: list holds it.
 - name: Name the relationship's key, its paths without their trailing slash
   ansible.builtin.set_fact:
     replication_pair_key:
-      source_path: "{{ (replication_pair_relationship.source_path | default('') | regex_replace('/+$', '')) or '/' }}"
+      source_path: "{{ (replication_pair_relationship.source_path | default('', true) | regex_replace('/+$', '')) or '/' }}"
       target_host: "{{ replication_pair_target_host }}"
       target_cluster_uuid: "{{ replication_pair_target_uuid }}"
-      target_path: "{{ (replication_pair_relationship.target_path | default('') | regex_replace('/+$', '')) or '/' }}"
+      target_path: "{{ (replication_pair_relationship.target_path | default('', true) | regex_replace('/+$', '')) or '/' }}"
+
+# Every task names its cluster by inventory host, so a host that is not one is refused before any read. Only a target
+# gone for good, whose target-side tasks are skipped, may have left the inventory.
+- name: Require the source host, and a target host unless the target is gone for good, to be inventory hosts
+  ansible.builtin.assert:
+    that:
+      - >-
+        not (replication_pair_source_host is not string or replication_pair_source_host not in hostvars
+             or replication_pair_source_host not in groups['all'])
+      - >-
+        replication_pair_gone | bool
+        or not (replication_pair_target_host is not string or replication_pair_target_host not in hostvars
+                or replication_pair_target_host not in groups['all'])
+    fail_msg: >-
+      {{ replication_pair_name }}: replication_pair_source_host
+      ({{ replication_pair_source_host | default('unset', true) }}) must name an inventory host, and so must
+      replication_pair_target_host ({{ replication_pair_target_host | default('unset', true) }}) unless target_gone says
+      the target is gone for good; add a cluster outside the inventory with ansible.builtin.add_host first
+    quiet: true
 
 - name: Require two different cluster UUIDs, the paths, and a target address that is an IP literal
   ansible.builtin.assert:
@@ -33,15 +129,16 @@
       - replication_pair_source_uuid | length > 0
       - replication_pair_target_uuid | length > 0
       - replication_pair_source_uuid != replication_pair_target_uuid
-      - replication_pair_relationship.source_path | default('') | length > 0
-      - replication_pair_relationship.target_path | default('') | length > 0
+      - replication_pair_relationship.source_path | default(none) is string and replication_pair_relationship.source_path | length > 0
+      - replication_pair_relationship.target_path | default(none) is string and replication_pair_relationship.target_path | length > 0
       - >-
         replication_pair_state == 'absent'
         or replication_pair_target_address | default('', true) | string is match(replication_pair_ipv4)
         or replication_pair_target_address | default('', true) | string is match(replication_pair_ipv6)
     fail_msg: >-
-      {{ replication_pair_name }}: replication_pair_source and replication_pair_target must each set
-      expected_cluster_uuid to its own cluster's UUID, and the two must differ; the relationship needs source_path and
+      {{ replication_pair_name }}: the inventory hosts replication_pair_source_host and replication_pair_target_host
+      name must each set qumulo_cluster_uuid to its own cluster's UUID, and the two must differ, a target gone for good
+      that has left the inventory taking the relationship's target_cluster_uuid; the relationship needs source_path and
       target_path; and replication_pair_target_address, the target host's qumulo_replication_address, must be the IP
       address the source reaches the target at, never a host name
       (it is {{ replication_pair_target_address | default('unset', true) }})
@@ -57,11 +154,10 @@
       - replication_pair_state == 'absent'
       - replication_pair_release == []
     fail_msg: >-
-      {{ replication_pair_name }}: replication_pair_target_gone removes a relationship whose target is gone for good,
-      so it needs state absent; it deletes only on the source, so a release, which binds to a record on the target,
-      has nothing to lift
+      {{ replication_pair_name }}: target_gone removes a relationship whose target is gone for good, so it needs state
+      absent; it deletes only on the source, so a release, which binds to a record on the target, has nothing to lift
     quiet: true
-  when: replication_pair_target_gone | bool
+  when: replication_pair_gone | bool
 
 - name: Pair or remove
   ansible.builtin.include_tasks:

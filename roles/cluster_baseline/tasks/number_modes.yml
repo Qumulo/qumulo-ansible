@@ -1,0 +1,24 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The refusal of a directory's mode or a share's create mode that is not a string. The modules refuse a number, but
+# ansible-core 2.16 hands a number read off an entry to the module as text, such as "420" for an unquoted 0644, which the
+# module would apply as an octal mode. The caller gives cluster_baseline_mode_entries, a list of [where, key, value] for
+# each mode a run would send its module: step 2's checks give every entry unless the portal is declared paused or
+# suspended, and the directories step gives every entry it applies.
+- name: Refuse a mode that is not a string
+  ansible.builtin.assert:
+    that: cluster_baseline_mode_refusals | length == 0
+    fail_msg: "{{ inventory_hostname }}: {{ cluster_baseline_mode_refusals | join('; ') }}"
+    quiet: true
+  vars:
+    cluster_baseline_mode_refusals: >-
+      {%- set found = namespace(lines=[]) -%}
+      {%- for where, key, value in cluster_baseline_mode_entries if value is not none and value is not string -%}
+        {%- set found.lines = found.lines + [where ~ ': ' ~ key ~ ' ' ~ value ~ (
+              " is a number, as YAML reads an unquoted 0" ~ ('%o' | format(value)) ~ ' or ' ~ value
+              ~ "; quote the mode as written, such as '0755'"
+              if value is integer and value is not boolean
+              else " is not a string; quote the mode, such as '0755'")] -%}
+      {%- endfor -%}
+      {{ found.lines }}

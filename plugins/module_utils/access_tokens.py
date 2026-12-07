@@ -299,7 +299,8 @@ class AccessToken:
             except QumuloError as e:
                 raise QumuloMaybeApplied(
                     f"{lost}; the tokens of {name} could not be read after it either ({e}), so a token whose bearer is lost may be left. "
-                    "With no token before, run the task with state: rotated, which replaces it; with one, run state: absent, then state: present"
+                    "With no token before, run the task with state: rotated, which replaces it; with one, run state: absent, then state: present",
+                    **{**e.details, "changed": True, "maybe_applied": True},
                 ) from None
             orphans = [token["id"] for token in listed if token["id"] not in known]
             if not orphans:
@@ -313,7 +314,7 @@ class AccessToken:
                 except QumuloError as e:
                     raise QumuloError(
                         f"{lost}; the token {orphan} was made but its bearer was lost, and deleting it failed ({e}); remove {orphan} by hand",
-                        changed=True,
+                        **{**e.details, "changed": True},
                     ) from None
             raise QumuloError(
                 f"{lost}; the token was made but its bearer was lost, so deleted {', '.join(orphans)}, and kept the old tokens; run the task again",
@@ -334,7 +335,9 @@ class AccessToken:
         try:
             self._delete(token_id)
         except QumuloError as e:
-            raise QumuloError(f"{problem}, and could not delete the token, whose bearer is lost: {e}; remove {token_id} by hand", changed=True) from None
+            raise QumuloError(
+                f"{problem}, and could not delete the token, whose bearer is lost: {e}; remove {token_id} by hand", **{**e.details, "changed": True}
+            ) from None
         raise QumuloError(f"{problem}, so deleted {token_id}, whose bearer would be lost, and kept the old tokens; run the task again", changed=True)
 
     def _fail_after_store(self, name, made_keys, problem, kept, details=None, maybe_gone=None):
@@ -361,14 +364,15 @@ class AccessToken:
         try:
             after = self._listed(owner)
         except QumuloError as e:
-            self._fail_after_store(name, made_keys, f"the tokens of {name} could not be read to confirm it ({e})", old_ids)
+            self._fail_after_store(name, made_keys, f"the tokens of {name} could not be read to confirm it ({e})", old_ids, details=e.details)
         if any(token["id"] == token_id for token in after):
             return after
         try:
             self._delete(token_id)
         except QumuloError as e:
             raise QumuloError(
-                f"access token {token_id} is missing after it was made, and deleting it failed: {e}; its bearer is kept in {secret_file}", changed=True
+                f"access token {token_id} is missing after it was made, and deleting it failed: {e}; its bearer is kept in {secret_file}",
+                **{**e.details, "changed": True},
             ) from None
         try:
             _unlink(secret_file)
@@ -380,11 +384,14 @@ class AccessToken:
         raise QumuloError(f"access token {token_id} is missing after it was made; deleted it and its bearer's file; run the task again", changed=True)
 
     def _delete(self, token_id):
+        """Whether this request deleted the token; False when another client's delete came first."""
         try:
             self.client.delete(ACCESS_TOKEN, params={"id": token_id})
         except QumuloApiError as e:
             if not (e.status == 404 and e.is_(NOT_FOUND)):  # listed a moment ago, so a 404 is another client's delete
                 raise
+            return False
+        return True
 
     # absent
 
@@ -393,18 +400,22 @@ class AccessToken:
             if token["id"] == self._in_use():
                 self._require_continuity(token["id"], name, "would be removed")
         connection_changed = False
+        deleted, gone = [], set()
         if not self.module.check_mode:
-            deleted = []
             for token in sorted(tokens, key=lambda token: token["id"] == self._in_use()):  # the token in use last
                 try:
-                    self._delete(token["id"])
+                    if self._delete(token["id"]):
+                        deleted.append(token["id"])
+                    else:
+                        gone.add(token["id"])
+                        self.notes.append(f"another client deleted access token {token['id']} of {name} after this task read it")
                 except QumuloError as e:
                     if not deleted:
                         raise
                     raise QumuloError(f"deleted access tokens {', '.join(deleted)} of {name}, but then {e}", **{**e.details, "changed": True}) from None
-                deleted.append(token["id"])
                 connection_changed = connection_changed or token["id"] == self._in_use()
-        result = self._result(bool(tokens), name, tokens, [])
+        before = [token for token in tokens if token["id"] not in gone]  # another client's delete is not this task's change
+        result = self._result(bool(tokens) if self.module.check_mode else bool(deleted), name, before, [])
         if connection_changed:
             result["connection_token_changed"] = True
         return result

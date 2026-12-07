@@ -11,24 +11,24 @@
 - name: Keep or make the S3 access keys, the removals first
   qumulo.cluster.s3_access_key:
     user: "{{ item.user }}"
-    access_key_id: "{{ item.access_key_id | default(omit) }}"
+    access_key_id: "{{ omit if item.access_key_id | default(none) is none else item.access_key_id }}"
     # Every id this user's present entries declare, so a rebuild makes each gone key again, and no more.
     declared_access_key_ids: >-
       {%- set found = namespace(ids=[]) -%}
-      {%- for entry in qumulo_s3_access_keys | default([])
-            if entry.user == item.user and entry.state | default('present') != 'absent'
+      {%- for entry in qumulo_s3_access_keys | default([], true)
+            if entry.user == item.user and entry.state | default('present', true) != 'absent'
                and entry.access_key_id | default('', true) | string | length > 0 -%}
         {%- set found.ids = found.ids + [entry.access_key_id | string] -%}
       {%- endfor -%}
       {{ found.ids }}
     secret_destination: >-
-      {{ item.secret_destination | default((cluster_baseline_artifact_dir ~ '/' ~ inventory_hostname ~ '/secrets')
-         if cluster_baseline_artifact_dir else omit) }}
-    state: "{{ item.state | default('present') }}"
+      {{ item.secret_destination | default((cluster_baseline_artifact_root ~ '/' ~ inventory_hostname ~ '/secrets')
+         if cluster_baseline_artifact_root else omit, true) }}
+    state: "{{ item.state | default('present', true) }}"
   loop: >-
     {%- set found = namespace(removals=[], others=[]) -%}
-    {%- for entry in qumulo_s3_access_keys | default([]) -%}
-      {%- if entry.state | default('present') == 'absent' -%}
+    {%- for entry in qumulo_s3_access_keys | default([], true) -%}
+      {%- if entry.state | default('present', true) == 'absent' -%}
         {%- set found.removals = found.removals + [entry] -%}
       {%- else -%}
         {%- set found.others = found.others + [entry] -%}
@@ -36,7 +36,7 @@
     {%- endfor -%}
     {{ found.removals + found.others }}
   loop_control:
-    label: "{{ item.user }} {{ item.access_key_id | default('') }}"
+    label: "{{ item.user }} {{ item.access_key_id | default('', true) }}"
   register: cluster_baseline_s3_key_results
   # Each entry runs, and a failed one keeps failed: true for the assert below, which names it.
   ignore_errors: true
@@ -67,9 +67,9 @@
     that: cluster_baseline_s3_key_failures == []
     fail_msg: >-
       {{ inventory_hostname }}: {{ cluster_baseline_s3_key_failures | join('; ') }}{{
-      '; no artifact directory is set, as for a host from no inventory file or directory, so set
-      cluster_baseline_artifact_dir or the entry\'s secret_destination for the files of new keys\' secrets'
-      if not cluster_baseline_artifact_dir and cluster_baseline_s3_key_failures | select('search', 'set secret_destination') | list
+      "; no artifact directory is set, as for a host from no inventory file or directory, so set
+      cluster_baseline_artifact_dir or the entry's secret_destination for the files of new keys' secrets"
+      if not cluster_baseline_artifact_root and cluster_baseline_s3_key_failures | select('search', 'set secret_destination') | list
       else '' }}
     quiet: true
   vars:

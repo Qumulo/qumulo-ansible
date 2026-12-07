@@ -3,26 +3,35 @@
 # SPDX-License-Identifier: MIT
 # The restore's target read: one list of target relationships per target
 # host of replication_pair_targets_edge's present relationships, or of those
-# among them replication_pair_targets_hosts names, each reached with its
-# entry of replication_pair_connections. Each host's list, or the error it
-# answered with, joins replication_pair_restore_targets, keyed by the host,
-# as {target_relationships} or {error}. It never fails, so a target that does not
-# answer never stops the play that reads it; failed_when clears a failed
-# read's failed, so only its missing list tells it.
+# among them replication_pair_targets_hosts names, each reached by its
+# inventory host name. Each host's list, or the error it answered with, joins
+# replication_pair_restore_targets, keyed by the host, as {target_relationships}
+# or {error}. A target that does not answer never stops the play that reads
+# it; failed_when clears a failed read's failed, so only its missing list tells
+# it. A target host without a qumulo_api_host fails the play before any read,
+# and a read the connection plugin refuses, such as for a credential of the
+# host that does not render, stops the play with the plugin's message: it never
+# reached the target, which may be up.
+
+- name: Run the restore's checks before any read
+  ansible.builtin.include_tasks: restore_opening.yml
+  vars:
+    replication_pair_opening_edge: "{{ replication_pair_targets_edge }}"
+    replication_pair_opening_all: false
+
 - name: Read the target relationships of each target host
   qumulo.cluster.replication_info:
+    cluster: "{{ item }}"
     gather_subset: [target]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[item] | default({}) }}"
   loop: >-
     {%- set found = namespace(hosts=[]) -%}
-    {%- for entry in hostvars[replication_pair_targets_edge].qumulo_replication_relationships | default([])
-          if entry.state | default('present') == 'present' and entry.target | default('') in hostvars -%}
+    {%- for entry in hostvars[replication_pair_targets_edge].qumulo_replication_relationships | default([], true)
+          if entry.state | default('present', true) == 'present' and entry.target | default('', true) in hostvars -%}
       {%- set found.hosts = found.hosts + [entry.target] -%}
     {%- endfor -%}
-    {{ found.hosts | unique | select('in', replication_pair_targets_hosts | default(found.hosts)) | list }}
+    {{ found.hosts | unique(case_sensitive=true) | select('in', replication_pair_targets_hosts | default(found.hosts)) | list }}
   register: replication_pair_targets_read
-  failed_when: false
+  failed_when: replication_pair_targets_read.qumulo_connection_refused | default(false)
 
 - name: Record each target host's list, or its error
   ansible.builtin.set_fact:

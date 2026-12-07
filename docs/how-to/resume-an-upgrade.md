@@ -16,10 +16,12 @@ When you finish, the fleet is on its target and a further run changes nothing.
   The report is `artifacts/upgrade-<UTC>.yml` beside the inventory, or in `cluster_upgrade_artifact_dir` when you set it.
   It holds the plan and every hop so far, a failed hop included ([The report](../reference/upgrade.md#the-report)).
 - Run from the controller that ran the upgrade, with the same `cluster_upgrade_artifact_dir` (commit records and
-  reports) and `edge_rebuild_artifact_dir` (restore locks).
-  Both default to `artifacts/` beside the inventory.
-  Another controller, or a run with either directory moved, doesn't see the records or locks, so keep one artifact
-  directory that every controller running the upgrade shares.
+  reports) and the same restore directory, `replication_pair_artifact_dir` or else `edge_rebuild_artifact_dir` (restore
+  locks).
+  `cluster_upgrade_artifact_dir` and `edge_rebuild_artifact_dir` default to `artifacts/` beside the inventory, and
+  `replication_pair_artifact_dir`, when set, comes first.
+  Another controller, or a run with a directory that no variable names any more, doesn't see the records or locks, so
+  keep one artifact directory that every controller running the upgrade shares.
 - A refusal from the plan carries its code in the report's `plan.refusals`, and a warning its code in `plan.warnings`.
   A failure during a hop carries only its message.
   Find the message in [Troubleshooting](../reference/troubleshooting.md#upgrades), whose tables give each code, `F` for a
@@ -187,11 +189,16 @@ edge01's reboot is paused, and this run did not pause it. Follow ...
 
 ## A restore lock another run holds
 
-The run takes each host's restore lock, `<edge_rebuild_artifact_dir>/<host>/restore/lock`, for every host it moves or
-reboots and every host whose replication targets one of them.
-By default that directory is `artifacts/` beside the inventory.
-A lock held by a restore or by another upgrade run fails that host (F22), and the run holds that host and every host it
-replicates to, in every hop that moves them.
+The run takes each host's restore lock, `<host>/restore/lock`, for every host it moves or reboots and every host whose
+replication targets one of them.
+The lock is one file under each directory of the host's list, the files the host's restore takes.
+A lock held by a restore or by another upgrade run fails that host (F22), in any directory the scan reads: a live lock
+of the host at none of the paths the run takes, as a restore holds that started under an earlier setting of its
+directory, fails it too, with a message that says so.
+Wait for that run to end or its lease to run out, or, if it was a restore that stopped, resume it with
+`replication_pair_artifact_dir` set to the directory where that run keeps its records, which the refusal of a lock away
+from the run's paths names, from the controller that ran it.
+The run holds that host and every host it replicates to, in every hop that moves them.
 The rest of the fleet goes on, and the run ends after the first hop that moves one of those hosts.
 [Restore locks](../reference/upgrade.md#restore-locks) gives the path and the takeover rules, and
 [why a lock is taken](../explanation/upgrades.md#restore-locks) the reason.
@@ -201,9 +208,15 @@ The rest of the fleet goes on, and the run ends after the first hop that moves o
 
 2. Wait for that run to end or its lease to run out, then run the upgrade again.
    Remove the lock file only if that process is gone from the controller the refusal names.
+   That run locked the host under each of its directories, so it left one file under each, except under a directory it
+   could not write.
+   List the locks under each artifact directory with `replication_restore_info`, as
+   [Find and clear restore records and locks](restore-replica.md#find-and-clear-restore-records-and-locks) shows, and
+   remove that process's `lock` under each directory:
 
    ```sh
    rm artifacts/edge02/restore/lock
+   rm <other-directory>/edge02/restore/lock
    ```
 
 A run stopped with Ctrl-C, or killed, never reaches its end and leaves its locks.

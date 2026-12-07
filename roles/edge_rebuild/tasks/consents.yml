@@ -1,0 +1,40 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# This role's start check, which its main entry point runs, and edge_cache_resize with include_role when the run allows
+# a rebuild. It runs cluster_baseline's by path, so that lookup('vars') reads this role's vars.
+
+- name: Refuse a consent the inventory gives, since it belongs to the run that needs it
+  ansible.builtin.include_tasks: "{{ role_path }}/../cluster_baseline/tasks/stored_consents.yml"
+  vars:
+    cluster_baseline_stored_consents: "{{ edge_rebuild_consents }}"
+    cluster_baseline_stored_lists: {edge_rebuild_acknowledge: "{{ edge_rebuild_acknowledge_areas }}"}
+    cluster_baseline_stored_unread: []
+    cluster_baseline_stored_host: edge
+    cluster_baseline_stored_reader: role
+
+# -e outranks the portal_pair_allow_data_loss that drain.yml passes portal_pair, from edge_rebuild_allow_data_loss, so
+# given to a rebuild it would force the drain's deletes past the rebuild's consent and its record. Refused whenever
+# hostvars holds a true one, from -e as well as the inventory or set_fact, unlike the inventory's consents above; a
+# play's vars, which hostvars lacks, lose to the include's vars anyway.
+- name: Refuse portal_pair's consent, which a rebuild never takes
+  ansible.builtin.assert:
+    that: >-
+      hostvars[inventory_hostname].portal_pair_allow_data_loss | default(none) is none
+      or not hostvars[inventory_hostname].portal_pair_allow_data_loss | bool
+    fail_msg: >-
+      {{ inventory_hostname }}: the run gives portal_pair_allow_data_loss, which a rebuild never takes: it would delete the
+      edge's portals without the drain and without the rebuild's own consent, and the predestroy record would say no
+      delete was forced. Remove it from the inventory and the command line; to delete a portal without the drain and
+      lose the writes the edge made that the hub has not received, pass -e edge_rebuild_allow_data_loss=true on a run
+      limited to this edge (-l {{ inventory_hostname }}).
+    quiet: true
+
+# A rebuild passes portal_pair absent at the drain and present at the replay's step 16, and -e outranks both, so any
+# portal_pair_state given with -e is wrong at one of them. portal_state.yml reads it under each of the two, as
+# portal_pair would, so only -e is refused: an inventory value or a set_fact reaches neither.
+- name: Refuse a portal_pair_state given with -e, which outranks both values a rebuild passes portal_pair
+  ansible.builtin.include_tasks: portal_state.yml
+  loop: [absent, present]
+  vars:
+    portal_pair_state: "{{ item }}"

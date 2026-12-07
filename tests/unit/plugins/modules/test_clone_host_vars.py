@@ -512,7 +512,8 @@ def test_the_sources_s3_access_keys_are_dropped_with_a_note_and_without_their_su
 def test_every_variable_capture_writes_has_a_rule():
     capture_py = (ROOT / "plugins" / "module_utils" / "capture.py").read_text(encoding="utf-8")
     capture_yml = (ROOT / "playbooks" / "capture.yml").read_text(encoding="utf-8")
-    areas = yaml.safe_load((ROOT / "roles" / "cluster_baseline" / "vars" / "main.yml").read_text(encoding="utf-8"))["cluster_baseline_area_variables"]
+    ownership = ROOT / "roles" / "cluster_baseline" / "vars" / "main" / "ownership.yml"
+    areas = yaml.safe_load(ownership.read_text(encoding="utf-8"))["cluster_baseline_area_variables"]
     written = set(re.findall(r'host_vars(?:\[|\.setdefault\()"(qumulo_\w+)"', capture_py))
     written |= set(re.findall(r"'(qumulo_\w+)'", capture_yml)) | set(re.findall(r'= "(qumulo_\w+)"', capture_py))
     written |= {name.split(".")[0] for names in areas.values() for name in ([names] if isinstance(names, str) else names)}
@@ -630,6 +631,13 @@ def test_what_is_supplied_or_already_on_the_clone_is_not_needed():
     assert derive(target=target, allow_configured_target=True)["first_pass_needs"] == []
     supplied = ["qumulo_ad.join_password", "qumulo_ad.join_user", "qumulo_local_users[svc-backup].password"]
     assert derive(supplied=supplied)["first_pass_needs"] == []
+
+
+def test_a_user_the_clone_holds_under_another_letter_case_needs_no_password():
+    users = [*USERS[:2], {**USERS[2], "name": "SVC-Backup"}]
+    target = {"host_vars": {"qumulo_local_users": users, "qumulo_ad": {"domain": "corp.example.com"}}}
+
+    assert derive(target=target, allow_configured_target=True)["first_pass_needs"] == []
 
 
 def test_a_clone_joined_to_another_domain_needs_the_join_credentials():
@@ -839,3 +847,67 @@ def test_a_tenant_whose_every_nested_share_is_left_out_keeps_no_empty_list():
     (hr,) = derive(capture=tenant_capture(tenants=tenants))["host_vars"]["qumulo_tenants"]
 
     assert "smb_shares" not in hr
+
+
+def test_tenants_the_inventory_defines_are_returned_as_the_clone_writes_them_for_the_entry_by_entry_check():
+    """Issue #362: the file cannot hold qumulo_tenants beside the inventory's, so the tenants come back apart, without
+    their networks and the entries the clone leaves out, for host_vars_duplicates to judge against the inventory's."""
+    written = derive(capture=tenant_capture())
+
+    result = derive(capture=tenant_capture(), inventory_defines={"qumulo_tenants": None})
+
+    assert "qumulo_tenants" not in result["host_vars"]
+    assert result["captured_tenants"] == written["host_vars"]["qumulo_tenants"]
+    assert written["captured_tenants"] is None
+    note = notes_of(result)["qumulo_tenants"]
+    assert note.startswith(INVENTORY_WHY)
+    assert "each share and export of the source's tenants that the inventory does not declare" in note
+
+
+@pytest.mark.parametrize("variable", ["qumulo_capacity", "qumulo_dns"])
+def test_an_inventory_mapping_in_which_every_key_is_empty_defines_nothing_and_its_note_says_so(variable):
+    """Issue #549: an empty key list passes the secrets-alone test too, but gives no key at all, so the source's mapping
+    is kept as for a null, and the note says that instead of naming an empty list of keys."""
+    result = derive(inventory_defines={variable: []})
+
+    assert result["host_vars"][variable] == COPIED[variable]
+    note = notes_of(result)[variable]
+    assert note.startswith(
+        "the target's inventory, or -e, gives it as a mapping in which every key is null, or the empty string for a secret, which defines "
+        "nothing, as a null does"
+    )
+    assert "gives only" not in note
+    # Deleting a mapping with secrets would leave the inventory's placeholders in force.
+    if variable == "qumulo_capacity":
+        assert note.endswith("; give its secrets in clone_edge_supply, as its supply lines say")
+    else:
+        assert note.endswith("; delete it here to leave the inventory's in force")
+
+
+@pytest.mark.parametrize(
+    ("variable", "keys", "blank", "kept"),
+    [
+        pytest.param("qumulo_ftp_settings", [], ["greeting"], False, id="a-blank-setting-is-given"),
+        pytest.param("qumulo_ad", [], ["join_password", "join_user"], True, id="blank-secrets-are-placeholders"),
+        pytest.param("qumulo_ad", ["join_user"], ["join_password"], True, id="a-blank-secret-beside-a-given-one"),
+    ],
+)
+def test_an_empty_string_in_an_inventory_mapping_counts_as_given_unless_it_is_a_secret(variable, keys, blank, kept):
+    """Issue #549: an empty string clears a setting, such as an FTP greeting, so the inventory gives that key; only a
+    secret's empty string is a placeholder, which gives nothing."""
+    result = derive(inventory_defines={variable: keys}, inventory_blank={variable: blank})
+
+    assert (variable in result["host_vars"]) == kept
+    assert notes_of(result)[variable].startswith(INVENTORY_WHY) != kept
+    # A secret's placeholder is not one the inventory supplies.
+    assert "qumulo_ad.join_password" in result["first_pass_needs"]
+
+
+def test_the_note_on_a_flat_list_the_inventory_defines_names_each_source_entry_not_written():
+    """Issue #362, the ruling on S5: the inventory's list applies, so the source's own entries are noted, by name."""
+    result = derive(inventory_defines={"qumulo_smb_shares": None, "qumulo_nfs_exports": None})
+
+    notes = notes_of(result)
+    assert notes["qumulo_smb_shares"].startswith(INVENTORY_WHY)
+    assert notes["qumulo_smb_shares"].endswith("; the source's SMB share scratch is not written")
+    assert notes["qumulo_nfs_exports"].endswith("; the source's NFS export /scratch is not written")

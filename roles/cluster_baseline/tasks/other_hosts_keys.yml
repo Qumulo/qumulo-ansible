@@ -1,0 +1,44 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The check of the keys of other hosts' variables that this host's run hands to a role, whose argument check would
+# refuse a key the variable does not take only at its step, after earlier steps have written: step 16 hands the hub's
+# qumulo_portal_hosts to portal_pair, and step 21, and the restore's check pass, hand each relationship target's
+# qumulo_directories to replication_pair. Step 21 runs the role for every entry, absent and target_gone included, so
+# every entry's target is checked. The options for those two variables are this role's own, which
+# tools/tests/test_examples.py holds equal to those roles' copies, so this check refuses what theirs would.
+# replication_pair checks an edge target's qumulo_capacity, which it reads from that host's own variables, against the
+# same options, but only at step 21, after earlier steps have written. It reads only the
+# inventory: a host outside the play, or one that cannot be reached, is checked as well, and a target outside the
+# inventory, which the run reads nothing of, is not. With cluster_baseline_other_hosts_restore, as the restore reads
+# them: the targets of present relationships alone, and no hub.
+
+- name: Check the keys of the hub's and the replication targets' variables that the run hands to a role
+  ansible.builtin.validate_argument_spec:
+    # validate_argument_spec fills an option the item lacks from this host's own variables, so the spec holds only the item's.
+    argument_spec: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/meta/argument_specs.yml') | from_yaml).argument_specs.main.options
+         | dict2items | selectattr('key', 'in', cluster_baseline_other_hosts_read[item]) | items2dict }}
+    provided_arguments: >-
+      {{ dict(cluster_baseline_other_hosts_read[item] | zip(cluster_baseline_other_hosts_read[item] | map('extract', hostvars[item]))) }}
+  loop: "{{ cluster_baseline_other_hosts_read | dict2items | selectattr('value') | map(attribute='key') | list }}"
+  vars:
+    # {host: the names of its variables the run hands on}, as replication_relationship.yml and portal.yml pass them.
+    cluster_baseline_other_hosts_read: >-
+      {%- set found = namespace(names={}) -%}
+      {%- set restore = cluster_baseline_other_hosts_restore | default(false) | bool -%}
+      {%- set targets = namespace(names=[]) -%}
+      {%- for entry in qumulo_replication_relationships | default([], true) | select('mapping')
+            if not restore or entry.state | default('present', true) != 'absent' -%}
+        {%- set targets.names = targets.names + [entry.target | default('', true)] -%}
+      {%- endfor -%}
+      {%- for name in targets.names | select('string') | select('in', hostvars) | unique(case_sensitive=true) -%}
+        {%- set edge = name in groups['qumulo_edges'] | default([]) and hostvars[name].qumulo_capacity | default(none) is not none -%}
+        {%- set found.names = found.names | combine({name: (['qumulo_directories'] + (['qumulo_capacity'] if edge else []))
+                                                           | select('in', hostvars[name]) | list}) -%}
+      {%- endfor -%}
+      {%- set hub = qumulo_portal.hub | default('', true) if qumulo_portal | default(none) is mapping else '' -%}
+      {%- if not restore and hub is string and hub in hostvars and 'qumulo_portal_hosts' in hostvars[hub] -%}
+        {%- set found.names = found.names | combine({hub: found.names[hub] | default([]) + ['qumulo_portal_hosts']}) -%}
+      {%- endif -%}
+      {{ found.names }}

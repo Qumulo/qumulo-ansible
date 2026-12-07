@@ -2,35 +2,28 @@
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
 # The order follows rules the server enforces; meta/argument_specs.yml says why
-# each step comes where it does. An unset qumulo_* variable leaves its area alone.
+# each step comes where it does. An unset qumulo_* variable leaves its area alone,
+# and so does one set to null, whatever its type. A step is gated on
+# | default(none) is not none, and a list read as [] when unset reads null as []
+# too, with | default([], true); where [] means something of its own, as
+# qumulo_user_defined_mappings: [] removes every mapping, the step is gated
+# instead.
 # Step 2, in tenants.yml, plans steps 3a to 20a once, and those steps loop over
 # its answer.
+
+# Before the guard, since it reads only the inventory: a consent the inventory gives is refused without a cluster that
+# answers. opening_checks.yml, which edge_rebuild runs too, holds the same check and skips it here.
+- name: Check that the inventory gives no run-level consent, which belongs to the run that needs it
+  ansible.builtin.include_tasks: consents.yml
+
 - name: Check that the cluster is the expected one, and wait until it is ready
   qumulo.cluster.cluster_guard:
   when: cluster_baseline_guard | bool
 
-- name: Check that no declared area belongs to Terraform
-  ansible.builtin.include_tasks: ownership.yml
-
-- name: Check that no path declares both a mode and an ACL
-  ansible.builtin.include_tasks: mode_and_acl.yml
-  when: qumulo_file_acls is defined and qumulo_directories is defined
-
-- name: Check that no declared quota, snapshot policy or S3 bucket lies under a spoke root
-  ansible.builtin.include_tasks: spoke_paths.yml
-  when: qumulo_portal is defined
-
-- name: Check that no keytab is declared to install beside a domain join
-  ansible.builtin.assert:
-    that: >-
-      qumulo_ad is not defined or qumulo_kerberos is not defined
-      or not (qumulo_kerberos.keytab is defined or qumulo_kerberos.keytab_path is defined)
-      or qumulo_kerberos.keytab_state | default('present') == 'absent'
-    fail_msg: >-
-      qumulo_kerberos declares a keytab to install and qumulo_ad a domain to join, and the cluster takes no keytab
-      while joined (G-KRB-AD); a joined cluster's Kerberos keys are its computer account's. Remove the keytab, or set
-      qumulo_kerberos.keytab_state to absent.
-    quiet: true
+- name: Check the inventory with the checks that need no read of the cluster
+  ansible.builtin.import_tasks: opening_checks.yml
+  vars:
+    cluster_baseline_consents_checked: true
 
 - name: Check that each snapshot policy's lock key is in the key store
   ansible.builtin.include_tasks: policy_lock_keys.yml
@@ -39,6 +32,12 @@
 - name: Forget the tenancy plan of an earlier run of this role
   ansible.builtin.set_fact:
     cluster_baseline_tenancy: {}
+
+# An earlier run of this role in the play left its paused-portal hand-offs, which a report written before step 17 would
+# otherwise read for this one.
+- name: Forget the paused-portal hand-offs of an earlier run of this role
+  ansible.builtin.set_fact:
+    cluster_baseline_paused_hand_offs: []
 
 - name: Check the tenants, networks, shares and exports, then apply the tenants and the network document
   ansible.builtin.include_tasks: tenants.yml
@@ -49,18 +48,18 @@
 # it. The lookup overrides need no clear: the cluster checks them before its
 # cache and never caches their answers.
 - name: Apply the DNS settings, clearing the DNS cache when the servers change
-  when: qumulo_dns is defined
+  when: qumulo_dns | default(none) is not none
   block:
     - name: Read the DNS servers the cluster asks now
       qumulo.cluster.network_info:
         gather_subset: [dns]
       register: cluster_baseline_dns_before
-      when: qumulo_dns.servers is defined
+      when: qumulo_dns.servers | default(none) is not none
 
     - name: Apply the DNS settings
       qumulo.cluster.dns_settings:
-        servers: "{{ qumulo_dns.servers | default(omit) }}"
-        search_domains: "{{ qumulo_dns.search_domains | default(omit) }}"
+        servers: "{{ omit if qumulo_dns.servers | default(none) is none else qumulo_dns.servers }}"
+        search_domains: "{{ omit if qumulo_dns.search_domains | default(none) is none else qumulo_dns.search_domains }}"
       register: cluster_baseline_dns
 
     - name: Clear the DNS cache after the DNS servers changed
@@ -84,114 +83,119 @@
 - name: Apply the lookup overrides
   qumulo.cluster.dns_lookup_overrides:
     overrides: "{{ qumulo_dns.lookup_overrides }}"
-  when: qumulo_dns.lookup_overrides is defined
+  when: qumulo_dns.lookup_overrides | default(none) is not none
 
 # The ownership check refuses enabled and fqdn while Terraform owns dns.fqdn, and the module refuses them too.
 - name: Apply the authoritative DNS settings
   qumulo.cluster.authoritative_dns:
-    enabled: "{{ qumulo_authoritative_dns.enabled | default(omit) }}"
-    fqdn: "{{ qumulo_authoritative_dns.fqdn | default(omit) }}"
-    host_restrictions: "{{ qumulo_authoritative_dns.host_restrictions | default(omit) }}"
-    record_ttl_seconds: "{{ qumulo_authoritative_dns.record_ttl_seconds | default(omit) }}"
+    enabled: "{{ omit if qumulo_authoritative_dns.enabled | default(none) is none else qumulo_authoritative_dns.enabled }}"
+    fqdn: "{{ omit if qumulo_authoritative_dns.fqdn | default(none) is none else qumulo_authoritative_dns.fqdn }}"
+    host_restrictions: "{{ omit if qumulo_authoritative_dns.host_restrictions | default(none) is none else qumulo_authoritative_dns.host_restrictions }}"
+    record_ttl_seconds: "{{ omit if qumulo_authoritative_dns.record_ttl_seconds | default(none) is none else qumulo_authoritative_dns.record_ttl_seconds }}"
     terraform_owned_areas: "{{ cluster_baseline_owned }}"
     take_over_from_terraform: "{{ qumulo_take_over_from_terraform | default(false) }}"
-  when: qumulo_authoritative_dns is defined
+  when: qumulo_authoritative_dns | default(none) is not none
 
 # use_ad_for_primary: false is safe before the join, and the hypervisor source
 # needs it; true waits for the join below.
 - name: Apply the time source and NTP servers
   qumulo.cluster.time_settings:
-    source: "{{ qumulo_time.source | default(omit) }}"
-    ntp_servers: "{{ qumulo_time.ntp_servers | default(omit) }}"
-    use_ad_for_primary: "{{ omit if qumulo_time.use_ad_for_primary | default(true) | bool else false }}"
+    source: "{{ omit if qumulo_time.source | default(none) is none else qumulo_time.source }}"
+    ntp_servers: "{{ omit if qumulo_time.ntp_servers | default(none) is none else qumulo_time.ntp_servers }}"
+    use_ad_for_primary: "{{ false if cluster_baseline_ad_time_off | bool else omit }}"
   when: >-
-    qumulo_time is defined and (qumulo_time.source is defined or qumulo_time.ntp_servers is defined
-    or not qumulo_time.use_ad_for_primary | default(true) | bool)
+    qumulo_time | default(none) is not none
+    and (qumulo_time.source | default(none) is not none or qumulo_time.ntp_servers | default(none) is not none
+         or cluster_baseline_ad_time_off | bool)
+  vars:
+    cluster_baseline_ad_time_off: "{{ qumulo_time.use_ad_for_primary | default(none) is not none and not qumulo_time.use_ad_for_primary | bool }}"
 
 - name: Name the cluster before it joins a domain
   qumulo.cluster.cluster_settings:
     cluster_name: "{{ qumulo_cluster_name }}"
-  when: qumulo_cluster_name is defined
+  when: qumulo_cluster_name | default(none) is not none
 
 - name: Apply the file system settings
   qumulo.cluster.filesystem_settings:
-    permissions_mode: "{{ qumulo_filesystem_settings.permissions_mode | default(omit) }}"
-    atime_enabled: "{{ qumulo_filesystem_settings.atime_enabled | default(omit) }}"
-    atime_granularity: "{{ qumulo_filesystem_settings.atime_granularity | default(omit) }}"
-    notify_recursive_mode: "{{ qumulo_filesystem_settings.notify_recursive_mode | default(omit) }}"
-  when: qumulo_filesystem_settings is defined
+    permissions_mode: "{{ omit if qumulo_filesystem_settings.permissions_mode | default(none) is none else qumulo_filesystem_settings.permissions_mode }}"
+    atime_enabled: "{{ omit if qumulo_filesystem_settings.atime_enabled | default(none) is none else qumulo_filesystem_settings.atime_enabled }}"
+    atime_granularity: "{{ omit if qumulo_filesystem_settings.atime_granularity | default(none) is none else qumulo_filesystem_settings.atime_granularity }}"
+    notify_recursive_mode: >-
+      {{ omit if qumulo_filesystem_settings.notify_recursive_mode | default(none) is none
+         else qumulo_filesystem_settings.notify_recursive_mode }}
+  when: qumulo_filesystem_settings | default(none) is not none
 
 - name: Apply the Web UI's login banner and inactivity timeout
   qumulo.cluster.web_ui_settings:
-    login_banner: "{{ qumulo_web_ui_settings.login_banner | default(omit) }}"
-    inactivity_timeout: "{{ qumulo_web_ui_settings.inactivity_timeout | default(omit) }}"
-  when: qumulo_web_ui_settings is defined
+    login_banner: "{{ omit if qumulo_web_ui_settings.login_banner | default(none) is none else qumulo_web_ui_settings.login_banner }}"
+    inactivity_timeout: "{{ omit if qumulo_web_ui_settings.inactivity_timeout | default(none) is none else qumulo_web_ui_settings.inactivity_timeout }}"
+  when: qumulo_web_ui_settings | default(none) is not none
 
 - name: Install the certificate
   ansible.builtin.include_tasks: certificate.yml
-  when: qumulo_ssl is defined
+  when: qumulo_ssl | default(none) is not none
 
 - name: Apply the TLS cipher suites
   qumulo.cluster.ssl_ciphers:
-    tls_1_2: "{{ qumulo_ssl_ciphers.tls_1_2 | default(omit) }}"
-    tls_1_3: "{{ qumulo_ssl_ciphers.tls_1_3 | default(omit) }}"
-  when: qumulo_ssl_ciphers is defined
+    tls_1_2: "{{ omit if qumulo_ssl_ciphers.tls_1_2 | default(none) is none else qumulo_ssl_ciphers.tls_1_2 }}"
+    tls_1_3: "{{ omit if qumulo_ssl_ciphers.tls_1_3 | default(none) is none else qumulo_ssl_ciphers.tls_1_3 }}"
+  when: qumulo_ssl_ciphers | default(none) is not none
 
 - name: Apply cloud monitoring, the Nexus connection and the registration
   ansible.builtin.include_tasks: monitoring.yml
-  when: qumulo_monitoring is defined
+  when: qumulo_monitoring | default(none) is not none
 
 # Terraform may own the CloudWatch destination (audit.cloudwatch), which the
 # module then refuses unless qumulo_take_over_from_terraform is set.
 - name: Apply the audit log destinations
   qumulo.cluster.audit_destination:
     name: "{{ item.name }}"
-    type: "{{ item.type | default(omit) }}"
-    enabled: "{{ item.enabled | default(omit) }}"
-    server_address: "{{ item.server_address | default(omit) }}"
-    server_port: "{{ item.server_port | default(omit) }}"
-    log_format: "{{ item.log_format | default(omit) }}"
-    log_group_name: "{{ item.log_group_name | default(omit) }}"
-    region: "{{ item.region | default(omit) }}"
-    state: "{{ item.state | default('present') }}"
+    type: "{{ omit if item.type | default(none) is none else item.type }}"
+    enabled: "{{ omit if item.enabled | default(none) is none else item.enabled }}"
+    server_address: "{{ omit if item.server_address | default(none) is none else item.server_address }}"
+    server_port: "{{ omit if item.server_port | default(none) is none else item.server_port }}"
+    log_format: "{{ omit if item.log_format | default(none) is none else item.log_format }}"
+    log_group_name: "{{ omit if item.log_group_name | default(none) is none else item.log_group_name }}"
+    region: "{{ omit if item.region | default(none) is none else item.region }}"
+    state: "{{ item.state | default('present', true) }}"
     terraform_owned_areas: "{{ cluster_baseline_owned }}"
     take_over_from_terraform: "{{ qumulo_take_over_from_terraform | default(false) }}"
-  loop: "{{ qumulo_audit_destinations | default([]) }}"
+  loop: "{{ qumulo_audit_destinations | default([], true) }}"
   loop_control:
     label: "{{ item.name }}"
 
 - name: Check the license, then set the clamp and the eviction threshold
   ansible.builtin.include_tasks: capacity.yml
-  when: qumulo_capacity is defined
+  when: qumulo_capacity | default(none) is not none
 
 - name: Apply the local groups and users
   ansible.builtin.include_tasks: local.yml
-  when: qumulo_local_groups is defined or qumulo_local_users is defined
+  when: qumulo_local_groups | default(none) is not none or qumulo_local_users | default(none) is not none
 
 # The keytab is a standalone KDC's, and the cluster refuses a join while it
 # holds one and a keytab once joined (G-KRB-AD), so the keytab goes before the
 # join: a keytab declared absent beside qumulo_ad is deleted first.
 - name: Install or delete the Kerberos keytab
   qumulo.cluster.kerberos_keytab:
-    keytab: "{{ qumulo_kerberos.keytab | default(omit) }}"
-    keytab_path: "{{ qumulo_kerberos.keytab_path | default(omit) }}"
+    keytab: "{{ omit if qumulo_kerberos.keytab | default(none) is none else qumulo_kerberos.keytab }}"
+    keytab_path: "{{ omit if qumulo_kerberos.keytab_path | default(none) is none else qumulo_kerberos.keytab_path }}"
     state: "{{ qumulo_kerberos.keytab_state | default('present') }}"
   when: >-
-    qumulo_kerberos.keytab is defined or qumulo_kerberos.keytab_path is defined
-    or qumulo_kerberos.keytab_state is defined
+    qumulo_kerberos.keytab | default(none) is not none or qumulo_kerberos.keytab_path | default(none) is not none
+    or qumulo_kerberos.keytab_state | default(none) is not none
 
 - name: Join the domain
   qumulo.cluster.ad_domain:
     domain: "{{ qumulo_ad.domain }}"
-    domain_netbios: "{{ qumulo_ad.domain_netbios | default(omit) }}"
-    ou: "{{ qumulo_ad.ou | default(omit) }}"
-    join_user: "{{ qumulo_ad.join_user | default(omit) }}"
-    join_password: "{{ qumulo_ad.join_password | default(omit) }}"
-    search_trusted_domains: "{{ qumulo_ad.search_trusted_domains | default(omit) }}"
-    use_ad_posix_attributes: "{{ qumulo_ad.use_ad_posix_attributes | default(omit) }}"
-    base_dn: "{{ qumulo_ad.base_dn | default(omit) }}"
-    domain_controllers: "{{ qumulo_ad.domain_controllers | default(omit) }}"
-  when: qumulo_ad is defined
+    domain_netbios: "{{ omit if qumulo_ad.domain_netbios | default(none) is none else qumulo_ad.domain_netbios }}"
+    ou: "{{ omit if qumulo_ad.ou | default(none) is none else qumulo_ad.ou }}"
+    join_user: "{{ omit if qumulo_ad.join_user | default(none) is none else qumulo_ad.join_user }}"
+    join_password: "{{ omit if qumulo_ad.join_password | default(none) is none else qumulo_ad.join_password }}"
+    search_trusted_domains: "{{ omit if qumulo_ad.search_trusted_domains | default(none) is none else qumulo_ad.search_trusted_domains }}"
+    use_ad_posix_attributes: "{{ omit if qumulo_ad.use_ad_posix_attributes | default(none) is none else qumulo_ad.use_ad_posix_attributes }}"
+    base_dn: "{{ omit if qumulo_ad.base_dn | default(none) is none else qumulo_ad.base_dn }}"
+    domain_controllers: "{{ omit if qumulo_ad.domain_controllers | default(none) is none else qumulo_ad.domain_controllers }}"
+  when: qumulo_ad | default(none) is not none
 
 - name: Prefer the domain controller's time, once joined
   qumulo.cluster.time_settings:
@@ -203,7 +207,7 @@
 - name: Apply the Kerberos settings
   qumulo.cluster.kerberos_settings:
     use_alt_security_identities_mapping: "{{ qumulo_kerberos.use_alt_security_identities_mapping }}"
-  when: qumulo_kerberos.use_alt_security_identities_mapping is defined
+  when: qumulo_kerberos.use_alt_security_identities_mapping | default(none) is not none
 
 # The cluster takes mappings only once joined, and ad: trustees resolve only then.
 # It caches identities, so a user it has seen keeps the old mapping or home
@@ -215,14 +219,14 @@
       qumulo.cluster.user_defined_mappings:
         mappings: "{{ qumulo_user_defined_mappings }}"
       register: cluster_baseline_mappings
-      when: qumulo_user_defined_mappings is defined
+      when: qumulo_user_defined_mappings | default(none) is not none
 
     - name: Apply the identity attributes
       qumulo.cluster.identity_attributes:
         trustee: "{{ item.trustee }}"
-        home_directory: "{{ item.home_directory | default(omit) }}"
-        state: "{{ item.state | default('present') }}"
-      loop: "{{ qumulo_identity_attributes | default([]) }}"
+        home_directory: "{{ omit if item.home_directory | default(none) is none else item.home_directory }}"
+        state: "{{ item.state | default('present', true) }}"
+      loop: "{{ qumulo_identity_attributes | default([], true) }}"
       loop_control:
         label: "{{ item.trustee }}"
       register: cluster_baseline_identity_attributes
@@ -237,47 +241,57 @@
 # Only users of the joined domain sign in through the IdP.
 - name: Apply the SAML sign-in settings
   qumulo.cluster.saml_settings:
-    enabled: "{{ qumulo_saml.enabled | default(omit) }}"
-    idp_sso_url: "{{ qumulo_saml.idp_sso_url | default(omit) }}"
-    idp_certificate: "{{ qumulo_saml.idp_certificate | default(omit) }}"
-    idp_entity_id: "{{ qumulo_saml.idp_entity_id | default(omit) }}"
-    cluster_dns_name: "{{ qumulo_saml.cluster_dns_name | default(omit) }}"
-    require_sso: "{{ qumulo_saml.require_sso | default(omit) }}"
-  when: qumulo_saml is defined
+    enabled: "{{ omit if qumulo_saml.enabled | default(none) is none else qumulo_saml.enabled }}"
+    idp_sso_url: "{{ omit if qumulo_saml.idp_sso_url | default(none) is none else qumulo_saml.idp_sso_url }}"
+    idp_certificate: "{{ omit if qumulo_saml.idp_certificate | default(none) is none else qumulo_saml.idp_certificate }}"
+    idp_entity_id: "{{ omit if qumulo_saml.idp_entity_id | default(none) is none else qumulo_saml.idp_entity_id }}"
+    cluster_dns_name: "{{ omit if qumulo_saml.cluster_dns_name | default(none) is none else qumulo_saml.cluster_dns_name }}"
+    require_sso: "{{ omit if qumulo_saml.require_sso | default(none) is none else qumulo_saml.require_sso }}"
+  when: qumulo_saml | default(none) is not none
 
 # A role must exist before its members, and the cluster deletes only a role without them.
 - name: Create and change the custom roles
   qumulo.cluster.role:
     name: "{{ item.name }}"
-    description: "{{ item.description | default(omit) }}"
-    privileges: "{{ item.privileges | default(omit) }}"
-  loop: "{{ qumulo_roles | default([]) | rejectattr('state', 'defined') | list
-            + qumulo_roles | default([]) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}"
+    description: "{{ omit if item.description | default(none) is none else item.description }}"
+    privileges: "{{ omit if item.privileges | default(none) is none else item.privileges }}"
+  loop: "{{ qumulo_roles | default([], true) | rejectattr('state', 'defined') | list
+            + qumulo_roles | default([], true) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}"
   loop_control:
     label: "{{ item.name }}"
 
 - name: Assign role members
-  qumulo.cluster.role_member:
-    role: "{{ item.role }}"
-    members: "{{ item.members }}"
-    purge: "{{ item.purge | default(false) }}"
-    state: "{{ item.state | default('present') }}"
-    allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
-  loop: "{{ qumulo_role_members | default([]) }}"
-  loop_control:
-    label: "{{ item.role }}"
+  block:
+    - name: Assign role members
+      qumulo.cluster.role_member:
+        role: "{{ item.role }}"
+        members: "{{ item.members }}"
+        purge: "{{ item.purge | default(false, true) }}"
+        state: "{{ item.state | default('present', true) }}"
+        allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
+      loop: "{{ qumulo_role_members | default([], true) }}"
+      loop_control:
+        label: "{{ item.role }}"
+  rescue:
+    - name: Fail as the role members step did
+      ansible.builtin.include_tasks: management_refusal.yml
+      vars:
+        # The run cannot switch its later steps to another user.
+        cluster_baseline_refusal_ways:
+          - ["set allow_management_disruption: true, and connect later tasks as a user that keeps the privileges they need",
+             "{{ cluster_baseline_flag_way }}, and connect later runs as a user that keeps the privileges they need"]
 
 - name: Delete the custom roles declared absent, once their members are removed
   qumulo.cluster.role:
     name: "{{ item.name }}"
     state: absent
-  loop: "{{ qumulo_roles | default([]) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent') | list }}"
+  loop: "{{ qumulo_roles | default([], true) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent') | list }}"
   loop_control:
     label: "{{ item.name }}"
 
 - name: Pair the cluster with its hub
   ansible.builtin.include_tasks: portal.yml
-  when: qumulo_portal is defined
+  when: qumulo_portal | default(none) is not none
 
 - name: Apply directories, shares, exports, S3, FTP, quotas and snapshot policies
   ansible.builtin.include_tasks: data.yml
@@ -288,9 +302,9 @@
 
 - name: Declare the replication relationships this cluster is the source of
   ansible.builtin.include_tasks: replication.yml
-  when: qumulo_replication_relationships is defined
+  when: qumulo_replication_relationships | default(none) is not none
 
 # Last, so that no later step's failure can stop it once a key is made.
 - name: Keep or make the S3 access keys, writing each new secret to a file
   ansible.builtin.include_tasks: s3_keys.yml
-  when: qumulo_s3_access_keys is defined
+  when: qumulo_s3_access_keys | default(none) is not none

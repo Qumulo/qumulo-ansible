@@ -57,9 +57,10 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables. They must name a reachable cluster, such as
-# the rebuilt edge, although the cluster that had the retired UUID no longer exists (G-NEXUS-RETIRE).
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables. They must name a reachable cluster, such as the rebuilt edge,
+# although the cluster that had the retired UUID no longer exists (G-NEXUS-RETIRE).
 - name: Preview retiring the UUID an edge had before its rebuild
   qumulo.cluster.nexus_cluster:
     cluster_uuid: 0b6d2a41-77c1-4b8e-9a51-2f0e6c3d9e02

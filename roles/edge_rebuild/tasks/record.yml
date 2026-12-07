@@ -1,39 +1,51 @@
 ---
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
-# Writes predestroy-<UTC>.yml from what has happened so far: after each
-# portal, so that a run that fails later still leaves a record of a drain
-# that finished, with safe_to_destroy false, and at the end with
-# edge_rebuild_record_safe true. A check run writes nothing.
+# Writes predestroy-<UTC>.yml from what has happened so far: before each
+# portal's drain and after each portal, so that a run that stops in a drain or
+# fails later still leaves a record of it, with safe_to_destroy false, and at
+# the end with edge_rebuild_record_safe true. A check run writes nothing.
+# The record is one dict expression, so that a null or a number in it keeps its type on ansible-core 2.16, which
+# renders a value written as a template of its own as text, a null as "". Of its keys:
+# - drains_started: the hubs of the portals whose drain this run started, which makes a portal read-only before its
+#   delete;
+# - ad_left: only a leave with credentials deletes the computer account;
+# - replication: each relationship the edge holds, and what the rebuild does with it;
+# - management_network: the network the replay's tenant 1 pass and baseline take as qumulo_management_network when the
+#   inventory sets none: the one the play reaches this edge on, which the preflight infers when the pass writes two or
+#   more;
+# - unconfirmed: what the preflight passed without being able to tell whether the replay keeps its connection; a stubbed
+#   result may lack the key;
+# - pass_model: the edge the preflight took the replay's tenant 1 pass to leave, which it judged the baseline's step 2
+#   on; null where no pass runs. The rebuild report keeps what that step 2 read on the new edge, to compare;
+# - management_api_host: the address the preflight found it by; the replay takes the network only while the inventory
+#   keeps it;
+# - security_keys: the names of the lock keys the edge held, which the replay's report names to register again; null
+#   when the key store could not be read. A key with an empty name (QUIRK-120) is named by its id.
 - name: Record the predestroy result so far
   ansible.builtin.set_fact:
-    edge_rebuild_predestroy:
-      cluster_uuid: "{{ qumulo_cluster_uuid | lower }}"
-      hub: >-
-        {{ {'host': qumulo_portal.hub, 'cluster_uuid': hostvars[qumulo_portal.hub].qumulo_cluster_uuid | lower}
-           if qumulo_portal is defined else none }}
-      portals: "{{ edge_rebuild_drains }}"
-      # Only a leave with credentials deletes the computer account.
-      ad_left: "{{ edge_rebuild_ad is not skipped and qumulo_ad.join_user is defined and qumulo_ad.join_password is defined }}"
-      nexus_deregistered: "{{ edge_rebuild_nexus_registration is not skipped }}"
-      nexus_retired: "{{ edge_rebuild_nexus_retired is not skipped }}"
-      drift: "{{ edge_rebuild_preflight.drift }}"
-      acknowledged: "{{ edge_rebuild_preflight.unreplayable | selectattr('area', 'in', edge_rebuild_preflight.acknowledged) | list }}"
-      # Each relationship the edge holds, and what the rebuild does with it.
-      replication: "{{ edge_rebuild_preflight.replication }}"
-      # The network the replay's tenant 1 pass and baseline take as qumulo_management_network when the inventory sets
-      # none: the one the play reaches this edge on, which the preflight infers when the pass writes two or more.
-      management_network: "{{ edge_rebuild_preflight.management_network | default(none) }}"
-      # The address the preflight found it by; the replay takes the network only while the inventory keeps it.
-      management_api_host: "{{ qumulo_api_host | default(none) }}"
-      # The names of the lock keys the edge held, which the replay's report names to register again; null when the
-      # key store could not be read. A key with an empty name (QUIRK-120) is named by its id.
-      security_keys: >-
-        {{ none if 'security_keys' in edge_rebuild_capture_snapshots.unavailable_subsets | default({})
-           else edge_rebuild_capture_snapshots.snapshots.security_keys | default([])
-                | map(attribute='name') | zip(edge_rebuild_capture_snapshots.snapshots.security_keys | default([]) | map(attribute='id'))
-                | map('select') | map('first') | list }}
-      safe_to_destroy: "{{ edge_rebuild_record_safe | bool and not ansible_check_mode }}"
+    edge_rebuild_predestroy: >-
+      {{ {'cluster_uuid': qumulo_cluster_uuid | lower,
+          'hub': {'host': qumulo_portal.hub, 'cluster_uuid': hostvars[qumulo_portal.hub].qumulo_cluster_uuid | lower}
+                 if qumulo_portal | default(none) is not none else none,
+          'portals': edge_rebuild_drains,
+          'drains_started': edge_rebuild_drains_started | default([]),
+          'ad_left': edge_rebuild_ad is not skipped
+                     and qumulo_ad.join_user | default('', true) | length > 0 and qumulo_ad.join_password | default('', true) | length > 0,
+          'nexus_deregistered': edge_rebuild_nexus_registration is not skipped,
+          'nexus_retired': edge_rebuild_nexus_retired is not skipped,
+          'drift': edge_rebuild_preflight.drift,
+          'acknowledged': edge_rebuild_preflight.unreplayable | selectattr('area', 'in', edge_rebuild_preflight.acknowledged) | list,
+          'replication': edge_rebuild_preflight.replication,
+          'management_network': edge_rebuild_preflight.management_network | default(none),
+          'unconfirmed': edge_rebuild_preflight.unconfirmed | default([]),
+          'pass_model': edge_rebuild_preflight.pass_model | default(none),
+          'management_api_host': qumulo_api_host | default(none),
+          'security_keys': none if 'security_keys' in edge_rebuild_capture_snapshots.unavailable_subsets | default({})
+                           else edge_rebuild_capture_snapshots.snapshots.security_keys | default([])
+                                | map(attribute='name') | zip(edge_rebuild_capture_snapshots.snapshots.security_keys | default([]) | map(attribute='id'))
+                                | map('select') | map('first') | list,
+          'safe_to_destroy': edge_rebuild_record_safe | bool and not ansible_check_mode} }}
 
 - name: Write the predestroy record
   ansible.builtin.copy:
@@ -44,12 +56,14 @@
       # the edge held is drained into its hub, or deleted as portals records, and that the drift list holds what the
       # rebuild loses, plus a tenant it gains, or a network a tenant gains that the edge holds in no tenant, marked
       # added: true, and the acknowledged list the rest of what it loses: data outside the portal roots among it, as
-      # local_data. Until the phase ends it is false, and portals lists the portals finished so far. replication lists
+      # local_data. Until the phase ends it is false, and portals lists the portals finished so far, and drains_started
+      # the hubs of the portals whose drain has started, which a rerun's preflight reads. replication lists
       # each replication relationship the edge held and what the rebuild does with it, and security_keys the names of
       # the lock keys it held. management_network is the network the replay gives its tenant 1 pass and baseline when
       # the inventory sets no qumulo_management_network, while qumulo_api_host is still management_api_host, the
-      # address it was found by. The replay reads the newest of these files for the same cluster_uuid, and any of them
-      # for a drained portal.
+      # address it was found by. unconfirmed lists what the preflight passed without being able to tell whether the
+      # replay keeps its connection, each with what settles it. The replay reads the newest of these files for the same
+      # cluster_uuid, and any of them for a drained portal.
       {{ edge_rebuild_predestroy | ansible.builtin.to_nice_yaml(indent=2, sort_keys=false) }}
   delegate_to: localhost
   when: not ansible_check_mode

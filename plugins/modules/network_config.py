@@ -22,8 +22,30 @@ description:
     floating address ranges. The module manages only the parts in O(owned_parts) and keeps the cluster's values for
     the others. With O(managed_by=terraform_provider), V(floating_ips) is left out of O(owned_parts) by default, as
     the provider applies its floating addresses again on CNQ.
-  - The module refuses a change that drops the address in O(api_host) from the static or floating ranges, unless
-    O(allow_management_disruption=true) and O(api_host_after) names an address to connect to afterwards.
+  - Where O(api_host) is an IP address, the module refuses a change that drops it from the static or floating ranges,
+    unless O(allow_management_disruption=true) and O(api_host_after) names an address to connect to afterwards.
+  - Where O(api_host) is a name, the module resolves it on the controller, where the client resolves it too, and refuses
+    a change that drops any of its addresses that a range of the document it first reads holds. It refuses only while
+    O(api_host_after) is unset, since a write that differs moves the task there and the refusal of a change that drops
+    O(api_host_after) judges that address. So a name needs no O(allow_management_disruption). O(api_host_after) set to
+    an address the document keeps lets the change through, and the flag does not lift the refusal. Where the document
+    keeps some of the name's addresses, the client tries each address a name resolves to in turn, with
+    O(request_timeout) for each, so the task may get through after a wait on a dropped address, or reach whatever
+    answers on it. The module refuses all the same, naming the addresses the document drops and keeps. A name none of
+    whose addresses a range holds, as behind NAT or a load balancer, or that resolves to no address, is not judged, unless
+    the network status places one of its addresses on a network the change removes or retypes, as below.
+  - Where O(api_host_after) is set, the module also refuses a change that drops an address of it, with or without
+    O(allow_management_disruption), as O(api_host_after) says.
+  - The cluster's network status places an address that no range holds, such as a host's own address on a V(HOST)
+    network. Where it shows O(api_host) or O(api_host_after) on a network the change removes, or keeps with another type
+    and no range that holds the address, the module refuses the change as one that drops the address. Where the status
+    cannot tell which of two networks carries the address and the change removes one, the module warns and goes on.
+    The module reads the status for this only where the change moves the task to O(api_host_after), another address
+    than O(api_host), and an address of either is in no range of the cluster's document and in no range of the new
+    one; O(network_status) or O(network_status_unavailable) given stands in for that read. Without O(api_host_after) it
+    judges by the status only where the continuity rule read it.
+  - A V(HOST) network the change adds is on no device yet, so an address only its floating range holds does not count as
+    kept.
   - On a cluster whose network the host manages, such as a container or a host-managed cloud cluster, every network
     has type V(HOST) and only its name, tenant, netmask and floating ranges can change.
   - The module names a network's tenant by name, through O(frontend_networks[].tenant). Every write sends each frontend
@@ -145,14 +167,37 @@ options:
     default: true
   allow_management_disruption:
     description:
-      - Allow a change that drops the address in O(api_host). O(api_host_after) is then needed.
+      - Allow a change that drops the address in O(api_host), where that is an IP address. O(api_host_after) is then
+        needed.
+      - It does not lift the refusal of a change that drops an address of O(api_host_after), or of a name in O(api_host).
       - It also skips the continuity rule, so the module sends a write that may cut this play off from the cluster.
       - It does not lift the tenant refusals, such as a new network with no tenant on a cluster with more than one
         tenant, a write that puts networks of two tenants on one interface or VLAN, and a tenant on a backend network.
     type: bool
     default: false
   api_host_after:
-    description: The address to reach the cluster at after a change that drops O(api_host); the module reads the result back through it.
+    description:
+      - The address to reach the cluster at once the document the module is asked for differs from the one it first
+        reads, whether or not the difference drops O(api_host). RV(api_host) then holds it, for the tasks after this one.
+      - The module moves to it after its write, after a lost connection it reconciles by reading the document back, and
+        after an HTTP 412 whose re-read finds that another client already wrote that document, when it sends nothing.
+        After a write or a reconcile it reads the result back through the new address. A check run moves nowhere.
+      - With O(expected_cluster_uuid) set, the first request at the new address reads C(GET /v1/node/state) there and
+        checks the cluster's UUID before any token goes there, an access token or the session token of the login made at
+        O(api_host). On a mismatch the task fails as the identity guard does, and sends nothing. Without
+        O(expected_cluster_uuid) nothing is read.
+      - Because the module reads its write back there, it refuses, in check mode too, a document that drops an address
+        that O(api_host_after) resolves to and that a range of the document it first reads holds, whether
+        O(allow_management_disruption) is set or not. Any one of the addresses it resolves to counts. The message names
+        the address the module connects to after the write. Where O(api_host_after) resolves to the addresses of
+        O(api_host), the module gives one refusal for both, which names the address as the one the task connects to
+        before and after the write. It asks for O(allow_management_disruption=true) only where O(api_host) is an IP
+        address and O(allow_management_disruption) is not set. An address that no range of the document it first reads
+        holds, as for a cluster behind NAT or a load balancer, is not judged by the ranges; the network status judges it, as
+        the description says.
+      - A name that resolves to no address on the controller is refused before the write. A resolver that fails for now
+        fails the task as not ready. One that does not resolve once
+        the module has moved here fails naming O(api_host_after), and says to check that option.
     type: str
   management_network:
     description:
@@ -189,6 +234,23 @@ options:
         and does not judge.
       - Used only in check mode. Set by the cluster_baseline role, not by a task written by hand.
     type: dict
+  network_status:
+    description:
+      - The cluster's network status as M(qumulo.cluster.network_info)'s V(status) subset returned it, for the checks that
+        the document keeps O(api_host) and O(api_host_after). Given, the module reads no status for them, and gives no
+        warning where the status cannot tell which network carries an address, since step 2 gave it. A value whose
+        nodes, devices or address entries do not have the shapes that subset gives fails the task.
+      - Set by the cluster_baseline role, which passes the status its step 2 read, not by a task written by hand.
+      - Mutually exclusive with O(network_status_unavailable).
+    type: list
+    elements: dict
+  network_status_unavailable:
+    description:
+      - Why M(qumulo.cluster.network_info)'s V(status) subset was unavailable, as that module returned it. Given, the
+        module reads no status for the address checks and places no address by the status.
+      - Set by the cluster_baseline role, not by a task written by hand.
+      - Mutually exclusive with O(network_status).
+    type: str
 extends_documentation_fragment:
   - qumulo.cluster.connection
   - qumulo.cluster.attributes
@@ -218,11 +280,10 @@ notes:
   - "API: GET and PUT /v3/network (If-Match; the PUT is never sent without a difference); in check mode,
     PUT /v3/network/validate without If-Match, since it writes nothing; GET /v1/multitenancy/tenants/ when the
     document differs or an entry names a tenant (O(frontend_networks[].tenant) or O(frontend_networks[].tenant_id)),
-    which needs PRIVILEGE_TENANT_READ; GET /v3/network/status only for a write that leaves two or more tenants, without
+    which needs PRIVILEGE_TENANT_READ; GET /v3/network/status for the continuity rule only for a write that leaves two or more tenants, without
     O(management_network) or O(allow_management_disruption), when the ranges of the document the write leaves place an
-    address of O(api_host) on no network or on a HOST network, and never with one tenant."
-  - O(frontend_networks[].tenant) resolves through the multitenancy REST API, which Qumulo marks as preview; a later
-    Qumulo Core release may change it.
+    address of O(api_host) on no network or on a HOST network, and for the address checks only as the description
+    says."
   - The network applies asynchronously after the write. The module verifies the stored document, not each node's
     addresses (G-NET-APPLY).
   - The continuity rule reads an HTTP 500 from C(GET /v3/network/status), which the Qumulo Core container answers, as
@@ -230,10 +291,11 @@ notes:
     O(management_network), the module then refuses a write when an address of O(api_host) is on no network's ranges or
     on a HOST network, with a message that names O(management_network). A given O(management_network) is taken as
     given, a HOST network among its ids included, and the status is not read (G-NET-APPLY).
-  - The refusal of a change that drops O(api_host) checks only an O(api_host) that is an IP address. The continuity rule
-    also resolves a name on the controller and checks each of its addresses.
-  - This module never returns C(maybe_applied). After a lost connection it reads the document back, and fails with
-    RV(expected) and RV(observed) when the read-back differs from what it wrote.
+  - The refusal of a change that drops O(api_host), like the continuity rule, resolves a name on the controller and
+    checks each of its addresses.
+  - After a lost connection, or a gateway's HTTP 502 or 504, the module reads the document back and does not send the
+    write again. It fails with RV(maybe_applied), RV(expected) and RV(observed) when the read-back differs from what it
+    wrote, and with RV(maybe_applied) when the read itself fails.
   - A write that names a tenant for a new network, or a different tenant for an existing one, removes the static routes
     of every node. The module warns of it in the run, and in a check run that predicts it, naming each network and the
     tenant it is bound to, as in "binds network 2 (eng) to tenant 'finance'". It warns after the write, and in check
@@ -250,8 +312,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options, except where a task sets api_port. Set them once for the play with
-# module_defaults for group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options, except where a task sets api_port. Each takes them from the play host's
+# qumulo_* variables or, under a module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that
+# header; for a host with none of the variables, from the QUMULO_* environment variables.
 - name: Rename the host-managed network, leaving the floating addresses to Terraform
   qumulo.cluster.network_config:
     managed_by: terraform_provider
@@ -370,7 +433,7 @@ EXAMPLES = r"""
     api_host_after: 10.20.0.6
   register: readdressed
 
-# The playbooks' module_defaults read qumulo_api_host.
+# Each task's connection reads qumulo_api_host.
 - name: Connect to the new address from here on
   ansible.builtin.set_fact:
     qumulo_api_host: "{{ readdressed.api_host }}"
@@ -409,7 +472,7 @@ network_config:
                          default_gateway: null, ip_ranges: [], floating_ip_ranges: [10.20.0.50-10.20.0.51]}]
     managed_interfaces: null
 api_host:
-  description: The address later tasks must connect to, after a change that dropped O(api_host).
+  description: The address later tasks must connect to, once the module has moved to O(api_host_after).
   returned: when O(api_host_after) is set and the document differed, outside check mode, and not on a failure
   type: str
   sample: 10.20.0.6
@@ -426,7 +489,8 @@ notes:
 expected:
   description:
     - The document the write should have left, in canonical form with C(tenant_id) and no C(tenant).
-  returned: when the stored document did not converge on the written one, including after a lost connection
+  returned: when the stored document did not converge on the written one, including after a lost connection or a gateway's
+    HTTP 502 or 504, beside RV(maybe_applied)
   type: dict
   sample:
     frontend_networks: [{id: 1, name: Default, type: HOST, tenant_id: 1, netmask: 255.255.255.0, default_gateway: null,
@@ -435,12 +499,19 @@ expected:
 observed:
   description:
     - The document the cluster holds instead, in canonical form with C(tenant_id) and no C(tenant).
-  returned: when the stored document did not converge on the written one, including after a lost connection
+  returned: when the stored document did not converge on the written one, including after a lost connection or a gateway's
+    HTTP 502 or 504, beside RV(maybe_applied)
   type: dict
   sample:
     frontend_networks: [{id: 1, name: Default, type: HOST, tenant_id: 1, netmask: 255.255.255.0, default_gateway: null,
                          ip_ranges: [], floating_ip_ranges: [10.20.0.50-10.20.0.51]}]
     managed_interfaces: null
+maybe_applied:
+  description: V(true) when the PUT was sent and the connection was lost, or a gateway answered with HTTP 502 or 504,
+    and reading the document back did not confirm it or failed. The task fails with C(changed) true.
+  returned: on a failure after such a write
+  type: bool
+  sample: true
 """
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import qumulo_module, run_resource
@@ -458,11 +529,13 @@ ARGUMENT_SPEC = {
     "management_network": {"type": "list", "elements": "int"},
     "cluster_port": {"type": "int"},
     "planned_tenants": {"type": "dict"},
+    "network_status": {"type": "list", "elements": "dict"},
+    "network_status_unavailable": {"type": "str"},
 }
 
 
 def main():
-    run_resource(qumulo_module(ARGUMENT_SPEC), NetworkConfig)
+    run_resource(qumulo_module(ARGUMENT_SPEC, mutually_exclusive=[("network_status", "network_status_unavailable")]), NetworkConfig)
 
 
 if __name__ == "__main__":

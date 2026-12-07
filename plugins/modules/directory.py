@@ -66,13 +66,16 @@ notes:
   - "API: GET and PATCH /v1/files/{path}/info/attributes, POST /v1/files/{parent}/entries/, DELETE /v1/files/{path},
     POST /v1/identity/find."
   - Another client creating the same directory at the same moment is not an error, as long as the entry is a directory.
+    When the task's POSTs made nothing and the directory already has the mode, owner and group the task gives, the task
+    reports no change.
   - A path that exists and is not a directory is a failure.
   - "Registers: G-FS-ACL-MODE."
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Create a directory with the cluster's default mode, owner and group
   qumulo.cluster.directory:
     path: /data/projects
@@ -159,13 +162,15 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options that read back differently.
-  returned: when the cluster did not converge on what was written
+  description: The values the read-back had to show, for the options that read back differently.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {mode: "0775"}
 observed:
   description: The values the cluster holds for the same options.
-  returned: when the cluster did not converge on what was written
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {mode: "0755"}
 """

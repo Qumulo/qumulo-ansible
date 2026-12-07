@@ -173,7 +173,7 @@ The plugin fails the source for:
 | `cluster_uuid` | A UUID, in any case. The plugin sets the variable as written. | Any other string. |
 | `cluster_kind` | `edge`, `cnq`, `baremetal`. | Any other value. |
 | `managed_by` | `none`, `terraform_provider`, `legacy_provisioner`. | Any other value. |
-| `owned_areas` | A list of strings, each made of parts joined by `.`, where a part is lower-case letters and `_`, such as `network.floating_ips` or `dns`. An empty list. | A value that is not a list of such strings. For `cluster_kind: cnq` with `managed_by: terraform_provider`, a list without `network.floating_ips`. |
+| `owned_areas` | A list of strings, each made of parts joined by `.`, where a part is lower-case letters, digits and `_`, such as `network.floating_ips` or `dns`. An empty list. | A value that is not a list of such strings. For `cluster_kind: cnq` with `managed_by: terraform_provider`, a list without `network.floating_ips`. |
 | `password_ref` | Null, or a map of `type` and `id` ([Password references](#password-references)). | A map with another key, a `type` outside the table below, or an `id` that is not a string with at least one non-space character. |
 | `portal_hosts` | Null, or a non-empty list of IP addresses. | A host name, a port, brackets, a zone id, a URL, an unspecified, loopback or multicast address, an empty list, and an address given twice. |
 | `replication_address` | Null, or one IP address. | The same as for one entry of `portal_hosts`. |

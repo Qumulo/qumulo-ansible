@@ -2,12 +2,29 @@
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
 # The consents are run-level (specs/025-replication-failover, Decision 5). Role vars outrank inventory and play
-# variables, so a consent left in group_vars, host_vars, a play's vars or vars_files is ignored; anything a playbook
-# sets closer to the role or during the run outranks them: -e, the include's vars, a block's vars, role parameters,
-# set_fact and include_vars.
+# variables, so a consent left in group_vars, host_vars, a play's vars or vars_files has no effect, and tasks/main.yml
+# refuses one the inventory gives (#654); anything a playbook sets closer to the role or during the run outranks them:
+# -e, the include's vars, a block's vars, role parameters, set_fact and include_vars.
 replication_failover_allow_data_loss: false
 replication_failover_allow_newer_writes: []
 replication_failover_allow_partial_job: false
+
+# What tasks/main.yml refuses when the inventory gives it.
+replication_failover_consents:
+  - replication_failover_allow_data_loss
+  - replication_failover_allow_newer_writes
+  - replication_failover_allow_partial_job
+
+# Each directory a restore may have kept its record in, once: replication_failover_artifact_dir, then each directory
+# replication_pair's replication_pair_artifact_root picks from, replication_pair_artifact_dir, edge_rebuild_artifact_dir
+# and the default beside the inventory. The restore writes under the first of these that is set, but it may have written
+# under an earlier setting, and a resync it misses turns the relationship away from the restore, so the role looks in
+# every one. A null or empty one reads as unset.
+replication_failover_artifact_roots: >-
+  {{ [replication_failover_artifact_dir | default(none, true), replication_pair_artifact_dir | default(none, true),
+      edge_rebuild_artifact_dir | default(none, true),
+      ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default(''))]
+     | select | map('regex_replace', '(?<=.)/+$', '') | unique(case_sensitive=true) | list }}
 
 # sync.yml's views of its last read of the target's source records.
 # {id: recovery point} of the waiting relationships on replication_failover_sync_target.
@@ -34,3 +51,9 @@ replication_failover_sync_lagging: >-
     {%- endif -%}
   {%- endfor -%}
   {{ found.lines }}
+
+# The seconds each poll of a wait gets beyond its delay before the wait ends by the clock, which runs out once every
+# poll its retries allow has had its delay and this much more. A poll of a cluster that answers takes about a second, so
+# such a wait ends by its retries as it did before the clock, while a poll whose connection hangs, up to
+# request_timeout, cannot stretch the wait past the clock (#655).
+replication_failover_poll_allowance: 10

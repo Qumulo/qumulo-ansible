@@ -346,6 +346,35 @@ def test_the_upgrade_subset_is_unavailable_where_the_status_route_is_missing(fak
     assert "upgrade" in result["unavailable_subsets"]
 
 
+@pytest.mark.parametrize("path", ["/v2/portal/spokes/", "/v3/upgrade/status"])
+def test_a_gateways_404_to_a_subset_route_fails_rather_than_report_the_subset_unavailable(fake_api, run_module, path):
+    # Issue #623: only Qumulo Core's own 404 says the cluster does not offer a route; a gateway answers 404 while a node
+    # restarts, and the upgrade's reboot wait polls past the failure, which has no status and is not ready (#624).
+    fake_api().expect("GET", path, status=404, response=b"<html><body>404 Not Found</body></html>")
+
+    result = run_module(cluster_info, {**CONNECTION, "gather_subset": ["portals" if "portal" in path else "upgrade"]})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"GET {path} failed: HTTP 404 with no error class (")
+    assert "status" not in result and "cluster_unanswered" not in result
+    assert result["cluster_not_ready"] is True
+
+
+def test_a_gateways_404_to_the_node_state_read_before_the_upgrade_subset_carries_no_status(fake_api, run_module):
+    # Issue #624: the upgrade's reboot read starts with this read, which no identity guard makes, and its wait polls only
+    # past no answer, a cluster not ready and a 5xx; every release serves the route, so a 404 to it without Qumulo Core's
+    # class is a gateway's.
+    fake = fake_api()
+    fake.expect("GET", "/v1/node/state", status=404, response=b"<html><body>404 Not Found</body></html>")
+
+    result = run_module(cluster_info, {**CONNECTION, "gather_subset": ["upgrade"]})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("GET /v1/node/state failed: HTTP 404 with no error class (")
+    assert "status" not in result and "cluster_unanswered" not in result
+    assert result["cluster_not_ready"] is True, "the reboot wait polls on it"
+
+
 # The upgrade_blocked subset: the preflight alone, which the cluster_upgrade role polls outside a reboot (FR-025a).
 
 

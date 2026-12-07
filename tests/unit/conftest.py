@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 from ansible.module_utils.basic import AnsibleModule
-from ansible.module_utils.testing import patch_module_args
 from ansible_collections.qumulo.cluster.plugins.module_utils import client, nexus
+from ansible_collections.qumulo.cluster.tests.unit.compat import patch_module_args
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_nexus import fake_nexus_session
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import fake_api_session
 

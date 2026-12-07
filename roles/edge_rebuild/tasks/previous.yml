@@ -19,9 +19,9 @@
     edge_rebuild_previous: "{{ edge_rebuild_records_of_old | last | default({}) }}"
     edge_rebuild_drained_hubs: >-
       {{ edge_rebuild_records_of_old | map(attribute='portals') | map('default', []) | flatten
-         | selectattr('drained') | map(attribute='hub_cluster_uuid') | unique | list }}
+         | selectattr('drained') | map(attribute='hub_cluster_uuid') | unique(case_sensitive=true) | list }}
   vars:
-    edge_rebuild_inventory_old: "{{ qumulo_cluster_uuid | default('') | lower }}"
+    edge_rebuild_inventory_old: "{{ qumulo_cluster_uuid | default('', true) | lower }}"
     edge_rebuild_record_files: "{{ query('ansible.builtin.fileglob', edge_rebuild_host_dir ~ '/predestroy-*.yml') | sort }}"
     edge_rebuild_records: >-
       {{ (lookup('ansible.builtin.file', *edge_rebuild_record_files, wantlist=true) if edge_rebuild_record_files else [])
@@ -43,7 +43,7 @@
       {%- endfor -%}
       {{ {'file': found.file, 'uuid': found.uuid} }}
     edge_rebuild_use_found: >-
-      {{ edge_rebuild_phase == 'replay' and qumulo_new_cluster_uuid is not defined and edge_rebuild_found.uuid != ''
+      {{ edge_rebuild_phase == 'replay' and qumulo_new_cluster_uuid | default(none) is none and edge_rebuild_found.uuid != ''
          and edge_rebuild_records | selectattr('cluster_uuid', 'defined')
              | selectattr('cluster_uuid', 'equalto', edge_rebuild_inventory_old) | list == [] }}
     edge_rebuild_old_uuid: "{{ edge_rebuild_found.uuid if edge_rebuild_use_found else edge_rebuild_inventory_old }}"

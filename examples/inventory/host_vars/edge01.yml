@@ -45,19 +45,23 @@ vault_qumulo_license_document: !vault |
 # edge's computer account in the domain, and a rebuild forms the edge with it.
 qumulo_cluster_name: edge01
 
+# The certificate's private key, encrypted. qumulo_ssl below refers to it: a
+# role option that holds a secret takes it from a vault_ variable, since
+# ansible-core 2.16 to 2.18 refuse one encrypted in place there.
+vault_qumulo_ssl_private_key: !vault |
+  $ANSIBLE_VAULT;1.1;AES256
+  37616232343633616630663838633162393865363136323338326134353535643939303339303737
+  3364323663336339346135306438386432363836616430360a323664333232306432396334656233
+  39643562623633643865393065353766316464656337366566393761626430636561336539653464
+  6638643630316436390a393331353832643239303963386630396232303465383364333438636238
+  66383663666437623530333064316663613463393534633234383262386232353233396337666534
+  3161663366383138396361656665666631396235383564373237
+
 # The certificate the edge serves: step 6, qumulo.cluster.ssl_certificate. The
-# chain comes from a file beside the inventory directory, and the private key is
-# encrypted inline.
+# chain comes from a file beside the inventory directory.
 qumulo_ssl:
   certificate: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/../files/edge01-chain.pem') }}"
-  private_key: !vault |
-    $ANSIBLE_VAULT;1.1;AES256
-    37616232343633616630663838633162393865363136323338326134353535643939303339303737
-    3364323663336339346135306438386432363836616430360a323664333232306432396334656233
-    39643562623633643865393065353766316464656337366566393761626430636561336539653464
-    6638643630316436390a393331353832643239303963386630396232303465383364333438636238
-    66383663666437623530333064316663613463393534633234383262386232353233396337666534
-    3161663366383138396361656665666631396235383564373237
+  private_key: "{{ vault_qumulo_ssl_private_key }}"
   # The CA to verify the edge with once the certificate step has run. A rebuilt
   # edge serves a factory certificate nothing can verify (G-FACTORY-TLS), so the
   # replay verifies the edge from this step on.
@@ -78,6 +82,17 @@ qumulo_portal:
 qumulo_portal_hosts:
   - address: 10.20.0.5
 
+# svc-backup's password, encrypted. Its entry in qumulo_local_users refers to
+# it.
+vault_svc_backup_password: !vault |
+  $ANSIBLE_VAULT;1.1;AES256
+  37656465653039393963363061656332616236393635323563316332623230376266663564623934
+  6266376361396239353066396634313037356462666537300a373263646364633531353464373963
+  61316437633739653034393233323465393862313733623931663666663636646433636437626539
+  3164646533666561350a336165363538306238623431366135333262383631353961383864633631
+  65643332346437313366326234636630303537366130323039623264343263613232633531336132
+  3365313838346461376161663736393134333861353833636131
+
 # Local groups and users: step 13, qumulo.cluster.local_group and local_user.
 # Groups are created first, then users, then the groups' members.
 qumulo_local_groups:
@@ -90,14 +105,7 @@ qumulo_local_users:
     uid: 5001
     # A password cannot be read back (G-PASSWORD): on_create sends it only when
     # the user is created, so a second run reports no change.
-    password: !vault |
-      $ANSIBLE_VAULT;1.1;AES256
-      37656465653039393963363061656332616236393635323563316332623230376266663564623934
-      6266376361396239353066396634313037356462666537300a373263646364633531353464373963
-      61316437633739653034393233323465393862313733623931663666663636646433636437626539
-      3164646533666561350a336165363538306238623431366135333262383631353961383864633631
-      65643332346437313366326234636630303537366130323039623264343263613232633531336132
-      3365313838346461376161663736393134333861353833636131
+    password: "{{ vault_svc_backup_password }}"
     update_password: on_create
   # A user to delete. A list adds to what the cluster has, so a user that is
   # only left out stays.
@@ -161,6 +169,10 @@ qumulo_snapshot_policies:
       frequency: SCHEDULE_HOURLY_OR_LESS
       fire_every: 1
       fire_every_interval: FIRE_IN_HOURS
+      window_start_hour: 0
+      window_start_minute: 0
+      window_end_hour: 23
+      window_end_minute: 59
       on_days: [EVERY_DAY]
       timezone: UTC
 
@@ -182,8 +194,3 @@ qumulo_replication_relationships:
 # certificate until the certificate step, then with qumulo_ssl.ca_path_after.
 # Set it here, never with -e, which would also reach the hub's connection.
 edge_rebuild_validate_factory_certs: false
-# State the replay cannot create again, which you will recreate by hand. The
-# predestroy phase refuses while the edge holds such state that is not listed.
-# Add local_data only once /local/scratch is copied off the edge: it gives up
-# the files outside the spoke root and their snapshots.
-edge_rebuild_acknowledge: []

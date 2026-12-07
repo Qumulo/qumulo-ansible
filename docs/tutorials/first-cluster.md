@@ -33,13 +33,14 @@ You need:
 
 - a Qumulo cluster that is already formed and that you can reach: an edge, a CNQ cluster or a hardware cluster. This
   tutorial does not form one;
-- Qumulo Core 7.10.3 or later on the cluster. [Tested Qumulo Core versions](../reference/tested-versions.md) lists the
-  builds the collection has passed against. On an older release the baseline in step 7 warns and goes on;
+- Qumulo Core 7.10.0.3 or later on the cluster. [Tested Qumulo Core versions](../reference/tested-versions.md) says which
+  builds were tested and how to read their results. On an older release the baseline in step 7 warns and goes on;
 - the cluster's address (a name or an IP address that serves its REST API) and the port, 8000 unless you changed it;
 - the password of the cluster's `admin` user, or an access token that the cluster issued. A user other than `admin`
   works only if its role grants every privilege the calls need, and a missing one fails with HTTP 403;
-- a control host that reaches the address and port over HTTPS, reaches Ansible Galaxy, and has ansible-core 2.20 or
-  later and `curl`. The modules need no Python package beyond what ansible-core installs;
+- a control host that reaches the address and port over HTTPS, reaches Ansible Galaxy, and has ansible-core 2.16 or
+  later and `curl`. The modules need no Python package beyond what ansible-core installs, and the Python that
+  ansible-core runs on must be [one the collection supports](../reference/tested-versions.md#controller-python);
 - the certificate of the CA that signed the cluster's TLS certificate, as a file, or that CA already trusted by the
   control host. The cluster's certificate must name the address you use, as a DNS name or an IP address in its subject
   alternative names, or verification fails. If the cluster still serves its factory certificate, read
@@ -51,7 +52,7 @@ Check the control host:
 ansible --version | head -n 1
 ```
 
-The output starts `ansible [core 2.20` or a later version.
+The output starts `ansible [core 2.16` or a later version.
 
 ### Where the cluster types differ
 
@@ -254,7 +255,7 @@ cat > first-run.yml <<'EOF'
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Read the cluster's identity, version, license, capacity and nodes
@@ -285,8 +286,8 @@ cat > first-run.yml <<'EOF'
 EOF
 ```
 
-The `module_defaults` block is the header every playbook in the collection starts with. It hands the inventory's
-connection variables to every module, so no task repeats them. The tasks use
+The `module_defaults` block hands the inventory's connection variables to every module, so no task repeats them.
+The tasks use
 [cluster_info](../../plugins/modules/cluster_info.py), which reads the cluster's identity and settings, and
 [portal_info](../../plugins/modules/portal_info.py), which reads the roots of the cluster's spoke portals. Both send
 only `GET` requests after their login. Step 8 uses the roots. Run it:
@@ -529,9 +530,6 @@ First make sure the names are free on your cluster:
   the values it holds now. If the directory's diff shows values before, remove the items and stop.
 - The path lies outside every spoke root that step 3 printed, because the data in a spoke root belongs to the hub. If
   `/qumulo-tutorial` lies under one, stop at step 7.
-
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
 
 Open `inventory/host_vars/cluster01.yml`. Adoption already wrote `qumulo_directories` there, with an item for each
 directory that a share, export, quota, snapshot policy or bucket uses, and it wrote the cluster's shares under its

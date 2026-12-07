@@ -14,18 +14,16 @@
 - name: Read the edge's source and target relationships
   qumulo.cluster.replication_info:
     gather_subset: [source, target]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[inventory_hostname] }}"
   register: replication_pair_restore_edge_read
 
-# A target that does not answer is the module's to decide, by the restore-to-do rule.
+# A target that does not answer is the module's to decide, by the restore-to-do rule. A read the connection plugin
+# refuses never reached the target, which may be up, so it fails the relationship with the plugin's message instead.
 - name: Read the target's source and target relationships
   qumulo.cluster.replication_info:
+    cluster: "{{ replication_pair_restore_target_host }}"
     gather_subset: [source, target]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[replication_pair_restore_target_host] | default({}) }}"
   register: replication_pair_restore_target_read
-  failed_when: false
+  failed_when: replication_pair_restore_target_read.qumulo_connection_refused | default(false)
 
 - name: Ask the step module
   ansible.builtin.include_tasks: restore_choose.yml
@@ -57,7 +55,7 @@
     replication_pair_restore_past_delete: >-
       {{ replication_pair_restore_past_delete | combine({replication_pair_restore_name: replication_pair_restore_answer.past_delete | default(false)}) }}
     replication_pair_restore_warnings: >-
-      {{ (replication_pair_restore_warnings + replication_pair_restore_answer.warnings | default([])) | unique }}
+      {{ (replication_pair_restore_warnings + replication_pair_restore_answer.warnings | default([])) | unique(case_sensitive=true) }}
 
 - name: Run the module's answer
   when: not replication_pair_restore_surveying | bool

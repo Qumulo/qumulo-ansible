@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError, Response, Route
 from ansible_collections.qumulo.cluster.plugins.module_utils.files import canonical_path
 from ansible_collections.qumulo.cluster.plugins.module_utils.identity import parse_trustee
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Current, Field, Resource, Settings
@@ -244,6 +244,9 @@ class NfsExport(Resource):
         self._check_orphaned_mapping(before)
         return {**before, **self.wanted}
 
+    def declared(self, after):
+        return {key: after[key] for key in ("export_path", *self.wanted)}
+
     def _check_orphaned_mapping(self, before):
         """G-MAPTO: an export mapped to a deleted user accepts no change but new restrictions."""
         if "restrictions" in self.wanted or all(self.same(key, before.get(key), value) for key, value in self.wanted.items()):
@@ -270,13 +273,39 @@ class NfsExport(Resource):
         self.client.post(EXPORTS, query=query, body={"export_path": self.export_path, **tenant, **self._body(after, after)})
 
     def update(self, current, after, keys):
-        # No tenant move: tenant_id is read-only, so a PATCH never carries it.
+        def build(data):
+            self._check_still_at(data, current.data)
+            seen = self.normalize(Current(data["id"], data))
+            self._check_orphaned_mapping(seen)  # another client may have mapped users to a deleted user since the first read
+            changed = self.left_to_write(seen, after)
+            return self._body(after, changed) if changed else None
+
+        # No tenant move: tenant_id is read-only here, so the module never sends it.
         self.client.memo.pop("nfs_exports", None)
-        self.client.patch(EXPORT, params={"id": current.id}, body=self._body(after, keys), if_match=current.etag)
+        # After a 412, the re-read may show another writer already set every option the task sets; then nothing is written.
+        first = Response(200, current.data, current.etag)
+        self.wrote = self.client.read_modify_write(EXPORT, build, method="PATCH", params={"id": current.id}, first=first) is not None
+
+    def _check_still_at(self, data, first, write="write to it"):
+        """Refuse a read, the first or a re-read after a 412, that shows the export at another path than the task's, or in
+        another tenant than the task's, or than the first read's when the task names none."""
+        if data["export_path"] != self.export_path:
+            raise self.moved_by_another_client(f"was moved to export path '{data['export_path']}'", write)
+        # A PATCH takes tenant_id, so another client can move it: before the first write too, between the list and the
+        # read by id, which only the task's tenant shows.
+        expected = first["tenant_id"] if self.tenant_id is None else self.tenant_id
+        if data["tenant_id"] != expected:
+            raise self.moved_by_another_client("was moved to another tenant", write)
 
     def delete(self, current):
+        def check(data):
+            self._check_still_at(data, current.data, "delete")
+            self.reread = self.normalize(Current(data["id"], data))
+
+        self._check_still_at(current.data, current.data, "delete")
         self.client.memo.pop("nfs_exports", None)
-        self.client.delete(EXPORT, params={"id": current.id}, if_match=current.etag)
+        # An export delete removes no data, so another client's change to its options does not stop the retry.
+        self.client.delete_if_match(EXPORT, check, params={"id": current.id}, first=Response(200, current.data, current.etag))
 
 
 def _exports(client):

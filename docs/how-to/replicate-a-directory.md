@@ -124,7 +124,7 @@ Read the relationship from both ends with [`replication_info`](../../plugins/mod
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Read the relationships this cluster is the source or the target of
@@ -298,7 +298,7 @@ Each runs on one cluster's host, which gives the modules that cluster's connecti
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Stop here if the target would refuse the authorize

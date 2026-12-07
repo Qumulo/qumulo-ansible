@@ -7,20 +7,53 @@ argument_specs:
     version_added: 0.1.0
     description:
       - Applies each area the inventory declares, in the order the server's own rules need, and leaves an area whose
-        variable is unset alone.
+        variable is unset alone, as it does one whose variable is set to null, of any type. Ansible's argument check
+        refuses null, with C(Validation of arguments failed), for a variable that has a default here, apart
+        from O(qumulo_allow_management_disruption) and O(qumulo_allow_deferred_policy_lock_keys), which the role's vars
+        set.
+      - A key of a dict variable set to null reads as left out too. The argument check refuses null, with
+        C(Validation of arguments failed), for a key whose specification lists choices, as it does for a variable with
+        a default. A required key set to null passes the check, since the key is present and a C(raw) option takes
+        null, so the role refuses O(qumulo_ad.domain), O(qumulo_portal.hub), O(qumulo_ssl.certificate) and
+        O(qumulo_ssl.private_key) set to null before it writes anything, as the predestroy phase and the preconditions
+        of the edge_rebuild role do before they drain or form an edge.
+      - A key of an entry of a list variable that the specification does not require, set to null, reads as left out
+        too, so O(qumulo_local_groups[].purge) set to null reads as V(false), and
+        O(qumulo_snapshot_policies[].recreate) set to null is left out of the module call. The argument check refuses
+        null for an entry key whose specification lists choices or gives a default, such as C(state), where an entry has
+        one, and O(qumulo_local_users[].update_password). C(docs/reference/variables.md) names every such key.
       - Before step 1, Ansible refuses each key that a variable's options do not list, a misspelt one among them,
         with C(Validation of arguments failed:), then the dotted path to the key, and the keys taken where the key
         sits; with keys in more than one place, the list is for one of them. The message does not say which entry of a
         list holds the key. A variable that lists the keys of a module takes that module's options, apart from the
-        connection options, which the play's C(module_defaults) set, and the options the role sets itself, which are
-        C(tenant) and C(state) of the SMB and NFS settings, whose tenant overrides go in the entry of O(qumulo_tenants),
-        and C(declared_access_key_ids) of O(qumulo_s3_access_keys). It refuses both kinds, such as C(request_timeout) or
-        C(state) in an entry. A dict whose options are left open takes any key. These are
+        connection options, which the play host's C(qumulo_*) variables give, and the options the role sets itself,
+        which are C(tenant) and C(state) of the SMB and NFS settings, whose tenant overrides go in the entry of
+        O(qumulo_tenants), and C(declared_access_key_ids) of O(qumulo_s3_access_keys). It refuses both kinds, such as
+        C(request_timeout) or C(state) in an entry. A dict whose options are left open takes any key. These are
         O(qumulo_network.managed_interfaces), which M(qumulo.cluster.network_config) sends to the cluster as the
         document's interfaces, O(qumulo_s3_bucket_policies[].policy), O(qumulo_capacity.license_document), and
         O(qumulo_tenants[].identity), which step 2 refuses.
-      - 1. M(qumulo.cluster.cluster_guard), unless O(cluster_baseline_guard=false).
-      - 2. An ownership check, which fails when a provider-formed V(cnq) cluster's O(qumulo_terraform_owned_areas)
+      - 1. M(qumulo.cluster.cluster_guard), unless O(cluster_baseline_guard=false). It reads the cluster and waits until
+        it is ready, after the first check of step 2.
+      - 2. First, before the guard reads the cluster, so that it needs no cluster that answers, a check that fails a
+        run whose inventory (inventory sources, C(group_vars) or
+        C(host_vars)) gives O(qumulo_allow_management_disruption), O(qumulo_allow_deferred_policy_lock_keys) or
+        C(qumulo_replication_release), whatever the run gives with C(-e); each belongs to the run that needs it, so the
+        message says to remove it and give it with C(-e) on a run limited to this cluster. A value that lifts nothing
+        passes, as C(docs/reference/variables.md) lists. Then, right after it and still before the guard, a check that a
+        C(qumulo_replication_release) the run gives is a list of well-formed entries, so that a string given as
+        C(-e qumulo_replication_release=<entry>) fails here and not at step 21 after steps 3 to 20 have written, as
+        does a malformed entry, with the message of the replication_pair_plan module that step 21 runs on it too; an
+        empty one is no release. A caller whose run never reads the release, the predestroy phase of the edge_rebuild
+        role, skips it, and C(playbooks/edge_license_complete.yml) makes it in each edge's license play, before its
+        license and clamp writes. Then a check that no directory's C(mode) in O(qumulo_directories), and no
+        C(default_file_create_mode) or C(default_directory_create_mode) in O(qumulo_smb_shares) or a tenant's
+        C(smb_shares), is a number, as YAML reads an unquoted C(0644) or C(420), or another value that is not a
+        string; the message names the octal an unquoted mode was read from. The modules refuse a number too, but only
+        at steps 17 and 18, after earlier steps have written, and a number read off an entry can reach them as text,
+        such as V("420") for an unquoted C(0644), which they would apply. While O(qumulo_portal) declares
+        type V(paused) or V(suspended), this check leaves every mode to step 17. Then an ownership check, which fails
+        when a provider-formed V(cnq) cluster's O(qumulo_terraform_owned_areas)
         leaves out V(network.floating_ips), as the Terraform inventory plugin does; when a declared area belongs to
         Terraform by O(qumulo_terraform_owned_areas), or, with no list, by O(qumulo_managed_by=terraform_provider) on a
         cluster of kind V(cnq) or unset, which gives the provider the floating addresses; owning them covers every
@@ -33,14 +66,43 @@ argument_specs:
         V(-e qumulo_allow_deferred_policy_lock_keys=true) is given. It reads the key store once, and refuses the whole run, not
         only the policies it names, so that the run writes nothing it would have to finish later. It also checks that
         no keytab is declared to install beside a domain join (G-KRB-AD), which O(qumulo_kerberos.keytab_state=absent)
-        satisfies. All five fail before anything is written. The ownership check also finds a tenant's C(networks) in
-        V(network), its networks' C(floating_ip_ranges) in V(network.floating_ips), its C(smb_settings) and C(smb_shares) in V(smb), and its
-        C(nfs_settings) and C(nfs_exports) in V(nfs). V(tenants) covers O(qumulo_tenants), and each entry of
+        satisfies. It also checks that every entry of O(qumulo_local_users) and O(qumulo_local_groups) has a name
+        that is neither null nor empty, since the argument specification takes both, and that no built-in user or
+        group, V(admin), V(guest), V(Users) or V(Guests), is declared V(absent) in any letter case, since the
+        cluster never deletes them. When the play connects with a password, it also checks that no
+        O(qumulo_local_users) entry declared V(absent) names the user the play connects as, C(qumulo_api_username),
+        else C(QUMULO_API_USERNAME) in an inventory of one cluster, else V(admin), in any letter case; with several
+        clusters an exported C(QUMULO_API_USERNAME) is refused. It also
+        checks that no two entries of O(qumulo_local_users) and O(qumulo_local_groups) together have names that
+        match in any letter case. It also checks that none of O(qumulo_ad.domain), O(qumulo_portal.hub),
+        O(qumulo_ssl.certificate) and O(qumulo_ssl.private_key) is set to null, which the argument check passes. It
+        also checks that no C(host_restrictions), C(read_only) or C(require_privileged_port) of an export's
+        C(restrictions), and no C(address_ranges) of a share's C(network_permissions), is set to null, in
+        O(qumulo_nfs_exports), O(qumulo_smb_shares) and a tenant's lists, since, left out, each would take the
+        module's default, which matches every host or address or is false. It also runs step 21's check that no
+        entry of the O(qumulo_directories) of the target of a relationship that is not V(absent), and no relationship
+        into such a target, has a C(state) other than V(present) or V(absent), null included, which names the host and
+        the entry. It also runs step 21's check of the target path's declaration, which refuses a V(present)
+        relationship whose target host declares the target path in O(qumulo_directories) with a key other than C(path)
+        and C(state), or with C(state=absent), and names the relationship; and, after them, checks that the hub's
+        O(qumulo_portal_hosts), and the O(qumulo_directories) of each relationship's target with an edge target's
+        O(qumulo_capacity), take only what the baseline's argument specification takes, since steps 16 and 21 hand
+        the hub's O(qumulo_portal_hosts) to the portal_pair role and each target's O(qumulo_directories) to the
+        replication_pair role, and replication_pair checks an edge target's O(qumulo_capacity), which it reads from that
+        host's own variables, against the same options; each of those checks would refuse a bad key only at its step,
+        after earlier steps have written. All seventeen, the lock key check among them,
+        fail before anything is written. The checks that read only the inventory are in C(tasks/opening_checks.yml),
+        which the edge_rebuild role runs before it drains an edge and before it forms
+        the new one. The ownership check also finds a tenant's C(networks)
+        in V(network),
+        its networks' C(floating_ip_ranges) in V(network.floating_ips), its C(smb_settings) and C(smb_shares) in V(smb),
+        and its C(nfs_settings) and C(nfs_exports) in V(nfs). V(tenants) covers O(qumulo_tenants), and each entry of
         O(qumulo_smb_shares) and O(qumulo_nfs_exports) that names its tenants with C(tenants) or C(tenant_id).
       - 2, continued. Whenever the inventory declares O(qumulo_tenants), O(qumulo_network), O(qumulo_smb_shares),
         O(qumulo_nfs_exports), O(qumulo_nfs_settings) or O(qumulo_factory_defaults), the role reads the tenants with
-        M(qumulo.cluster.tenant_info), the network document with M(qumulo.cluster.network_info), and its status only
-        when the cluster has two or more tenants or the run creates one, the shares with M(qumulo.cluster.smb_info),
+        M(qumulo.cluster.tenant_info), the network document with M(qumulo.cluster.network_info), and its status
+        when the cluster has two or more tenants, the run creates one, or O(qumulo_api_host_after) is another address
+        than C(qumulo_api_host), the shares with M(qumulo.cluster.smb_info),
         the exports, NFS settings and each tenant's NFS settings with M(qumulo.cluster.nfs_info), and the protection
         type with M(qumulo.cluster.cluster_info) when O(qumulo_tenants) is declared and O(qumulo_cluster_kind) is not.
         Every such run makes these reads, so the user the play connects as needs read access to each,
@@ -109,9 +171,26 @@ argument_specs:
         role assignments.
       - 16. O(qumulo_portal) with the portal_pair role, the cluster as the spoke and O(qumulo_portal.hub) as the hub. It checks
         that both run one Qumulo Core version, proposes the spoke portal and its roots, accepts and authorizes them on the hub, and
-        waits until the portal is ACTIVE.
+        sets the declared O(qumulo_portal.type), and waits until the portal is ACCEPTED with that type and ACTIVE
+        (INACTIVE for a suspended portal).
       - 17. O(qumulo_directories) with M(qumulo.cluster.directory), then O(qumulo_file_acls) with
-        M(qumulo.cluster.file_acl); paths may lie under the portal's authorized roots.
+        M(qumulo.cluster.file_acl); paths may lie under the portal's authorized roots, except while the portal is paused
+        or suspended. The spoke then refuses every read and write at or under its roots, so steps 17 to 19 skip each
+        directory and ACL whose path is or lies under a spoke root of O(qumulo_portal.roots) or of the spoke's record
+        that step 16 reads, which holds a root the portal still authorizes but the inventory no longer declares, and
+        each SMB share and NFS export whose declared C(fs_path), or without one (or with V(null)) the C(fs_path) the
+        cluster gives it, lies in one, and warn with the name of each, a share or an export with the tenant it is
+        declared under, or the tenants a flat entry names, as (tenant X) or (tenants X, Y) (G-PAUSED-SPOKE-ROOTS). The
+        skip applies while O(qumulo_portal.type) is V(paused) or V(suspended) and, in a check run, while the spoke's
+        portal reads either or PAUSING or SUSPENDING. The run after the type is set back applies them; a portal resumed
+        with M(qumulo.cluster.portal_hub) or the UI needs that baseline run too. A directory declared V(absent) there is
+        skipped too; the removal of a share or an export is not. The role sets C(cluster_baseline_paused_hand_offs) on
+        every run that reaches step 17, a list that is empty when nothing is skipped and otherwise holds one line, the
+        text of the warning, which the C(edge_rebuild) role's report hands off. Before it writes, step 17 makes step
+        2's check of a mode that is not a string again, on every directory and SMB share that steps 17 and 18 apply,
+        so it reaches the modes step 2 leaves while the portal is declared paused or suspended; an entry the portal
+        holds is checked by the run that applies it. A share's message there starts C(SMB share <name>), with
+        C(of tenant <t>) when it has one.
       - 18. From the plan, the SMB shares the run removes first, those declared V(absent), a deleted tenant's and the
         factory C(Files) share when O(qumulo_factory_defaults.smb_files_share=absent); then O(qumulo_smb_settings)
         with M(qumulo.cluster.smb_settings); then each tenant's C(smb_settings); then the shares, each in the tenants
@@ -168,12 +247,22 @@ argument_specs:
       - A rebuild's replay meets a factory certificate that cannot be verified (G-FACTORY-TLS), so it starts with
         C(qumulo_validate_certs=false) and relies on O(qumulo_ssl.ca_path_after) to verify the cluster from the
         certificate step on.
-      - Connects through the play's C(module_defaults) for C(group/qumulo.cluster.qumulo), as C(playbooks/baseline.yml)
-        sets them.
+      - Takes the play host's connection from its C(qumulo_*) variables, as any task that names no C(cluster) does. On a
+        play host with none of them, its tasks fail instead of taking the C(QUMULO_*) environment variables. See
+        C(docs/reference/variables.md).
+      - Step 2's plan, which judges REST continuity on the port the play connects to, its check of the user the play
+        connects as, and step 13's switch to that user's new password, which is for a password login only, read the
+        host's variables and the controller's C(QUMULO_*) variables only. A port given through a play's
+        C(module_defaults), or a port, user or token given through an C(environment) keyword, reaches the modules but
+        not these. The plan can refuse a safe run or pass one a later write refuses, a delete of the connecting user is
+        then refused only at step 13, and the switch can give later tasks the new password in place of a token it does
+        not see.
     author: Qumulo, Inc. (@Qumulo)
     options:
       cluster_baseline_guard:
-        description: Run M(qumulo.cluster.cluster_guard) first, checking the UUID and waiting until the cluster is ready.
+        description: >-
+          Run M(qumulo.cluster.cluster_guard) after the check of the inventory's consents, checking the UUID and
+          waiting until the cluster is ready.
         type: bool
         default: true
       cluster_baseline_check_mode:
@@ -215,7 +304,8 @@ argument_specs:
             V(dns), V(dns.fqdn), V(time), V(cluster), V(filesystem), V(web_ui), V(ssl), V(monitoring), V(audit),
             V(audit.cloudwatch), V(capacity), V(local_users), V(local_groups), V(ad), V(kerberos), V(saml),
             V(identity_mappings), V(roles), V(portal), V(directories), V(smb), V(nfs), V(tenants), V(s3), V(ftp),
-            V(quotas), V(snapshots) and V(replication).
+            V(quotas), V(snapshots) and V(replication). Any other string is accepted and ignored, and the role warns
+            of it once a run on each host, naming each such name.
           - V(identity_mappings) covers both O(qumulo_user_defined_mappings) and O(qumulo_identity_attributes).
           - A list given here is all that Terraform owns, an empty list included, and the role manages every area it
             leaves out, whatever O(qumulo_managed_by) says.
@@ -233,7 +323,19 @@ argument_specs:
         type: bool
         default: false
       qumulo_allow_management_disruption:
-        description: Allow a step that moves the connection, such as one that drops C(qumulo_api_host) from the network.
+        description:
+          - Allow a step that moves the connection, such as one that drops C(qumulo_api_host), an IP address, from the
+            network.
+          - The role sets it V(false) in its own vars, which outrank group_vars, host_vars and a play's vars, so a value
+            there has no effect, and step 2 refuses a run whose inventory gives it. Give it as
+            V(-e qumulo_allow_management_disruption=true) for the run that needs it, limited to this cluster with C(-l).
+          - It also allows a change to the password of the user the play connects as. It does not cover the delete of
+            that user by a C(qumulo_local_users) entry with C(state) V(absent). The role refuses that delete whatever the
+            run sets, because every later request of the run would connect as the deleted user and fail.
+          - The certificate, local user and role member steps give the refusal of their module, which names the module's
+            C(allow_management_disruption), with this flag in its place. The certificate step also offers
+            O(qumulo_ssl.ca_path_after). The refusal of the delete says to delete the user from a run that connects as
+            another user.
         type: bool
         default: false
       qumulo_allow_deferred_policy_lock_keys:
@@ -243,11 +345,22 @@ argument_specs:
             or cloned cluster before its keys are registered again with M(qumulo.cluster.security_key).
           - The policy's snapshots are not locked until a later run, after the key is registered, sets the key.
           - The role sets it V(false) in its own vars, which outrank group_vars and host_vars, so a value in the inventory
-            has no effect; give it as V(-e qumulo_allow_deferred_policy_lock_keys=true) for the run that needs it.
+            has no effect, and step 2 refuses a run whose inventory gives it; give it as
+            V(-e qumulo_allow_deferred_policy_lock_keys=true) for the run that needs it.
         type: bool
         default: false
       qumulo_api_host_after:
-        description: The address to connect to after the network step, when it drops C(qumulo_api_host).
+        description:
+          - The address to connect to once the network step has changed the network document, whether or not the change
+            drops C(qumulo_api_host). M(qumulo.cluster.network_config) says when it moves there, in
+            O(qumulo.cluster.network_config#module:api_host_after).
+          - Step 2 judges the tenant and network writes from step 3 on at this address, and refuses a step 3 that drops
+            it, or removes the network that the network status shows it on. Step 2 reads the network status when the
+            cluster has two or more tenants, the run creates one, or this address is another than C(qumulo_api_host). In
+            that last case it reads it on every run, a converged rerun included, so leave this variable out of the
+            inventory once the move is done. Where the status is unavailable it does not judge the removed network.
+            Where the run then leaves the network of C(qumulo_api_host) without REST, set C(qumulo_api_host) to this
+            address in the inventory before the next run.
         type: str
       qumulo_management_network:
         description:
@@ -257,6 +370,8 @@ argument_specs:
             through NAT or a load balancer, or where the cluster's network status is unavailable. Unset, step 2 finds
             the network whose ranges hold the address the play connects to, and for an address that no range holds
             uses the network status, which step 2 reads when the cluster has or gains a second tenant.
+          - It names the network of C(qumulo_api_host), so it applies to O(qumulo_api_host_after) only when that resolves
+            to the same addresses.
         type: raw
       qumulo_cluster_port:
         description:
@@ -283,12 +398,10 @@ argument_specs:
             shares and exports.
           - A tenant the list leaves out stays as it is. V(absent) in O(qumulo_tenants[].state) deletes a tenant, after
             the networks, shares, exports and settings declared under it.
-          - Qumulo marks the multitenancy REST API, which the tenancy steps use, as preview; a later Qumulo Core release
-            may change it.
         type: list
         elements: dict
         options:
-          name: {description: The tenant's name., type: str, required: true}
+          name: {description: The tenant's name., type: raw, required: true}
           previous_name: {description: The tenant's name on the cluster before a rename., type: str}
           state: {description: Whether the tenant exists., type: str, choices: [present, absent], default: present}
           web_ui_enabled: {description: Whether the tenant's networks serve the web UI., type: bool}
@@ -583,7 +696,7 @@ argument_specs:
             type: list
             elements: dict
             options:
-              ip_address: {description: The address., type: str, required: true}
+              ip_address: {description: The address., type: raw, required: true}
               aliases: {description: The names that resolve to it; the first is its reverse name., type: list, elements: str, required: true}
       qumulo_authoritative_dns:
         description:
@@ -598,7 +711,9 @@ argument_specs:
             description: The clients that may query it; V([]) lets every client query it.
             type: list
             elements: str
-          record_ttl_seconds: {description: How long a resolver may cache an answer., type: int}
+          record_ttl_seconds:
+            description: How long a resolver may cache an answer; a value other than V(0) needs Qumulo Core 7.10.3 or later.
+            type: int
       qumulo_time:
         description: The time settings, as M(qumulo.cluster.time_settings) takes them.
         type: dict
@@ -619,12 +734,16 @@ argument_specs:
         type: dict
         options:
           certificate:
-            description: The certificate chain in PEM.
-            type: str
+            description:
+              - The certificate chain in PEM.
+              - Null passes the argument check, so the role refuses it before it writes anything.
+            type: raw
             required: true
           private_key:
-            description: Its private key in PEM.
-            type: str
+            description:
+              - Its private key in PEM.
+              - Null passes the argument check, so the role refuses it before it writes anything.
+            type: raw
             required: true
             no_log: true
           probe:
@@ -645,21 +764,28 @@ argument_specs:
       qumulo_local_groups:
         description:
           - Local groups, each as M(qumulo.cluster.local_group) takes it. The role creates them without members before
-            the users, and sets the members after.
+            the users, and sets the members after. The cluster keeps user and group names unique together, without
+            regard to letter case, so step 2 refuses two entries whose names match in any letter case, such as
+            V(Engineers) and V(ENGINEERS), and a group entry named like an entry of O(qumulo_local_users), such as
+            V(svc-backup).
         type: list
         elements: dict
         options:
-          name: {description: The group's name., type: str, required: true}
+          name: {description: The group's name., type: raw, required: true}
           gid: {description: Its POSIX group id., type: int}
           members: {description: Names of local users in the group., type: list, elements: str}
           purge: {description: Remove members not listed., type: bool}
           state: {description: Whether the group exists., type: str, choices: [present, absent]}
       qumulo_local_users:
-        description: Local users, each as M(qumulo.cluster.local_user) takes it.
+        description:
+          - Local users, each as M(qumulo.cluster.local_user) takes it. The cluster keeps user and group names unique
+            together, without regard to letter case, so step 2 refuses two entries whose names match in any letter case,
+            such as V(IT-User) and V(it-user), and a user entry named like an entry of O(qumulo_local_groups), such as
+            V(svc-backup).
         type: list
         elements: dict
         options:
-          name: {description: The user's name., type: str, required: true}
+          name: {description: The user's name., type: raw, required: true}
           primary_group: {description: Name of its primary local group., type: str}
           uid: {description: Its POSIX user id., type: int}
           home_directory: {description: Its home directory., type: str}
@@ -671,10 +797,15 @@ argument_specs:
         description: The Active Directory membership, as M(qumulo.cluster.ad_domain) takes it, with C(state) V(joined).
         type: dict
         options:
-          domain: {description: The domain's DNS name., type: str, required: true}
+          domain:
+            description:
+              - The domain's DNS name.
+              - Null passes the argument check, so the role refuses it before it writes anything.
+            type: raw
+            required: true
           domain_netbios: {description: The domain's NetBIOS name., type: str}
           ou: {description: The organizational unit for the computer account., type: str}
-          join_user: {description: The user that joins the cluster., type: str}
+          join_user: {description: The user that joins the cluster. C(docs/how-to/active-directory.md) says which rights to delegate to it., type: str}
           join_password: {description: Its password., type: str, no_log: true}
           search_trusted_domains: {description: Also search trusted domains., type: bool}
           use_ad_posix_attributes: {description: Read POSIX ids from Active Directory., type: bool}
@@ -700,8 +831,8 @@ argument_specs:
         type: list
         elements: dict
         options:
-          down_level_logon_name: {description: The AD user as DOMAIN\name., type: str, required: true}
-          ldap_name: {description: The LDAP user's name., type: str, required: true}
+          down_level_logon_name: {description: The AD user as DOMAIN\name., type: raw, required: true}
+          ldap_name: {description: The LDAP user's name., type: raw, required: true}
       qumulo_identity_attributes:
         description:
           - The home directories of identities the cluster does not own, each as M(qumulo.cluster.identity_attributes)
@@ -709,7 +840,7 @@ argument_specs:
         type: list
         elements: dict
         options:
-          trustee: {description: The identity in the collection's trustee grammar; not a local one., type: str, required: true}
+          trustee: {description: The identity in the collection's trustee grammar; not a local one., type: raw, required: true}
           home_directory: {description: Its home directory; required unless C(state) is V(absent)., type: str}
           state: {description: Whether the identity has attributes., type: str, choices: [present, absent]}
       qumulo_saml:
@@ -731,7 +862,7 @@ argument_specs:
         type: list
         elements: dict
         options:
-          name: {description: The role's name., type: str, required: true}
+          name: {description: The role's name., type: raw, required: true}
           description: {description: What the role is for., type: str}
           privileges: {description: Every privilege the role grants., type: list, elements: str}
           state: {description: Whether the role exists., type: str, choices: [present, absent]}
@@ -740,7 +871,7 @@ argument_specs:
         type: list
         elements: dict
         options:
-          role: {description: The role's name., type: str, required: true}
+          role: {description: The role's name., type: raw, required: true}
           members: {description: Trustees in the collection's grammar., type: list, elements: str, required: true}
           purge: {description: Remove members not listed., type: bool}
           state: {description: Assign or remove the members., type: str, choices: [present, absent]}
@@ -781,7 +912,7 @@ argument_specs:
         type: list
         elements: dict
         options:
-          name: {description: The destination's name., type: str, required: true}
+          name: {description: The destination's name., type: raw, required: true}
           type: {description: Where it sends audit logs., type: str, choices: [SYSLOG, CLOUDWATCH, LOCAL]}
           enabled: {description: Whether the cluster sends audit logs to it., type: bool}
           server_address: {description: The syslog server., type: str}
@@ -826,7 +957,8 @@ argument_specs:
           license_document:
             description:
               - The license document issued for the cluster's UUID, as the C(document) option of
-                M(qumulo.cluster.license) takes it, a dict or its JSON text. Encrypt it with ansible-vault.
+                M(qumulo.cluster.license) takes it, a dict or its JSON text. Encrypt it with ansible-vault in a C(vault_)
+                variable that this option refers to.
               - Applied before the clamp when it is for the cluster's UUID. One for another UUID, as after a rebuild, is
                 not applied, and the hand-off says so.
             type: raw
@@ -835,19 +967,55 @@ argument_specs:
         description: The portal from this cluster, the spoke, to its hub.
         type: dict
         options:
-          hub: {description: The inventory host of the hub; its variables say how to connect to it., type: str, required: true}
+          hub:
+            description:
+              - The inventory host of the hub; its variables say how to connect to it.
+              - Null passes the argument check, so the role refuses it before it writes anything.
+            type: raw
+            required: true
           type:
-            description: Whether the spoke may write through the portal.
+            description:
+              - The portal's type, which says whether the spoke may write through it, or whether the portal is paused or suspended.
+              - Changing an accepted portal from V(read_write) to V(read_only) needs Qumulo Core 7.10.3 or later on the hub.
+              - The role sets any of the four types, V(paused) and V(suspended) too, on every run, so a portal paused by
+                hand while the inventory says V(read_write) is set back to V(read_write). M(qumulo.cluster.capture_info)
+                declares the type it reads, so a captured inventory replays.
+              - V(paused) and V(suspended) need Qumulo Core 7.11.0 or later on the hub; below it step 16 fails before the
+                C(portal_pair) role writes. A V(paused) portal reads ACCEPTED and ACTIVE on both
+                sides, with client access to the spoke root off, and resumes at once when the type is set back. A
+                V(suspended) one reads ACCEPTED and INACTIVE on both sides until the type is changed back, and its
+                spoke's refusals say it "takes no part in portal quorum".
+                C(docs/explanation/edges-and-portals.md) says which to choose for which maintenance.
+              - Step 16 also fails, before it sends the change, when the type is V(paused) or V(suspended) and the hub
+                reads the accepted portal, of another type, DISCONNECTED, since with the link down the portal would stay
+                PAUSING or SUSPENDING and DISCONNECTED and drain nothing until the spoke is back. It also fails when the
+                portal already reads PAUSING or SUSPENDING and DISCONNECTED, rather than wait for it. The first failure
+                says to restore the link and run again once both sides read the portal ACTIVE, the second to restore it
+                and run again once the change has completed; both say, when the spoke is gone for good, to delete the
+                portal instead.
+              - While the type is V(paused) or V(suspended), steps 17 to 19 skip the directories, ACLs, SMB shares and NFS
+                exports at or under a spoke root of O(qumulo_portal.roots) or of the spoke's record that step 16 reads,
+                which holds a root the portal still authorizes but the inventory no longer declares, because the spoke
+                refuses them there (G-PAUSED-SPOKE-ROOTS), and warn with the name of each, a share or an export with
+                the tenant it is declared under, or the tenants a flat entry names, as (tenant X) or (tenants X, Y). The
+                warning ends ". Set qumulo_portal.type back to read_write or read_only and run ansible-playbook
+                qumulo.cluster.baseline -i <inventory> -l <host>, which applies them; a portal resumed with
+                qumulo.cluster.portal_hub or the UI needs that baseline run too", and the role sets the same line in
+                C(cluster_baseline_paused_hand_offs) on every run that reaches step 17, empty when nothing is skipped.
+                Share and export removals are not skipped; step 17 has the rest.
+              - A spoke proposes a portal only as V(read_write) or V(read_only), so with no accepted portal and a declared
+                V(paused) or V(suspended), the role proposes the portal V(read_write) and sets the declared type on the
+                hub in the same run.
             type: str
-            choices: [read_write, read_only]
+            choices: [read_write, read_only, paused, suspended]
             default: read_write
           roots:
             description: The roots the portal links, each a C(spoke_root) on this cluster and a C(hub_root) on the hub.
             type: list
             elements: dict
             options:
-              spoke_root: {description: The root's path on the spoke; the spoke creates it., type: str, required: true}
-              hub_root: {description: The root's path on the hub; it must exist., type: str, required: true}
+              spoke_root: {description: The root's path on the spoke; the spoke creates it., type: raw, required: true}
+              hub_root: {description: The root's path on the hub; it must exist., type: raw, required: true}
       qumulo_portal_hosts:
         description:
           - The addresses the other side of a portal reaches this cluster at, each with an C(address) and an optional
@@ -1232,9 +1400,9 @@ argument_specs:
         type: list
         elements: dict
         options:
-          source_path: {description: The source directory on this cluster., type: str, required: true}
-          target: {description: The target's inventory host., type: str, required: true}
-          target_path: {description: The target directory on the target host; its qumulo_directories declares it., type: str, required: true}
+          source_path: {description: The source directory on this cluster., type: raw, required: true}
+          target: {description: The target's inventory host., type: raw, required: true}
+          target_path: {description: The target directory on the target host; its qumulo_directories declares it., type: raw, required: true}
           state:
             description: Whether the relationship exists. V(absent) deletes it on both sides and keeps the target directory's data.
             type: str

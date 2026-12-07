@@ -12,7 +12,7 @@
       {{ (upgrade_held
           + cluster_upgrade_hop.moves | reject('in', ansible_play_hosts) | map('extract', cluster_upgrade_hop.hosts, 'holds') | flatten
           + ((cluster_upgrade_window.window.held | default([])) if cluster_upgrade_mark_window | default(false) else []))
-         | unique | sort }}
+         | unique(case_sensitive=true) | sort }}
     cluster_upgrade_results: >-
       {%- set found = namespace(results=cluster_upgrade_results) -%}
       {%- for host in cluster_upgrade_mark_hosts | default(cluster_upgrade_hop.hosts | list) -%}

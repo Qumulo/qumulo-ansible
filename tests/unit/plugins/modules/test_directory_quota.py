@@ -77,6 +77,21 @@ def test_differing_limit_puts_with_if_match_from_get(fake_api, run_module):
     assert result["quota"]["limit"] == 2 * TIB
 
 
+def test_a_quota_another_client_deletes_before_the_put_fails_as_deleted(fake_api, run_module):
+    gone = error("api_quotas_quota_limit_not_found_error")
+    fake = fake_api()
+    expect_directory(fake)
+    fake.expect("GET", QUOTA, response=quota(TB), etag='"a"')
+    fake.expect("PUT", QUOTA, body=quota(2 * TIB), if_match='"a"', status=404, response=gone)
+    fake.expect("GET", QUOTA, status=404, response=gone)
+
+    result = run(run_module, path="/data", limit="2TiB")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("the quota of /data was deleted by another client after this task read it")
+    assert (result["status"], result["error_class"]) == (404, "api_quotas_quota_limit_not_found_error")
+
+
 def test_limit_changed_by_another_writer_is_read_again_after_a_412(fake_api, run_module):
     fake = fake_api()
     expect_directory(fake)
@@ -87,10 +102,13 @@ def test_limit_changed_by_another_writer_is_read_again_after_a_412(fake_api, run
     expect_directory(fake)
     fake.expect("GET", QUOTA, response=quota(2 * TIB), etag='"d"')
 
-    result = run(run_module, path="/data", limit="2TiB")
+    result = run(run_module, diff=True, path="/data", limit="2TiB")
 
     assert not result.get("failed"), result.get("msg")
     assert result["changed"] is True
+    assert writes(fake) == [f"PUT {QUOTA}", f"PUT {QUOTA}"]
+    assert result["diff"]["before"]["limit"] == 3 * TB  # the re-read the retry was built on, not the first read
+    assert result["diff"]["after"]["limit"] == 2 * TIB
 
 
 @pytest.mark.parametrize(("stored", "wanted"), [(TB - 1, TB), (TB + 1, TB)], ids=["one_byte_below", "one_byte_above"])
@@ -257,3 +275,20 @@ def test_state_absent_on_a_missing_directory_is_unchanged(fake_api, run_module):
 
     assert result["changed"] is False
     assert writes(fake) == []
+
+
+def test_a_412_whose_reread_already_holds_the_limit_writes_nothing_more(fake_api, run_module):
+    fake = fake_api()
+    expect_directory(fake)
+    fake.expect("GET", QUOTA, response=quota(TB), etag='"a"')
+    fake.expect("PUT", QUOTA, body=quota(2 * TIB), if_match='"a"', status=412, response=error("http_precondition_failed_error"))
+    fake.expect("GET", QUOTA, response=quota(2 * TIB), etag='"c"')
+    expect_directory(fake)
+    fake.expect("GET", QUOTA, response=quota(2 * TIB), etag='"c"')
+
+    result = run(run_module, diff=True, path="/data", limit="2TiB")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert writes(fake) == [f"PUT {QUOTA}"]
+    assert result["diff"]["before"]["limit"] == 2 * TIB

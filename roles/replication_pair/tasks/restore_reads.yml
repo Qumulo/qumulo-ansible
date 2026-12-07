@@ -7,6 +7,7 @@
 # result the module reads, so none of them fails here.
 - name: Check R's create on the target without writing
   qumulo.cluster.replication_relationship:
+    cluster: "{{ replication_pair_restore_target_host }}"
     source_path: "{{ replication_pair_restore_answer.check_options.relationship.source_path }}"
     target_cluster_uuid: "{{ replication_pair_restore_answer.check_options.relationship.target_cluster_uuid }}"
     target_path: "{{ replication_pair_restore_answer.check_options.relationship.target_path }}"
@@ -14,8 +15,6 @@
     target_port: "{{ replication_pair_restore_answer.check_options.relationship.target_port }}"
     replication_enabled: "{{ replication_pair_restore_answer.check_options.relationship.replication_enabled }}"
     blackout_windows: "{{ replication_pair_restore_answer.check_options.relationship.blackout_windows }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[replication_pair_restore_target_host] }}"
   check_mode: true
   changed_when: false
   failed_when: false
@@ -32,8 +31,6 @@
     directory_pending: "{{ replication_pair_restore_answer.check_options.target.directory_pending }}"
     strict_capacity: "{{ replication_pair_restore_answer.check_options.target.strict_capacity }}"
     wait: false
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[inventory_hostname] }}"
   check_mode: true
   changed_when: false
   failed_when: false
@@ -45,8 +42,6 @@
 - name: Read which of the source path and its declared ancestors exist on the edge
   qumulo.cluster.directory:
     path: "{{ replication_pair_restore_path }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[inventory_hostname] }}"
   check_mode: true
   loop: >-
     {{ (replication_pair_restore_answer.source_directories if 'source_directory' in replication_pair_restore_answer.reads else [])
@@ -57,8 +52,6 @@
 
 - name: Read the edge's license
   qumulo.cluster.license:
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[inventory_hostname] }}"
   check_mode: true
   changed_when: false
   register: replication_pair_restore_license
@@ -67,8 +60,6 @@
 - name: Plan the edge's declared clamp, which reads it and writes nothing
   qumulo.cluster.capacity_clamp:
     capacity_clamp: "{{ qumulo_capacity.clamp }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[inventory_hostname] }}"
   check_mode: true
   failed_when: false
   register: replication_pair_restore_clamp
@@ -76,9 +67,8 @@
 
 - name: Read each cluster's spoke portals
   qumulo.cluster.portal_info:
+    cluster: "{{ replication_pair_restore_cluster }}"
     gather_subset: [spokes]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[replication_pair_restore_cluster] }}"
   loop: >-
     {{ ([replication_pair_restore_target_host] if 'target_spokes' in replication_pair_restore_answer.reads else [])
        + ([inventory_hostname] if 'edge_spokes' in replication_pair_restore_answer.reads else []) }}
@@ -91,9 +81,9 @@
     path: "{{ replication_pair_restore_candidate }}"
   delegate_to: localhost
   loop: >-
-    {{ [replication_pair_artifact_dir ~ '/' ~ inventory_hostname ~ '/restore', replication_pair_artifact_dir ~ '/' ~ inventory_hostname,
-        replication_pair_artifact_dir, replication_pair_artifact_dir | dirname]
-       if 'record_directory_writable' in replication_pair_restore_answer.reads and replication_pair_artifact_dir | length > 0 else [] }}
+    {{ [replication_pair_artifact_root ~ '/' ~ inventory_hostname ~ '/restore', replication_pair_artifact_root ~ '/' ~ inventory_hostname,
+        replication_pair_artifact_root, replication_pair_artifact_root | dirname]
+       if 'record_directory_writable' in replication_pair_restore_answer.reads and replication_pair_artifact_root | length > 0 else [] }}
   loop_control:
     loop_var: replication_pair_restore_candidate
   register: replication_pair_restore_record_dirs
@@ -102,6 +92,8 @@
   ansible.builtin.include_tasks: restore_step21.yml
   when: "'step21' in replication_pair_restore_answer.reads"
 
+# Of each registered check, the license read and the clamp plan, only the fields the step module reads: the rest of a
+# registered result is the core's own, such as changed_when_result, which ansible-core 2.16 does not write.
 - name: Keep what was read for the module's next call
   ansible.builtin.set_fact:
     replication_pair_restore_inputs: >-
@@ -109,10 +101,12 @@
       {%- set found = namespace(inputs=replication_pair_restore_inputs) -%}
       {%- set checked = replication_pair_restore_directories.results | default([]) -%}
       {%- if 'relationship_check' in reads -%}
-        {%- set found.inputs = found.inputs | combine({'relationship_check': replication_pair_restore_relationship_check}) -%}
+        {%- set read = replication_pair_restore_relationship_check | dict2items | selectattr('key', 'in', ['unmet', 'failed', 'msg']) | items2dict -%}
+        {%- set found.inputs = found.inputs | combine({'relationship_check': read}) -%}
       {%- endif -%}
       {%- if 'target_check' in reads -%}
-        {%- set found.inputs = found.inputs | combine({'target_check': replication_pair_restore_target_check}) -%}
+        {%- set read = replication_pair_restore_target_check | dict2items | selectattr('key', 'in', ['unmet', 'failed', 'msg']) | items2dict -%}
+        {%- set found.inputs = found.inputs | combine({'target_check': read}) -%}
       {%- endif -%}
       {%- if 'source_directory' in reads -%}
         {%- set first = replication_pair_restore_target_check.unmet | default([]) | selectattr('row', 'equalto', 'O1')
@@ -129,10 +123,12 @@
         {%- set found.inputs = found.inputs | combine({'subdirectories': subdirectories.found}) -%}
       {%- endif -%}
       {%- if 'license' in reads -%}
-        {%- set found.inputs = found.inputs | combine({'license': replication_pair_restore_license}) -%}
+        {%- set read = replication_pair_restore_license | dict2items | selectattr('key', 'in', ['license_status']) | items2dict -%}
+        {%- set found.inputs = found.inputs | combine({'license': read}) -%}
       {%- endif -%}
       {%- if 'clamp_plan' in reads -%}
-        {%- set found.inputs = found.inputs | combine({'clamp_plan': replication_pair_restore_clamp}) -%}
+        {%- set read = replication_pair_restore_clamp | dict2items | selectattr('key', 'in', ['failed', 'msg', 'changed']) | items2dict -%}
+        {%- set found.inputs = found.inputs | combine({'clamp_plan': read}) -%}
       {%- endif -%}
       {%- for result in replication_pair_restore_spokes.results | default([]) -%}
         {%- set side = 'target_spokes' if result.replication_pair_restore_cluster == replication_pair_restore_target_host else 'edge_spokes' -%}

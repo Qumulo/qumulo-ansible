@@ -273,3 +273,25 @@ def test_a_range_s_last_address_is_whole_or_its_trailing_parts_and_canonical_ran
 def test_a_range_whose_last_address_has_every_part_but_does_not_parse_is_refused():
     with pytest.raises(ValueError):
         network.canonical_ranges(["192.0.2.11-192.0.2.300"])
+
+
+def _document(*ranges):
+    """A canonical document of one STATIC network, 1 (Default), whose node ranges are ranges."""
+    block = {"default_gateway": "", "ip_ranges": list(ranges), "floating_ip_ranges": [], "netmask": "2001:db8::/64"}
+    wire = {
+        "managed_interfaces": None,
+        "frontend_networks": [{"id": 1, "name": "Default", "tenant_id": 1, "addresses": {"type": "STATIC", "static_addresses": block}}],
+    }
+    return network.canonical_document(wire)
+
+
+@pytest.mark.parametrize("written", ["2001:DB8::11", "[2001:db8::11]", "2001:db8:0::11"])
+@pytest.mark.parametrize("in_role", [True, False], ids=["role", "network_config"])
+def test_a_literal_api_host_after_in_another_form_is_shown_as_an_address_not_as_a_name(written, in_role):
+    """Issue #640: a dropped IP address is shown as written, without the canonical form beside it as a name's address."""
+    message = network.dropped_after(
+        written, ["2001:db8::11"], False, _document("2001:db8::11-14"), _document("2001:db8::31-34"), True, True, in_role=in_role, api_host="2001:db8::31"
+    )
+
+    assert f"would drop {written}, the address" in message
+    assert "(2001:db8::11)" not in message

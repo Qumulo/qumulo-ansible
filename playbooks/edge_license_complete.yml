@@ -26,7 +26,7 @@
 # naming each failure.
 #
 #   ansible-playbook qumulo.cluster.edge_license_complete -i <inventory> -l edge01
-#
+
 # Re-forming quorum pauses the edge, and its portal on the hub, for less than
 # 30 seconds. The step fails before the clamp's write when the license's cap is
 # below a clamp that would change, so a smaller license costs no bounce. A run
@@ -34,27 +34,29 @@
 # waits for the next quorum formation, and the step says so.
 #
 # Under serial: 1 a failed edge would end the play for the edges after it, so
-# each edge runs in a block whose rescue keeps its failure and ends only that
-# edge, and the last play fails, naming each failure.
+# each edge runs in a block whose rescue keeps its failure, and the last play
+# fails, naming each failure. The block is the play's last task, so its play
+# ends for that edge once the rescue has run; a meta: end_host in the rescue
+# would, on ansible-core 2.16, drop the edge from the later plays too.
 - name: Finish each edge's license and capacity
   hosts: qumulo_edges
   # One edge at a time, since each clamp write re-forms that edge's quorum.
   serial: 1
   gather_facts: false
-  # The edge's connection, as roles/cluster_baseline/tasks/connections.yml records it from the edge's variables
-  # before the first task that talks to it.
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections[inventory_hostname] }}"
+  # As in cluster_baseline's vars: a release comes only from -e, which outranks a play's vars, so this play's reads and
+  # the role's agree, and an inventory value, refused by the start check or an empty one it passes, never reads as a
+  # run that carries a release.
+  vars:
+    qumulo_replication_release: null
   tasks:
     - name: Finish the edge's license and capacity, keeping a failure for the last play
       vars:
         # The present relationships out of the edge, to inventory hosts.
         edge_license_complete_out: >-
-          {{ qumulo_replication_relationships | default([]) | selectattr('target', 'defined') | selectattr('target', 'in', hostvars)
+          {{ qumulo_replication_relationships | default([], true) | selectattr('target', 'defined') | selectattr('target', 'in', hostvars)
              | selectattr('state', 'undefined') | list
-             + qumulo_replication_relationships | default([]) | selectattr('target', 'defined') | selectattr('target', 'in', hostvars)
+             + qumulo_replication_relationships | default([], true) | selectattr('target', 'defined') | selectattr('target', 'in', hostvars)
              | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
-        edge_license_complete_targets: "{{ edge_license_complete_out | map(attribute='target') | unique | list }}"
       block:
         # An import of this playbook earlier in the process leaves its facts. None, not false: the capacity gate
         # reads a cluster_baseline_license_pending that is none as no prediction.
@@ -70,15 +72,56 @@
             replication_pair_restore_targets: null
             replication_pair_report_claims: null
 
-        - name: Record how to connect to the edge
+        # The action plugin fills each module's connection from this host's qumulo_* variables, and refuses every
+        # module task of this play on a host without an address: the role's, and the play's own, which name the host
+        # with cluster. This check refuses such a host once, before any task runs, and says what to set.
+        - name: Refuse a host without qumulo_api_host, before any task connects to it
+          ansible.builtin.assert:
+            that: qumulo_api_host | default('', true) | length > 0
+            fail_msg: "{{ inventory_hostname }} has no qumulo_api_host: set it to the address of the cluster's REST API"
+            quiet: true
+
+        # This play runs the baseline's steps without its opening checks, so it runs the start check here, which also
+        # checks the release's form.
+        - name: Refuse a run-level consent the inventory gives, such as a release
           ansible.builtin.include_role:
             name: qumulo.cluster.cluster_baseline
-            tasks_from: connections.yml
-          vars:
-            cluster_baseline_connection_hosts: ["{{ inventory_hostname }}"]
+            tasks_from: consents.yml
 
+        # The run reads these without the hosts' own argument check, which refuses such a state.
+        - name: Refuse a state other than present or absent on the relationships and directories the edge's run reads
+          ansible.builtin.include_role:
+            name: qumulo.cluster.cluster_baseline
+            tasks_from: replication_states.yml
+          vars:
+            cluster_baseline_states_relationships_of: ["{{ inventory_hostname }}"]
+            cluster_baseline_states_targets_of: ["{{ inventory_hostname }}"]
+            cluster_baseline_states_directories_of: ["{{ inventory_hostname }}"]
+
+        # The play hands the edge's qumulo_directories and qumulo_capacity to replication_pair, whose argument check
+        # would refuse a key they do not take only after the license and the clamp; the play runs no baseline argument
+        # check of its own.
+        - name: Check the edge's directories and capacity against the baseline's argument spec
+          ansible.builtin.validate_argument_spec:
+            argument_spec: >-
+              {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../roles/cluster_baseline/meta/argument_specs.yml') | from_yaml)
+                 .argument_specs.main.options | dict2items | selectattr('key', 'in', ['qumulo_directories', 'qumulo_capacity']) | items2dict }}
+
+        # The restore play hands the targets' directories, and an edge target's capacity, to replication_pair, whose
+        # argument check would refuse a key they do not take only after the license, the clamp and the relationships into
+        # the edge.
+        - name: Check the keys of the variables of the targets of the edge's relationships that the restore hands on
+          ansible.builtin.include_role:
+            name: qumulo.cluster.cluster_baseline
+            tasks_from: other_hosts_keys.yml
+          vars:
+            cluster_baseline_other_hosts_restore: true
+
+        # cluster refuses an edge without qumulo_api_host here too, so a run that skips the check above, as
+        # --start-at-task does, never connects to the cluster the controller's QUMULO_* variables name.
         - name: Check that the edge is the inventory's, and wait until it is ready
           qumulo.cluster.cluster_guard:
+            cluster: "{{ inventory_hostname }}"
 
         - name: Apply the license document, then set the clamp, as the baseline does
           ansible.builtin.include_role:
@@ -92,22 +135,14 @@
           ansible.builtin.set_fact:
             edge_license_complete_clamped: true
 
-        - name: Record how to connect to the target hosts of the edge's relationships
-          ansible.builtin.include_role:
-            name: qumulo.cluster.cluster_baseline
-            tasks_from: connections.yml
-          vars:
-            cluster_baseline_connection_hosts: "{{ edge_license_complete_targets }}"
-          when: edge_license_complete_targets != []
-
-        # It never fails: a target that does not answer has its error instead of its list.
+        # A target that does not answer has its error instead of its list; a read the connection plugin refuses fails
+        # the edge with the plugin's message.
         - name: Read the target relationships of each target host of the edge's relationships
           ansible.builtin.include_role:
             name: qumulo.cluster.replication_pair
             tasks_from: restore_targets.yml
           vars:
             replication_pair_targets_edge: "{{ inventory_hostname }}"
-            replication_pair_connections: "{{ cluster_baseline_connections }}"
 
         - name: Read the edge's rebuild report claim and restore records
           ansible.builtin.include_role:
@@ -115,7 +150,7 @@
             tasks_from: restore_claims.yml
           vars:
             replication_pair_claims_host: "{{ inventory_hostname }}"
-            replication_pair_claims_dir: "{{ replication_pair_artifact_dir }}"
+            replication_pair_claims_dir: "{{ replication_pair_artifact_root }}"
 
         # Both maps are keyed by <source host>:<target path>, the path without its trailing slash. A relationship from
         # a rebuilt edge of this run, whose restore play will attempt it, is held until that restore, so its hold is
@@ -128,17 +163,17 @@
               {%- set found = namespace(entries={}, wanted=[]) -%}
               {%- macro canonical(path) -%}{{ (path | string | regex_replace('/+$', '')) or '/' }}{%- endmacro -%}
               {%- if 'restore' not in ansible_skip_tags and ('all' in ansible_run_tags or 'restore' in ansible_run_tags)
-                    and qumulo_replication_release is not defined -%}
-                {%- for name in ansible_play_hosts_all if hostvars[name].qumulo_previous_cluster_uuids | default([]) | length > 0 -%}
+                    and qumulo_replication_release | default(none, true) is none -%}
+                {%- for name in ansible_play_hosts_all if hostvars[name].qumulo_previous_cluster_uuids | default([], true) | length > 0 -%}
                   {%- set names = hostvars[name].qumulo_replication_restore | default(none) -%}
                   {%- set found.wanted = [] -%}
                   {%- for wanted in names | default([], true) if ':' in wanted | string -%}
                     {%- set parts = (wanted | string).split(':', 1) -%}
                     {%- set found.wanted = found.wanted + [parts[0] ~ ':' ~ canonical(parts[1])] -%}
                   {%- endfor -%}
-                  {%- for entry in hostvars[name].qumulo_replication_relationships | default([])
-                        if entry.target | default('') == inventory_hostname and entry.state | default('present') == 'present' -%}
-                    {%- set path = canonical(entry.target_path | default('')) -%}
+                  {%- for entry in hostvars[name].qumulo_replication_relationships | default([], true)
+                        if entry.target | default('', true) == inventory_hostname and entry.state | default('present', true) == 'present' -%}
+                    {%- set path = canonical(entry.target_path | default('', true)) -%}
                     {%- set key = name ~ ':' ~ path -%}
                     {%- if names is none or (inventory_hostname ~ ':' ~ path) in found.wanted -%}
                       {%- set found.entries = found.entries | combine({key: 'report'}) -%}
@@ -151,7 +186,7 @@
               {%- set found = namespace(entries={}, holding=[], x=false) -%}
               {%- macro canonical(path) -%}{{ (path | string | regex_replace('/+$', '')) or '/' }}{%- endmacro -%}
               {%- set live = ['ESTABLISHED', 'DISCONNECTING', 'DISCONNECTED', 'RECONNECTING', 'REESTABLISHING'] -%}
-              {%- set previous = qumulo_previous_cluster_uuids | default([]) | map('lower') | list -%}
+              {%- set previous = qumulo_previous_cluster_uuids | default([], true) | map('lower') | list -%}
               {%- set read = replication_pair_restore_targets | default({}, true) -%}
               {%- for out in edge_license_complete_out if previous -%}
                 {%- set target = read[out.target] | default({'error': 'not read'}) -%}
@@ -169,9 +204,9 @@
               {%- for holding in found.holding | sort(attribute='x', reverse=true) -%}
                 {%- set root = holding.source_path -%}
                 {%- for name in groups['all'] -%}
-                  {%- for entry in hostvars[name].qumulo_replication_relationships | default([])
-                        if entry.target | default('') == inventory_hostname and entry.state | default('present') == 'present' -%}
-                    {%- set path = canonical(entry.target_path | default('')) -%}
+                  {%- for entry in hostvars[name].qumulo_replication_relationships | default([], true)
+                        if entry.target | default('', true) == inventory_hostname and entry.state | default('present', true) == 'present' -%}
+                    {%- set path = canonical(entry.target_path | default('', true)) -%}
                     {%- set key = name ~ ':' ~ path -%}
                     {%- set relationship = name ~ ':' ~ canonical(entry.source_path) ~ ' to ' ~ inventory_hostname ~ ':' ~ path -%}
                     {%- if key not in found.entries
@@ -213,10 +248,10 @@
               {{ edge_license_complete_message if edge_license_complete_message.startswith(inventory_hostname ~ ':')
                  else inventory_hostname ~ ': ' ~ edge_license_complete_message }}
           vars:
-            edge_license_complete_message: "{{ ansible_failed_result.msg | default('failed') }}"
-
-        - name: Go on with the next edge
-          ansible.builtin.meta: end_host
+            # A loop's failure says only that an item failed; its first failed item's message says why.
+            edge_license_complete_message: >-
+              {{ ansible_failed_result.results | default([]) | selectattr('failed', 'defined') | selectattr('failed')
+                 | map(attribute='msg', default='') | select | first | default(ansible_failed_result.msg | default('failed')) }}
 
 # Every edge's license play has run, so its license and clamp landed before any
 # restore waits. One edge at a time, so that the hub, usually every edge's
@@ -226,15 +261,16 @@
   serial: 1
   gather_facts: false
   tags: [restore]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections[inventory_hostname] }}"
+  # As in the license play.
+  vars:
+    qumulo_replication_release: null
   tasks:
     - name: Restore the edge's relationships, keeping a failure for the last play
       vars:
         edge_license_complete_out: >-
-          {{ qumulo_replication_relationships | default([]) | selectattr('target', 'defined') | selectattr('target', 'in', hostvars)
+          {{ qumulo_replication_relationships | default([], true) | selectattr('target', 'defined') | selectattr('target', 'in', hostvars)
              | selectattr('state', 'undefined') | list
-             + qumulo_replication_relationships | default([]) | selectattr('target', 'defined') | selectattr('target', 'in', hostvars)
+             + qumulo_replication_relationships | default([], true) | selectattr('target', 'defined') | selectattr('target', 'in', hostvars)
              | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
         edge_license_complete_release_reason: >-
           this run carries qumulo_replication_release, which is for the baseline. Run the second pass again without it.
@@ -255,7 +291,7 @@
           {{ (replication_pair_restore_targets | default({}, true)) | dict2items | rejectattr('value.error', 'defined')
              | map(attribute='key') | list }}
         edge_license_complete_unreached: >-
-          {{ edge_license_complete_out | map(attribute='target') | unique | reject('in', edge_license_complete_answered) | list }}
+          {{ edge_license_complete_out | map(attribute='target') | unique(case_sensitive=true) | reject('in', edge_license_complete_answered) | list }}
       block:
         - name: Start the edge's restore with nothing kept
           ansible.builtin.set_fact:
@@ -287,7 +323,7 @@
               clamp and free_threshold.
           when:
             - not edge_license_complete_clamped | default(false, true) | bool
-            - qumulo_previous_cluster_uuids | default([]) | length > 0
+            - qumulo_previous_cluster_uuids | default([], true) | length > 0
             - edge_license_complete_out != []
 
         - name: End an edge whose license play did not finish, or that has no relationship out of it
@@ -297,7 +333,7 @@
         # A later edge's license play may have honoured the release for a relationship out of this edge, deleting X
         # and writing the restore stamp, after this edge's license play read them.
         - name: Decide a run that carries qumulo_replication_release, which restores nothing
-          when: qumulo_replication_release is defined
+          when: qumulo_replication_release | default(none, true) is not none
           block:
             - name: Read the target hosts of the edge's relationships again
               ansible.builtin.include_role:
@@ -305,7 +341,6 @@
                 tasks_from: restore_targets.yml
               vars:
                 replication_pair_targets_edge: "{{ inventory_hostname }}"
-                replication_pair_connections: "{{ cluster_baseline_connections }}"
 
             - name: Read the edge's rebuild report claim and restore records again
               ansible.builtin.include_role:
@@ -313,7 +348,7 @@
                 tasks_from: restore_claims.yml
               vars:
                 replication_pair_claims_host: "{{ inventory_hostname }}"
-                replication_pair_claims_dir: "{{ replication_pair_artifact_dir }}"
+                replication_pair_claims_dir: "{{ replication_pair_artifact_root }}"
 
             # The restore-to-do rule from these reads alone: a live record from a previous UUID, a restore record, or
             # the report claim.
@@ -323,12 +358,12 @@
                   {%- set found = namespace(outcomes=[], x=false) -%}
                   {%- macro canonical(path) -%}{{ (path | string | regex_replace('/+$', '')) or '/' }}{%- endmacro -%}
                   {%- set live = ['ESTABLISHED', 'DISCONNECTING', 'DISCONNECTED', 'RECONNECTING', 'REESTABLISHING'] -%}
-                  {%- set previous = qumulo_previous_cluster_uuids | default([]) | map('lower') | list -%}
+                  {%- set previous = qumulo_previous_cluster_uuids | default([], true) | map('lower') | list -%}
                   {%- set claims = replication_pair_report_claims[inventory_hostname] -%}
                   {%- set claimed = claims.records + claims.claimed | map('qumulo.cluster.restore_key_hash') | list -%}
                   {%- for out in edge_license_complete_out -%}
                     {%- set key = {'source_path': canonical(out.source_path), 'target_host': out.target,
-                                   'target_cluster_uuid': hostvars[out.target].qumulo_cluster_uuid | default('') | lower,
+                                   'target_cluster_uuid': hostvars[out.target].qumulo_cluster_uuid | default('', true) | lower,
                                    'target_path': canonical(out.target_path)} -%}
                     {%- set found.x = false -%}
                     {%- for record in (replication_pair_restore_targets[out.target] | default({})).target_relationships | default([]) -%}
@@ -352,7 +387,7 @@
         - name: End an edge that no name in qumulo_replication_restore matches
           ansible.builtin.meta: end_host
           when:
-            - qumulo_replication_restore is defined
+            - qumulo_replication_restore | default(none) is not none
             - not edge_license_complete_named | bool
 
         - name: Read again each target host the license play's read could not reach
@@ -362,7 +397,6 @@
           vars:
             replication_pair_targets_edge: "{{ inventory_hostname }}"
             replication_pair_targets_hosts: "{{ edge_license_complete_unreached }}"
-            replication_pair_connections: "{{ cluster_baseline_connections }}"
           when: edge_license_complete_unreached != []
 
         - name: Restore the edge's relationships
@@ -371,7 +405,6 @@
             tasks_from: restore.yml
           vars:
             replication_restore_entry_point: second_pass
-            replication_pair_connections: "{{ cluster_baseline_connections }}"
             replication_restore_targets: "{{ replication_pair_restore_targets }}"
             replication_restore_report_claims: "{{ replication_pair_report_claims[inventory_hostname] }}"
 
@@ -395,15 +428,14 @@
               {{ ansible_failed_result.results | default([]) | selectattr('failed', 'defined') | selectattr('failed')
                  | map(attribute='msg', default='') | select | first | default(ansible_failed_result.msg | default('failed')) }}
 
-        - name: Go on with the next edge
-          ansible.builtin.meta: end_host
-
 - name: Report the edges that failed
   hosts: qumulo_edges
   gather_facts: false
   # So that a run with --tags restore reports too.
   tags: [always]
   vars:
+    # As in the license play.
+    qumulo_replication_release: null
     edge_license_complete_outcomes: >-
       {{ ansible_play_hosts_all | map('extract', hostvars) | map(attribute='edge_license_complete_restore_outcomes', default=none)
          | map('default', [], true) | flatten(levels=1) }}
@@ -413,13 +445,13 @@
     edge_license_complete_run_lines: >-
       {%- set found = namespace(lines=[], present=[]) -%}
       {%- macro canonical(path) -%}{{ (path | string | regex_replace('/+$', '')) or '/' }}{%- endmacro -%}
-      {%- if qumulo_replication_release is defined and edge_license_complete_outcomes -%}
+      {%- if qumulo_replication_release | default(none, true) is not none and edge_license_complete_outcomes -%}
         {%- set found.lines = found.lines + ['No restore ran: ' ~ edge_license_complete_outcomes[0].message] -%}
       {%- endif -%}
       {%- for name in ansible_play_hosts_all -%}
-        {%- for entry in hostvars[name].qumulo_replication_relationships | default([])
-              if entry.state | default('present') == 'present' and entry.target is defined -%}
-          {%- set found.present = found.present + [entry.target ~ ':' ~ canonical(entry.target_path | default(''))] -%}
+        {%- for entry in hostvars[name].qumulo_replication_relationships | default([], true)
+              if entry.state | default('present', true) == 'present' and entry.target | default(none) is not none -%}
+          {%- set found.present = found.present + [entry.target ~ ':' ~ canonical(entry.target_path | default('', true))] -%}
         {%- endfor -%}
       {%- endfor -%}
       {%- for wanted in qumulo_replication_restore | default([], true) -%}

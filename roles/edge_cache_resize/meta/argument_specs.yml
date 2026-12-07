@@ -27,8 +27,9 @@ argument_specs:
       - Sets the facts C(edge_cache_resize_route), the route taken, and C(edge_cache_resize_plan), the result of
         M(qumulo.cluster.edge_cache_route), which holds the route, the reason, and T, R, L, C, the margin and the floor
         in bytes.
-      - Connects through the play's C(module_defaults) for C(group/qumulo.cluster.qumulo), as
-        C(playbooks/edge_cache_resize.yml) sets them. It runs no M(qumulo.cluster.cluster_guard) itself;
+      - Takes the play host's connection from its C(qumulo_*) variables, as any task that names no C(cluster) does. On a
+        play host with none of them, its tasks fail instead of taking the C(QUMULO_*) environment variables. See
+        C(docs/reference/variables.md). It runs no M(qumulo.cluster.cluster_guard) itself;
         C(playbooks/edge_cache_resize.yml) runs one first.
     author: Qumulo, Inc. (@Qumulo)
     options:
@@ -40,6 +41,8 @@ argument_specs:
           clamp:
             description:
               - The target clamp T, in bytes or as a size with a unit, such as C(4TB) (10^12 bytes) or C(4TiB) (2^40 bytes).
+              - Null passes the argument check, since the key is present and a C(raw) option takes null, so the role
+                refuses it before it reads the edge.
             type: raw
             required: true
           free_threshold:
@@ -54,11 +57,13 @@ argument_specs:
                 baseline writes a C(none) edge's clamp with no license. It then limits a license that arrives later, and
                 a clamp above 1 TB provisions nothing more until a license arrives.
               - Read by the license step of a baseline, not by this role.
+              - The argument check refuses null.
             type: str
             choices: [pending, required, none]
           license_document:
             description:
-              - The license document issued for the edge's UUID, encrypted with ansible-vault.
+              - The license document issued for the edge's UUID, encrypted with ansible-vault in a C(vault_) variable that
+                this option refers to.
               - Applied by the license step of a baseline and by C(playbooks/edge_license_complete.yml), not by this role.
             type: raw
             no_log: true
@@ -89,6 +94,15 @@ argument_specs:
           - On the C(rebuild) route, rebuild the edge with the edge_rebuild role, phase C(all), instead of failing with
             the plan. Needs O(edge_rebuild_reinstall_tasks), and the replay's own variables, C(-e qumulo_rebuild=true)
             among them.
+          - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
+            C(vars_files) is ignored, and the role refuses, at its start, a run whose inventory gives it. Give it with
+            C(-e edge_cache_resize_allow_rebuild=true) for the run that needs it. A run
+            that gives it also has the role refuse, right after, an inventory value of the edge_rebuild role's consents and
+            of C(qumulo_rebuild), a true C(portal_pair_allow_data_loss) from any source, and any C(portal_pair_state) given
+            with C(-e), before it reads the edge and in a check run too; that fails the edge, and
+            the playbook goes on to the next. On the rebuild route only, after it has read the edge and before the
+            rebuild starts, the role refuses C(qumulo_replication_release) and C(qumulo_replication_restore) from any
+            source the same way; the other routes read neither."
         type: bool
         default: false
       edge_rebuild_reinstall_tasks:

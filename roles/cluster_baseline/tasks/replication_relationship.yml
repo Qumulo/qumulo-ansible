@@ -28,35 +28,27 @@
       ansible.builtin.include_role:
         name: qumulo.cluster.replication_pair
       vars:
-        replication_pair_source: "{{ cluster_baseline_connections[cluster_baseline_replication_source] }}"
-        # A target gone for good gets no connection, only its UUID, which keys the source's delete.
-        replication_pair_target: >-
-          {{ {'expected_cluster_uuid': hostvars[cluster_baseline_replication_target].qumulo_cluster_uuid | default('')}
-             if cluster_baseline_replication_entry.target_gone | default(false) | bool and cluster_baseline_replication_known | bool
-             else cluster_baseline_connections[cluster_baseline_replication_target] if cluster_baseline_replication_known | bool else {} }}
-        replication_pair_relationship: "{{ cluster_baseline_replication_entry }}"
-        replication_pair_target_host: "{{ cluster_baseline_replication_target }}"
+        # The role joins the relationship's previous_target_cluster_uuids to replication_pair_previous_target_uuids, and
+        # step 21 reads the entry's only for a target outside the inventory, so it passes them in the variable alone.
+        replication_pair_relationship: "{{ cluster_baseline_replication_entry | combine({'previous_target_cluster_uuids': []}) }}"
+        # The role reaches each cluster by its inventory host, and reads the target host's UUID, replication port and,
+        # for an edge, its qumulo_capacity; a target gone for good that has left the inventory has its entry's
+        # target_cluster_uuid.
         replication_pair_source_host: "{{ cluster_baseline_replication_source }}"
+        replication_pair_target_host: "{{ cluster_baseline_replication_target }}"
         replication_pair_target_address: >-
-          {{ hostvars[cluster_baseline_replication_target].qumulo_replication_address | default('')
+          {{ hostvars[cluster_baseline_replication_target].qumulo_replication_address | default('', true)
              if cluster_baseline_replication_known | bool else '' }}
-        replication_pair_target_port: >-
-          {{ (hostvars[cluster_baseline_replication_target].qumulo_replication_port | default(3712)
-              if cluster_baseline_replication_known | bool else 3712) | int }}
         replication_pair_target_directories: >-
-          {{ hostvars[cluster_baseline_replication_target].qumulo_directories | default([]) if cluster_baseline_replication_known | bool else [] }}
-        # The capacity gate is for an edge whose capacity the inventory declares.
-        replication_pair_target_capacity: >-
-          {{ hostvars[cluster_baseline_replication_target].qumulo_capacity | default(none)
-             if cluster_baseline_replication_target in groups['qumulo_edges'] | default([]) else none }}
+          {{ hostvars[cluster_baseline_replication_target].qumulo_directories | default([], true) if cluster_baseline_replication_known | bool else [] }}
         # Passed with -e for one run; only the entries that name this relationship.
         replication_pair_release: >-
-          {{ qumulo_replication_release | default([])
+          {{ qumulo_replication_release | default([], true)
              | select('match', (cluster_baseline_replication_target ~ ':' ~ cluster_baseline_replication_path) | regex_escape ~ '/*@') | list }}
         replication_pair_previous_target_uuids: >-
-          {{ hostvars[cluster_baseline_replication_target].qumulo_previous_cluster_uuids | default([])
-             if cluster_baseline_replication_known | bool else cluster_baseline_replication_entry.previous_target_cluster_uuids | default([]) }}
-        replication_pair_previous_source_uuids: "{{ hostvars[cluster_baseline_replication_source].qumulo_previous_cluster_uuids | default([]) }}"
+          {{ hostvars[cluster_baseline_replication_target].qumulo_previous_cluster_uuids | default([], true)
+             if cluster_baseline_replication_known | bool else cluster_baseline_replication_entry.previous_target_cluster_uuids | default([], true) }}
+        replication_pair_previous_source_uuids: "{{ hostvars[cluster_baseline_replication_source].qumulo_previous_cluster_uuids | default([], true) }}"
         replication_pair_inventory_cluster_uuids: >-
           {{ groups['all'] | map('extract', hostvars) | selectattr('qumulo_cluster_uuid', 'defined') | map(attribute='qumulo_cluster_uuid')
              | select | list }}
@@ -65,11 +57,11 @@
         replication_pair_source_path_pending: >-
           {{ ansible_check_mode and cluster_baseline_replication_source == inventory_hostname
              and (cluster_baseline_replication_entry.source_path | regex_replace('/+$', ''))
-                 in (qumulo_directories | default([]) | rejectattr('state', 'defined') | map(attribute='path') | map('regex_replace', '/+$', '') | list
-                     + qumulo_directories | default([]) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present')
+                 in (qumulo_directories | default([], true) | rejectattr('state', 'defined') | map(attribute='path') | map('regex_replace', '/+$', '') | list
+                     + qumulo_directories | default([], true) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present')
                        | map(attribute='path') | map('regex_replace', '/+$', '') | list) }}
-        replication_pair_target_gone: "{{ cluster_baseline_replication_entry.target_gone | default(false) }}"
-        replication_pair_strict_capacity: "{{ cluster_baseline_replication_entry.strict_capacity | default(false) }}"
+        replication_pair_target_gone: "{{ cluster_baseline_replication_entry.target_gone | default(false, true) }}"
+        replication_pair_strict_capacity: "{{ cluster_baseline_replication_entry.strict_capacity | default(false, true) }}"
         replication_pair_on_held: >-
           {{ (cluster_baseline_replication_on_held_entries | default({}, true))[cluster_baseline_replication_key]
              | default(cluster_baseline_replication_on_held) }}
@@ -87,7 +79,7 @@
       vars:
         cluster_baseline_replication_held_by_previous: >-
           {{ replication_pair_result.holders | default([]) | map(attribute='source_cluster_uuid') | map('lower')
-             | select('in', hostvars[cluster_baseline_replication_source].qumulo_previous_cluster_uuids | default([]) | map('lower') | list)
+             | select('in', hostvars[cluster_baseline_replication_source].qumulo_previous_cluster_uuids | default([], true) | map('lower') | list)
              | list | length > 0 }}
 
     - name: Keep the relationship's result

@@ -5,9 +5,6 @@ SPDX-License-Identifier: MIT
 
 # Manage tenants
 
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
-
 This page declares tenants in the inventory and has the baseline create them, bind their networks, give them their own
 settings, shares and exports, and delete them. Each section starts with a run in check mode, which writes nothing and
 reports every refusal the real run would make. When you finish, each tenant serves the services you turned on, on the
@@ -186,6 +183,11 @@ qumulo_api_port: 18000                 # the port the play connects to on it
 qumulo_management_network: 1           # the network the balancer forwards to
 qumulo_cluster_port: 443               # the port the balancer maps it onto on the cluster
 ```
+
+`qumulo_management_network` describes `qumulo_api_host`. A run that sets `qumulo_api_host_after` is judged from step 3
+on at that address, which the variable covers only when it resolves to the same addresses; [Respond to a
+refusal](respond-to-a-refusal.md#a-tenant-or-network-write-that-would-cut-the-play-off) says what to do when step 2
+refuses it.
 
 A single-tenant cluster behind a load balancer needs neither, unless the port the play connects on, or the port the
 balancer maps it onto, is 443. Run the check with the

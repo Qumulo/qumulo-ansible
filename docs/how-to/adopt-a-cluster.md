@@ -40,6 +40,9 @@ It is a one-time import: from then on the inventory is the source of truth
    ansible-playbook qumulo.cluster.capture -i inventory -l cluster01 -e qumulo_adopt=true
    ```
 
+   Give `qumulo_adopt` with `-e`, never in the inventory: the playbook refuses a stored value, which would adopt each new
+   host of every later capture.
+
    Give `-i` one source that defines the host, such as the `inventory` directory, and not two, as in
    `-i inventory -i inventory/hosts.yml`.
    Pass the inventory directory rather than a file in it.
@@ -57,6 +60,10 @@ It is a one-time import: from then on the inventory is the source of truth
      Set `-e qumulo_capture_dir=/path/to/captures` to put it elsewhere.
    - A variable the inventory defines is left out of the host file.
      The UUID you wrote in `hosts.yml` stays there and is not repeated.
+     One it sets to null does not count as defined, so the host file holds the captured value, which outranks the null
+     ([Capture files](../reference/capture-and-clone.md#capture-files)).
+     The file's header and the run name each such variable.
+     To leave that variable's area unmanaged, delete the variable from the host file.
    - An SMB share or NFS export entry that the inventory already declares is left out of the host file too, because
      the baseline refuses an entry declared twice.
      A flat `qumulo_smb_shares` or `qumulo_nfs_exports` in `group_vars` can declare one the cluster holds under a
@@ -85,6 +92,8 @@ It is a one-time import: from then on the inventory is the source of truth
    - Capture never reads the connection variables, so the file holds none.
    - The file ends with comments that name each secret to supply and each value that was read but left out, with the
      reason.
+     The run prints the values left out, or how many there are
+     ([the rules](../reference/capture-and-clone.md#shape-of-the-files)).
      [What capture and clone read and write](../reference/capture-and-clone.md) lists both.
 
 3. Review the file, then commit it.
@@ -135,9 +144,6 @@ the areas that `qumulo_terraform_owned_areas` lists.
 
 ### Adopt a cluster with tenants
 
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
-
 Capture writes `qumulo_tenants` on every cluster that offers the tenant list, one with a single tenant included. The
 user the play connects as needs `PRIVILEGE_TENANT_READ`, because the network, SMB, NFS and tenants areas all read the
 list, and a capture without it stops with the cluster's refusal. Read the file's `qumulo_tenants` before you commit it:
@@ -152,7 +158,8 @@ list, and a capture without it stops with the cluster's refusal. Read the file's
 - Tenant 1 renamed by hand gets `previous_name: Default`, so that a rebuilt edge's replay renames its own `Default`.
 - A backend-bond network, and a network no tenant holds, are in `qumulo_network.frontend_networks` and not under a
   tenant. The comments at the end of the file note each network and VLAN layout that a replay onto a rebuilt cluster
-  refuses, and a VLAN that carries a tenant's network and an unbound one also fails the check run;
+  refuses, and, on a cluster whose one tenant is tenant 1, an unbound network, which a rebuild reports as drift. A VLAN that carries a
+  tenant's network and an unbound one also fails the check run;
   [Tenants](../reference/capture-and-clone.md#tenants) gives each case and its fix.
 - On a cloud cluster the entry has no service switches, since no cloud cluster supports a tenant write.
 - A tenant that uses an identity configuration of its own is written in full, and the comments note its identity, which

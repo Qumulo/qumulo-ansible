@@ -58,7 +58,6 @@ options:
   peers:
     description: The peer steps' readings, before the reboots and after them.
     type: dict
-    default: {}
     suboptions:
       commits:
         description:
@@ -153,7 +152,7 @@ report:
       description:
         - Each host of the hop, with C(from) and C(to), each C({version, build}), C(upgrade_type), C(phases), each
           C({started, ended}) in UTC, C(prepare_seconds), C(commit_started), C(downtime_seconds), C(reboot), C({mode,
-          set_size, seconds}), C(commit_sent), C(committed) and C(lines).
+          seconds}), C(commit_sent), C(committed) and C(lines).
         - C(outcome) is V(committed), V(rebooted) once a platform upgrade's reboots are done, V(failed) with its
           C(message), C(maybe_applied) and C(unfinished_commit), V(held) with C(held_by), the host whose failure held it,
           and C(lock_held), V(at target), V(predicted) in a check run, with the module's C(prediction), or V(not
@@ -197,7 +196,7 @@ report:
         prepare_seconds: 1872
         commit_started: "2026-11-04T10:40:00+00:00"
         downtime_seconds: 41.5
-        reboot: {mode: rolling, set_size: null, seconds: 2400}
+        reboot: {mode: rolling, seconds: 2400}
         commit_sent: true
         committed: true
         outcome: rebooted
@@ -225,7 +224,7 @@ ARGUMENT_SPEC = {
     "check_mode_run": {"type": "bool", "default": False},
     "peers": {
         "type": "dict",
-        "default": {},
+        "apply_defaults": True,
         "options": {
             "commits": {"type": "list", "elements": "dict", "default": []},
             "reboots": {"type": "list", "elements": "dict", "default": []},

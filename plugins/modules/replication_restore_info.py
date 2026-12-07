@@ -20,18 +20,22 @@ description:
     C(upgrade). Each is read on this controller as M(qumulo.cluster.replication_restore_lock) reads it, C(live), C(gone) or C(expired).
   - Restore stamps, C(done-<digest>.yml), the guard, C(lock.guard), and a lock being written, C(lock.tmp-<token>), are
     left out.
-  - C(playbooks/upgrade.yml) runs it before its plan and warns of each record and live lock that names a host the run
-    upgrades (W1).
+  - C(playbooks/upgrade.yml) runs it before its plan, once for each distinct directory a restore of a
+    C(qumulo_clusters) host may use, and warns of each record, and each live lock of a host the run does not lock, that
+    names a host the run upgrades (W1). A live lock of a host the run locks fails that host (F22).
   - It talks to no cluster, so it takes no connection options, and is not in the C(qumulo.cluster.qumulo) action group,
     so C(module_defaults) for that group do not reach it. It reads the files where the task runs, the controller under
     the inventory's C(ansible_connection=local).
 options:
   path:
     description:
-      - The artifact directory, a host's C(edge_rebuild_artifact_dir), which holds C(<host>/restore/) for each host. That
-        is C(artifacts) beside the host's inventory source unless the variable sets another.
+      - The artifact directory, which holds C(<host>/restore/) for each host. A restore of a host keeps its files under
+        the host's C(replication_pair_artifact_dir), else its C(edge_rebuild_artifact_dir), else C(artifacts) beside the
+        host's inventory source.
       - A directory that does not exist holds no restore files, so nothing is listed. A directory that exists and cannot
         be listed fails the module with a message that starts C(Could not list) and names the directory.
+      - Each listed file's path is under the directory as the kernel resolves it, through symbolic links and then C(..),
+        so a directory reached through a symbolic link lists the same paths as its target.
     type: path
     required: true
 extends_documentation_fragment:
@@ -52,7 +56,9 @@ EXAMPLES = r"""
 # Run it on its own before an upgrade or a restore: it reads files on the controller and sends nothing to a cluster.
 # From a shell, the same call is
 #   ansible localhost -m qumulo.cluster.replication_restore_info -a path=artifacts
-# A restore reads only its host's own artifact directory, so list each directory the inventory's hosts use.
+# A restore keeps its records under one directory of its host, and its lock under each it can write, so list each
+# directory the inventory's hosts use: replication_pair_artifact_dir, edge_rebuild_artifact_dir and artifacts beside the
+# inventory.
 - name: List the restore files beside the inventory
   qumulo.cluster.replication_restore_info:
     path: "{{ ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file) }}"
@@ -149,6 +155,7 @@ locks:
       lease_expiry: "2026-11-06T10:14:02.000Z"
       liveness: gone
       age_seconds: 90000
+      artifact_dir: /srv/ansible/artifacts
   contains:
     host:
       description: The host whose directory holds the lock.
@@ -182,6 +189,10 @@ locks:
     age_seconds:
       description: Seconds since C(start_time); null when C(start_time) is not an ISO 8601 time.
       type: int
+    artifact_dir:
+      description: The artifact directory the run that took the lock keeps its restore records under, resolved as its
+        take wrote it; null when the lock names none, as an upgrade's lock and a lock of version 0.1.0.
+      type: str
 unreadable:
   description: Each file named like a record that is not a restore record this collection reads, and each C(lock) that
     is not a lock of format 1, with the reason. Each is also a warning, C(<path> cannot be read as a restore record or
@@ -243,6 +254,8 @@ class Unreadable(Exception):
 def scan(artifact_dir, controller, now):
     """{records, locks, unreadable} under artifact_dir's <host>/restore/ directories, each list by host, then by name."""
     found = {"records": [], "locks": [], "unreadable": []}
+    # Each file's path is where the kernel finds it, as the lock plugin takes its locks.
+    artifact_dir = os.path.realpath(artifact_dir) if artifact_dir else artifact_dir
     for host in listed(artifact_dir):
         directory = os.path.join(artifact_dir, host, RESTORE)
         if not os.path.isdir(directory):
@@ -319,6 +332,8 @@ def read_lock(path, controller, now):
         "lease_expiry": lock["lease_expiry"],
         "liveness": liveness(lock, controller, now),
         "age_seconds": age(now, started.timestamp()) if started else None,
+        # A restore's take writes it (#560); a lock of 0.1.0, or an upgrade's, has none.
+        "artifact_dir": lock.get("artifact_dir") if isinstance(lock.get("artifact_dir"), str) else None,
     }
 
 

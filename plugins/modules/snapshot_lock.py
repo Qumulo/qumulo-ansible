@@ -83,8 +83,9 @@ seealso:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Take a snapshot before an upgrade and lock it with the legal-hold key
   # The key store must hold the legal-hold public key already, registered with qumulo.cluster.security_key.
   block:
@@ -165,7 +166,8 @@ notes:
   elements: str
   sample: [write reconciled after a lost connection]
 maybe_applied:
-  description: True when a lock or an unlock was sent and the read-back did not show it took effect, as after a lost connection.
+  description: True when a lock or an unlock was sent and the connection was lost, or a gateway answered it with HTTP 502 or 504, and reading the
+    snapshot back did not show it took effect, or failed. The task fails with C(changed) true.
   returned: on such a failure
   type: bool
   sample: true

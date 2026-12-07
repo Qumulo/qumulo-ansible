@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from urllib.error import URLError
+
 import pytest
 from ansible_collections.qumulo.cluster.plugins.modules import directory
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
@@ -17,6 +19,7 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures
     UNSEEN_DOMAINS,
     UNSEEN_SID_DOMAIN,
     attributes,
+    attributes_7_11_0,
     attributes_path,
     entries_path,
     error,
@@ -25,6 +28,8 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures
 
 CONNECTION = {"api_host": "qumulo.example.com", "api_password": "secret", "expected_cluster_uuid": CLUSTER_ID}
 NOT_FOUND = error("fs_no_such_entry_error")
+PRECONDITION_FAILED = error("http_precondition_failed_error")
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
 
 
 def writes(fake):
@@ -295,7 +300,8 @@ def test_parent_that_is_a_file_fails_before_any_write(fake_api, run_module):
     assert writes(fake) == []
 
 
-def test_directory_another_client_creates_first_is_accepted(fake_api, run_module):
+def test_directory_another_client_creates_first_is_accepted_and_no_change(fake_api, run_module):
+    """The task's POST answered that the directory exists and there is nothing to set, so the task changed nothing."""
     fake = fake_with_identities(fake_api)
     fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
     fake.expect("POST", entries_path("/"), status=409, response=error("fs_entry_exists_error", "data"))
@@ -305,7 +311,37 @@ def test_directory_another_client_creates_first_is_accepted(fake_api, run_module
     result = run(run_module, path="/data")
 
     assert not result.get("failed"), result.get("msg")
-    assert result["changed"] is True
+    assert result["changed"] is False
+
+
+def test_a_lost_patch_of_a_directory_another_client_created_first_is_a_change_when_the_read_back_confirms_it(fake_api, run_module):
+    """The PATCH may have applied, so the read-back that confirms its mode makes it the task's change."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), status=409, response=error("fs_entry_exists_error", "data"))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"1"')
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"1"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"1"', raises=LOST)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700"), etag='"2"')
+
+    result = run(run_module, path="/data", mode="0700")
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (True, ["write reconciled after a lost connection"])
+
+
+def test_a_directory_another_client_created_then_deleted_before_the_patch_reports_no_change(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), status=409, response=error("fs_entry_exists_error", "data"))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"1"')
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+
+    result = run(run_module, path="/data", mode="0700")
+
+    assert result["failed"] is True
+    assert result.get("changed", False) is False
+    assert result["msg"].startswith("directory /data was deleted by another client after this task read it")
 
 
 def test_file_another_client_creates_first_fails(fake_api, run_module):
@@ -352,6 +388,19 @@ def test_state_absent_on_a_directory_that_holds_data_fails(fake_api, run_module)
     assert result["msg"] == "/data is not empty; directory removes only an empty directory and never deletes data"
 
 
+def test_state_absent_on_a_directory_another_client_deleted_since_the_read_is_unchanged(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"1"')
+    fake.expect("DELETE", "/v1/files/%2Fdata", status=404, response=NOT_FOUND)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+
+    result = run(run_module, path="/data", state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["directory"]) == (False, {})
+    assert result["notes"] == ["another client deleted directory /data after this task read it"]
+
+
 def test_state_absent_in_check_mode_sends_no_delete(fake_api, run_module):
     fake = fake_with_identities(fake_api)
     fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"1"')
@@ -360,3 +409,241 @@ def test_state_absent_in_check_mode_sends_no_delete(fake_api, run_module):
 
     assert result["changed"] is True
     assert writes(fake) == []
+
+
+def test_a_directory_in_the_7_11_0_shape_is_unchanged_and_sends_no_write(fake_api, run_module):
+    """7.11.0 adds file_revision and archival to the attributes; neither is an option, so neither is compared."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes_7_11_0("/data", mode="0775"), etag='"1"')
+
+    result = run(run_module, diff=True, path="/data", mode="0775", owner="local:admin", group="local:Users")
+
+    assert result["changed"] is False
+    assert writes(fake) == []
+    assert result["directory"] == {"path": "/data", "mode": "0775", "owner": "local:admin", "group": "local:Users"}
+
+
+def test_a_directory_created_and_set_on_7_11_0_reports_only_its_options(fake_api, run_module):
+    """The create, the read before the PATCH and the read-back all answer in the 7.11.0 shape."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), body={"name": "data", "action": "CREATE_DIRECTORY"}, response=attributes_7_11_0("/data"))
+    fake.expect("GET", attributes_path("/data"), response=attributes_7_11_0("/data"), etag='"2"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"2"', response=attributes_7_11_0("/data", mode="0700"))
+    fake.expect("GET", attributes_path("/data"), response=attributes_7_11_0("/data", mode="0700"), etag='"3"')
+
+    result = run(run_module, diff=True, path="/data", mode="0700")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert writes(fake) == [f"POST {entries_path('/')}", f"PATCH {attributes_path('/data')}"]
+    assert result["directory"] == {"path": "/data", "mode": "0700", "owner": "local:admin", "group": "local:Users"}
+    assert result["diff"] == {"before": {}, "after": result["directory"]}
+
+
+REFUSED = error("permission_denied_error")
+
+
+def test_a_refused_patch_after_the_create_reports_changed(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), body={"name": "data", "action": "CREATE_DIRECTORY"}, response=attributes("/data"))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"2"')
+    fake.expect("PATCH", attributes_path("/data"), body={"owner": GUEST["auth_id"]}, if_match='"2"', status=403, response=REFUSED)
+
+    result = run(run_module, path="/data", owner="local:guest")
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result["msg"].endswith("; this task had already created /data")
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+
+
+def test_a_leaf_refused_after_its_parents_were_created_reports_changed(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data/projects/a"), status=404, response=NOT_FOUND)
+    fake.expect("GET", attributes_path("/data/projects"), status=404, response=NOT_FOUND)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), body={"name": "data", "action": "CREATE_DIRECTORY"}, response=attributes("/data"))
+    fake.expect("POST", entries_path("/data"), body={"name": "projects", "action": "CREATE_DIRECTORY"}, response=attributes("/data/projects"))
+    fake.expect("POST", entries_path("/data/projects"), body={"name": "a", "action": "CREATE_DIRECTORY"}, status=403, response=REFUSED)
+
+    result = run(run_module, path="/data/projects/a")
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result["msg"].endswith("; this task had already created /data, /data/projects")
+
+
+def test_an_owner_that_does_not_resolve_after_the_create_reports_changed(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), body={"name": "data", "action": "CREATE_DIRECTORY"}, response=attributes("/data"))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"2"')
+
+    result = run(run_module, path="/data", owner="local:svc_backup")
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result["msg"].startswith("trustee 'local:svc_backup': ")
+    assert result["msg"].endswith("; this task had already created /data")
+    assert writes(fake) == [f"POST {entries_path('/')}"]
+
+
+def test_a_cluster_that_stops_answering_after_the_create_reports_changed(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), body={"name": "data", "action": "CREATE_DIRECTORY"}, response=attributes("/data"))
+    fake.expect("GET", attributes_path("/data"), raises=LOST)
+
+    result = run(run_module, path="/data", mode="0700", retry_timeout=0)
+
+    assert (result["failed"], result["changed"], result["cluster_unanswered"]) == (True, True, True)
+    assert result["msg"].endswith("; this task had already created /data")
+
+
+def test_a_refused_patch_of_a_directory_another_client_created_first_reports_no_change(fake_api, run_module):
+    """The task's POST answered that the directory exists, so the task created nothing before the PATCH failed."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), status=409, response=error("fs_entry_exists_error", "data"))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"1"')
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"1"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"1"', status=403, response=REFUSED)
+
+    result = run(run_module, path="/data", mode="0700")
+
+    assert result["failed"] is True
+    assert result.get("changed", False) is False
+    assert "already created" not in result["msg"]
+
+
+def test_a_directory_another_client_deletes_after_the_create_fails_as_deleted_and_changed(fake_api, run_module):
+    """The read before the PATCH of the new directory's mode answers 404."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+    fake.expect("POST", entries_path("/"), body={"name": "data", "action": "CREATE_DIRECTORY"}, response=attributes("/data"))
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+
+    result = run(run_module, path="/data", mode="0700")
+
+    assert result["failed"] is True
+    assert result["changed"] is True
+    assert result["msg"] == (
+        "directory /data was deleted by another client after this task created it, so the task's writes after the create were not "
+        "applied; re-run the task (HTTP 404 fs_no_such_entry_error: test)"
+    )
+    assert (result["status"], result["error_class"]) == (404, "fs_no_such_entry_error")
+
+
+def test_a_directory_another_client_deletes_before_the_patch_fails_as_deleted(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755"), etag='"7"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"7"', status=404, response=NOT_FOUND)
+    fake.expect("GET", attributes_path("/data"), status=404, response=NOT_FOUND)
+
+    result = run(run_module, path="/data", mode="0700")
+
+    assert result["failed"] is True
+    assert result.get("changed", False) is False
+    assert result["msg"].startswith("directory /data was deleted by another client after this task read it, so the task's write to it was not applied")
+
+
+def test_a_412_keeps_another_writers_change_to_an_owner_the_task_leaves_unset(fake_api, run_module):
+    """The ETag is the directory's revision, so a 412 is routine; the retry sends the mode alone, with the re-read's ETag."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755"), etag='"7"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"7"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755", owner=GUEST), etag='"8"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"8"', response=attributes("/data", mode="0700", owner=GUEST))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700", owner=GUEST), etag='"9"')
+
+    result = run(run_module, path="/data", mode="0700")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["directory"] == {"path": "/data", "mode": "0700", "owner": "local:guest", "group": "local:Users"}
+
+
+def test_the_diff_after_a_412_retry_that_writes_shows_another_writers_owner_as_before(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755"), etag='"7"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"7"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755", owner=GUEST), etag='"8"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"8"', response=attributes("/data", mode="0700", owner=GUEST))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700", owner=GUEST), etag='"9"')
+
+    result = run(run_module, path="/data", mode="0700", diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"] == {
+        "before": {"path": "/data", "mode": "0755", "owner": "local:guest", "group": "local:Users"},
+        "after": {"path": "/data", "mode": "0700", "owner": "local:guest", "group": "local:Users"},
+    }
+
+
+def test_a_412_whose_reread_already_holds_the_mode_writes_nothing_more(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755"), etag='"7"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"7"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700", owner=GUEST), etag='"8"')
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700", owner=GUEST), etag='"8"')
+
+    result = run(run_module, path="/data", mode="0700", diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert writes(fake) == [f"PATCH {attributes_path('/data')}"]
+    assert result["diff"]["before"]["mode"] == "0700"
+
+
+def test_the_read_back_ignores_another_writers_change_to_a_mode_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data"), etag='"7"')
+    fake.expect("PATCH", attributes_path("/data"), body={"owner": GUEST["auth_id"]}, if_match='"7"', response=attributes("/data", owner=GUEST))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700", owner=GUEST), etag='"8"')
+
+    result = run(run_module, path="/data", owner="local:guest")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["directory"]["mode"] == "0700"
+
+
+def test_a_lost_write_is_reconciled_when_another_writer_changed_an_owner_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755"), etag='"7"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"7"', raises=LOST)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700", owner=GUEST), etag='"8"')
+
+    result = run(run_module, path="/data", mode="0700")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert result["directory"]["owner"] == "local:guest"
+
+
+def test_a_lost_write_that_did_not_apply_fails_as_maybe_applied_on_the_mode_alone(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755"), etag='"7"')
+    fake.expect("PATCH", attributes_path("/data"), body={"mode": "0700"}, if_match='"7"', raises=LOST)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755", owner=GUEST), etag='"8"')
+
+    result = run(run_module, path="/data", mode="0700")
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on mode")
+
+
+def test_a_412_sends_the_owner_the_task_sets_and_keeps_another_writers_mode(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0755"), etag='"7"')
+    fake.expect("PATCH", attributes_path("/data"), body={"owner": GUEST["auth_id"]}, if_match='"7"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700"), etag='"8"')
+    fake.expect("PATCH", attributes_path("/data"), body={"owner": GUEST["auth_id"]}, if_match='"8"', response=attributes("/data", mode="0700", owner=GUEST))
+    fake.expect("GET", attributes_path("/data"), response=attributes("/data", mode="0700", owner=GUEST), etag='"9"')
+
+    result = run(run_module, path="/data", owner="local:guest")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["directory"] == {"path": "/data", "mode": "0700", "owner": "local:guest", "group": "local:Users"}

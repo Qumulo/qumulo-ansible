@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import posixpath
 from urllib.error import URLError
 
 import pytest
+from ansible_collections.qumulo.cluster.plugins.module_utils import portal
+from ansible_collections.qumulo.cluster.plugins.module_utils.polling import POLL_INTERVAL
 from ansible_collections.qumulo.cluster.plugins.modules import portal_spoke
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
 
@@ -243,6 +246,36 @@ def test_root_whose_hub_path_is_not_reported_yet_counts_as_matching(fake_api, ru
     assert writes(fake) == []
 
 
+def spoke_7_10_0_3(**overrides):
+    """A spoke as Qumulo Core 7.10.0.3 documents it: no hub_cluster_name or filesystem_uuid, and no remote_root_path in a root."""
+    record = {key: value for key, value in spoke(**overrides).items() if key not in ("hub_cluster_name", "filesystem_uuid")}
+    record["roots"] = [{key: value for key, value in entry.items() if key != "remote_root_path"} for entry in record["roots"]]
+    return record
+
+
+def test_on_7_10_0_3_a_root_has_hub_root_null_and_a_second_run_changes_nothing(fake_api, run_module):
+    """Spec 027 User Story 1 scenario 5: the spoke of Qumulo Core 7.10.0.3 never reports a root's hub path."""
+    fake = fake_api(version="7.10.0.3")
+    expect_listed(fake)
+    expect_root_checks(fake)
+    fake.expect("POST", SPOKES, body={"type": "PORTAL_READ_WRITE", "hub_hosts": [HUB_HOST]}, response=spoke_7_10_0_3())
+    fake.expect("POST", f"{SPOKES}1/roots/", body={"spoke_root_path": "/hub-data", "hub_root_path": "/data"}, response={})
+    expect_listed(fake, spoke_7_10_0_3(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake)
+    expect_listed(fake, spoke_7_10_0_3(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake)
+
+    first = run_module(portal_spoke, {**CONNECTION, **ARGS})
+    second = run_module(portal_spoke, {**CONNECTION, **ARGS})
+
+    assert first["changed"] is True, first.get("msg")
+    assert second["changed"] is False, second.get("msg")
+    assert writes(fake) == ["POST /v2/portal/spokes/", "POST /v2/portal/spokes/1/roots/"]
+    for result in (first, second):
+        assert result["portal"]["roots"] == [{"spoke_root": "/hub-data", "hub_root": None, "authorized": True}]
+        assert "expected" not in result
+
+
 def test_root_mapped_to_another_hub_root_fails_before_any_write(fake_api, run_module):
     fake = fake_api()
     expect_listed(fake, spoke(**ACCEPTED, roots=[root(remote_path="/archive/")]))
@@ -422,6 +455,37 @@ def test_differing_type_on_an_existing_spoke_is_noted_not_patched(fake_api, run_
     assert writes(fake) == []
 
 
+@pytest.mark.parametrize("wire, kind, status", [("PORTAL_PAUSED", "paused", "ACTIVE"), ("PORTAL_SUSPENDED", "suspended", "INACTIVE")])
+def test_a_paused_or_suspended_spoke_keeps_its_type_with_a_note_naming_portal_hub(fake_api, run_module, wire, kind, status):
+    """The hub pauses or suspends a portal from Qumulo Core 7.11.0 on, and a spoke cannot change its type.
+
+    The task's type defaults to read_write, and the portal_pair role passes read_write for a portal it declares paused or
+    suspended, so a note telling the user to change the portal to read_write would undo a pause the task declares.
+    """
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, spoke(type_=wire, state="ACCEPTED", status=status, roots=[root(authorized=True)]))
+    expect_root_path(fake)
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS})
+
+    assert result["changed"] is False, result.get("msg")
+    assert result["portal"]["type"] == kind
+    assert result["notes"] == [f"the portal's type is {kind}, which the hub sets; qumulo.cluster.portal_hub changes it, and this module leaves it as it is"]
+    assert writes(fake) == []
+
+
+def test_a_root_whose_directory_on_the_spoke_is_gone_reports_spoke_root_null(fake_api, run_module):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    fake.expect("GET", f"/v1/files/{SPOKE_ROOT_ID}/info/attributes", status=404, response=MISSING)
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": []})
+
+    assert result["changed"] is False, result.get("msg")
+    assert result["portal"]["roots"] == [{"spoke_root": None, "hub_root": "/data", "authorized": True}]
+    assert writes(fake) == []
+
+
 def test_two_spokes_to_one_hub_fail(fake_api, run_module):
     fake = fake_api()
     expect_listed(fake, spoke(), {**spoke(), "id": 2})
@@ -476,6 +540,22 @@ def test_absent_deletes_and_waits_until_gone(fake_api, run_module, fake_clock):
     assert fake_clock.sleeps == [5.0]
 
 
+def test_absent_polls_past_a_gateways_404_and_times_out_quoting_it(fake_api, run_module, fake_clock):
+    # Issues #623 and #624: a 404 without Qumulo Core's error class is not the portal gone, and the wait's message quotes it.
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, type_="PORTAL_READ_ONLY"))
+    fake.expect("DELETE", "/v2/portal/spokes/1", status=202)
+    for _poll in range(3):
+        fake.expect("GET", "/v2/portal/spokes/1", status=404, response=b"<html>not found</html>")
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "wait_timeout": 10})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("the spoke portal to hub ")
+    assert " is not ready (GET /v2/portal/spokes/1 failed: HTTP 404 with no error class (" in result["msg"]
+    assert result["msg"].endswith("; check api_host)) after 10s")
+
+
 def test_absent_without_wait_returns_after_the_delete(fake_api, run_module):
     fake = fake_api()
     expect_listed(fake, spoke(**ACCEPTED))
@@ -498,6 +578,19 @@ def test_lost_delete_without_wait_is_reconciled_by_one_read(fake_api, run_module
     assert result["changed"] is True, result.get("msg")
     assert result["notes"] == ["write reconciled after a lost connection"]
     assert fake_clock.sleeps == []
+
+
+def test_lost_delete_whose_read_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED))
+    fake.expect("DELETE", "/v2/portal/spokes/1", raises=LOST)
+    fake.expect("GET", "/v2/portal/spokes/1", status=403, response={"error_class": "permission_denied_error", "description": "test"})
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "wait": False})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back failed: GET" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
 
 
 def test_absent_on_missing_is_unchanged(fake_api, run_module):
@@ -549,6 +642,7 @@ def test_absent_blocked_past_the_timeout_fails_with_the_reason(fake_api, run_mod
     assert result["msg"].startswith(f"the spoke portal to hub {HUB_UUID} could not be deleted within 10s: ")
     assert "blocked_by_portal_transition_error" in result["msg"]
     assert result["changed"] is False
+    assert (result["status"], result["error_class"]) == (409, "blocked_by_portal_transition_error")
 
 
 def test_absent_that_never_finishes_fails_with_the_last_state(fake_api, run_module, fake_clock):
@@ -591,6 +685,54 @@ def test_absent_on_a_disconnected_spoke_forces_with_allow_data_loss(fake_api, ru
     assert result["changed"] is True, result.get("msg")
 
 
+@pytest.mark.parametrize("wait", [True, False])
+def test_absent_on_a_disconnected_spoke_whose_type_reads_null_fails_naming_the_portal(fake_api, run_module, wait):
+    """A delete without force reads the type of a DISCONNECTED portal before the module describes it (#653)."""
+    fake = fake_api()
+    expect_listed(fake, spoke(state="ACCEPTED", status="DISCONNECTED", type_=None))
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "wait": wait})
+
+    assert result["failed"] is True
+    assert result["msg"] == f"the spoke portal to hub {HUB_UUID} reads its type as null, so the collection cannot judge it"
+    assert writes(fake) == []
+
+
+# Qumulo Core 7.10.0.3 has no DISCONNECTED status: a spoke that cannot reach its hub reads its own portal DEGRADED, and a
+# delete without force then answers HTTP 503, since it needs the hub. With allow_data_loss, below 7.10.3, the module
+# forces the delete of a DEGRADED spoke portal, as portal_hub forces a DEGRADED hub portal there (#475). A reachable
+# spoke in trouble reads DEGRADED too; the consent then forces its delete as well, and portal_pair's next step deletes
+# whatever is left of the hub's record.
+@pytest.mark.parametrize("state", ["ACCEPTED", "DELETING"])
+def test_on_7_10_0_3_absent_on_a_degraded_spoke_forces_with_allow_data_loss(fake_api, run_module, state):
+    fake = fake_api(version="7.10.0.3")
+    expect_listed(fake, spoke_7_10_0_3(state=state, status="DEGRADED"))
+    fake.expect("DELETE", "/v2/portal/spokes/1?force=true", status=202)
+    fake.expect("GET", "/v2/portal/spokes/1", status=404, response={"error_class": "fs_portal_not_found_error"})
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "allow_data_loss": True})
+
+    assert result["changed"] is True, result.get("msg")
+    assert writes(fake) == ["DELETE /v2/portal/spokes/1?force=true"]
+
+
+@pytest.mark.parametrize(
+    ("version", "options"), [("7.10.0.3", {}), ("7.10.3", {"allow_data_loss": True})], ids=["7.10.0.3-without-the-flag", "7.10.3-with-the-flag"]
+)
+def test_a_degraded_spoke_is_deleted_without_force_without_the_flag_or_from_7_10_3(fake_api, run_module, version, options):
+    """Without allow_data_loss nothing changes; from 7.10.3 on DEGRADED is a spoke that reaches its hub."""
+    fake = fake_api(version=version)
+    record = spoke(state="ACCEPTED", status="DEGRADED")
+    expect_listed(fake, spoke_7_10_0_3(state="ACCEPTED", status="DEGRADED") if version == "7.10.0.3" else record)
+    fake.expect("DELETE", "/v2/portal/spokes/1", status=202)
+    fake.expect("GET", "/v2/portal/spokes/1", status=404, response={"error_class": "fs_portal_not_found_error"})
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", **options})
+
+    assert result["changed"] is True, result.get("msg")
+    assert writes(fake) == ["DELETE /v2/portal/spokes/1"]
+
+
 @pytest.mark.parametrize("unanswered", [{"status": 503, "response": None}, {"raises": LOST}], ids=["503", "connection-reset"])
 def test_unreachable_cluster_while_waiting_is_waited_out(fake_api, run_module, fake_clock, unanswered):
     """Deleting a portal can make the cluster unavailable for a short while; the wait carries on."""
@@ -603,3 +745,426 @@ def test_unreachable_cluster_while_waiting_is_waited_out(fake_api, run_module, f
     result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "retry_timeout": 0})
 
     assert result["changed"] is True, result.get("msg")
+
+
+# A spoke root's directory cannot be deleted or renamed, but renaming a directory above it moves the root, keeping its own
+# name: the spoke then reports it under the new path (specs/005-portal-pairing, research R14). A task that still lists the
+# old path names a root the portal lacks. Proposing it would give the hub root a second root, which the hub authorizes at
+# once and the collection cannot remove, so the module refuses it unless the task lists the moved root too.
+MOVED = {"spoke_root": "/cache/hub-data", "hub_root": "/data"}
+MOVED_ROOT_REFUSAL = (
+    "spoke root /cache/hub-data is new, and this portal's spoke root /cache-old/hub-data maps to hub root /data too: if it is "
+    "/cache/hub-data, moved when a directory above it was renamed, list /cache-old/hub-data in its place, or list both to "
+    "keep both"
+)
+RENAME_BACK = ", or rename the directory back"
+MISSING_PARENT = "the parent of spoke root /cache/hub-data, /cache, is not a directory on this cluster"
+
+
+def expect_missing_parent(fake):
+    fake.expect("GET", ref("/cache/hub-data"), status=404, response=MISSING)
+    fake.expect("GET", ref("/cache"), status=404, response=MISSING)
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["run", "check"])
+def test_a_listed_root_beside_a_moved_root_is_refused_once_its_parent_is_made_again(fake_api, run_module, check_mode):
+    """The fake answers only the parent read, so the refusal is made without reading the listed path itself."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake, path="/cache-old/hub-data/")
+    fake.expect("GET", ref("/cache"), response=attributes("/cache/", "2"))
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [MOVED]}, check_mode=check_mode)
+
+    assert result["failed"] is True
+    assert result["msg"] == MOVED_ROOT_REFUSAL
+    assert writes(fake) == []
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["run", "check"])
+def test_a_listed_root_whose_parent_moved_away_is_refused_naming_the_moved_root(fake_api, run_module, check_mode):
+    """While the old parent is missing, renaming the directory back is a third way on."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake, path="/cache-old/hub-data/")
+    fake.expect("GET", ref("/cache"), status=404, response=MISSING)
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [MOVED]}, check_mode=check_mode)
+
+    assert result["failed"] is True
+    assert result["msg"] == MOVED_ROOT_REFUSAL + RENAME_BACK
+    assert writes(fake) == []
+
+
+def test_a_listed_root_whose_parent_is_a_file_is_refused_without_the_rename_back(fake_api, run_module):
+    """A rename back needs the old parent's path free, which a file there takes."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake, path="/cache-old/hub-data/")
+    fake.expect("GET", ref("/cache"), response=attributes("/cache", "2", kind="FS_FILE_TYPE_FILE"))
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [MOVED]})
+
+    assert result["failed"] is True
+    assert result["msg"] == MOVED_ROOT_REFUSAL
+    assert writes(fake) == []
+
+
+def test_a_file_above_the_old_parent_leaves_out_the_rename_back(fake_api, run_module):
+    """A path through a file answers 404 like a missing one, but its error class says the path is taken."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake, path="/top-moved/mid/hub-data/")
+    fake.expect("GET", ref("/top/mid"), status=404, response={"error_class": "fs_not_a_directory_error", "description": "not a directory"})
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [{"spoke_root": "/top/mid/hub-data", "hub_root": "/data"}]})
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "spoke root /top/mid/hub-data is new, and this portal's spoke root /top-moved/mid/hub-data maps to hub root /data "
+        "too: if it is /top/mid/hub-data, moved when a directory above it was renamed, list /top-moved/mid/hub-data in its "
+        "place, or list both to keep both"
+    )
+
+
+def test_every_unlisted_twin_is_named(fake_api, run_module):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True), root(local="102", authorized=True)]))
+    expect_root_path(fake, path="/cache-old/hub-data/")
+    expect_root_path(fake, file_id="102", path="/cache-older/hub-data/")
+    fake.expect("GET", ref("/cache"), response=attributes("/cache/", "2"))
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [MOVED]})
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "spoke root /cache/hub-data is new, and this portal's spoke roots /cache-old/hub-data and /cache-older/hub-data map "
+        "to hub root /data too: if one is /cache/hub-data, moved when a directory above it was renamed, list it in its "
+        "place, or list them all to keep them"
+    )
+
+
+def test_a_task_that_lists_one_twin_is_told_to_list_them_all(fake_api, run_module):
+    """The task lists the new root and one twin, and the portal has another twin the task leaves out."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True), root(local="102", authorized=True)]))
+    expect_root_path(fake, path="/cache-old/hub-data/")
+    expect_root_path(fake, file_id="102", path="/cache-older/hub-data/")
+    fake.expect("GET", ref("/cache"), response=attributes("/cache/", "2"))
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [{"spoke_root": "/cache-old/hub-data", "hub_root": "/data"}, MOVED]})
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "spoke root /cache/hub-data is new, and this portal's spoke root /cache-older/hub-data maps to hub root /data too: "
+        "if it is /cache/hub-data, moved when a directory above it was renamed, list /cache-older/hub-data in its place, or "
+        "list them all to keep them"
+    )
+
+
+def test_a_task_that_lists_both_roots_proposes_the_new_one(fake_api, run_module):
+    """Listing the moved root beside the new one asks for both, as the refusal says."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake, path="/cache-old/hub-data/")
+    expect_root_checks(fake, "/cache/hub-data", "/cache")
+    fake.expect("POST", "/v2/portal/spokes/1/roots/", body={"spoke_root_path": "/cache/hub-data", "hub_root_path": "/data"})
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True), root(local="101", authorized=True)]))
+    expect_root_path(fake, file_id="101", path="/cache/hub-data/")
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [{"spoke_root": "/cache-old/hub-data", "hub_root": "/data"}, MOVED]})
+
+    assert result["changed"] is True, result.get("msg")
+    assert writes(fake) == ["POST /v2/portal/spokes/1/roots/"]
+    assert "notes" not in result
+
+
+@pytest.mark.parametrize(
+    ("listed", "other", "remote_path"),
+    [
+        ("/cache/hub-data", "/cache-old/hub-data/", "/archive/"),
+        ("/cache/hub-data", "/cache-old/data-b/", "/data/"),
+        ("/cache/hub-data", "/cache-old/hub-data/", None),
+        ("/cache/hub-data", "/hub-data/", "/data/"),
+        ("/hub-data", "/cache/hub-data/", "/data/"),
+    ],
+    ids=["another-hub-root", "another-name", "hub-root-not-reported", "other-directly-under-root", "listed-directly-under-root"],
+)
+def test_a_root_that_cannot_be_the_listed_one_moved_does_not_refuse_it(fake_api, run_module, listed, other, remote_path):
+    """A root of another hub root; one whose name differs (a move keeps the name, since only a directory above it can be
+    renamed); one whose hub root the spoke has not reported, as before the hub reports it and always on Qumulo Core
+    7.10.0.3; and a pair of which one lies directly under /, since the directory a move renames is never /."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True, remote_path=remote_path)]))
+    expect_root_path(fake, path=other)
+    expect_root_checks(fake, listed, posixpath.dirname(listed))
+    fake.expect("POST", "/v2/portal/spokes/1/roots/", body={"spoke_root_path": listed, "hub_root_path": "/data"})
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True, remote_path=remote_path), root(local="101", authorized=True)]))
+    expect_root_path(fake, file_id="101", path=listed + "/")
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [{"spoke_root": listed, "hub_root": "/data"}]})
+
+    assert result["changed"] is True, result.get("msg")
+    assert writes(fake) == ["POST /v2/portal/spokes/1/roots/"]
+    assert "notes" not in result
+
+
+@pytest.mark.parametrize(
+    ("other", "remote_path"),
+    [("/cache-old/hub-data/", "/archive/"), ("/cache-old/data-b/", "/data/"), ("/cache-old/hub-data/", None)],
+    ids=["another-hub-root", "another-name", "hub-root-not-reported"],
+)
+def test_a_root_that_cannot_be_the_listed_one_moved_leaves_the_parent_refusal_plain(fake_api, run_module, other, remote_path):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True, remote_path=remote_path)]))
+    expect_root_path(fake, path=other)
+    expect_missing_parent(fake)
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [MOVED]})
+
+    assert result["failed"] is True
+    assert result["msg"] == MISSING_PARENT
+
+
+def test_a_listed_root_beside_a_root_whose_directory_is_gone_gets_the_plain_refusal(fake_api, run_module):
+    """No API call was seen to remove a root's directory (research R14), so a root without a path is not named."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    fake.expect("GET", f"/v1/files/{SPOKE_ROOT_ID}/info/attributes", status=404, response=MISSING)
+    expect_missing_parent(fake)
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": [MOVED]})
+
+    assert result["failed"] is True
+    assert result["msg"] == MISSING_PARENT
+
+
+# Once a pause settles, each side reads the portal DISCONNECTED for a few seconds (specs/005-portal-pairing, research
+# R13), and a suspended one can too while it settles; the pause drained the spoke, so the delete waits that out.
+HELD = [("PORTAL_PAUSED", "paused", "pause"), ("PORTAL_SUSPENDED", "suspended", "suspension")]
+
+
+@pytest.mark.parametrize(("wire", "kind", "change"), HELD)
+def test_absent_on_a_paused_or_suspended_spoke_that_reads_disconnected_waits_it_out(fake_api, run_module, fake_clock, wire, kind, change):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, spoke(state="ACCEPTED", status="DISCONNECTED", type_=wire))
+    fake.expect("GET", "/v2/portal/spokes/1", response=spoke(state="ACCEPTED", status="INACTIVE", type_=wire))
+    fake.expect("DELETE", "/v2/portal/spokes/1", status=202)
+    fake.expect("GET", "/v2/portal/spokes/1", status=404, response={"error_class": "fs_portal_not_found_error"})
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent"})
+
+    assert result["changed"] is True, result.get("msg")
+    assert writes(fake) == ["DELETE /v2/portal/spokes/1"]
+    assert fake_clock.sleeps == [5.0]
+
+
+@pytest.mark.parametrize(("wire", "kind", "change"), HELD)
+def test_absent_on_a_paused_or_suspended_spoke_still_disconnected_after_the_grace_refuses_without_saying_writes_are_lost(
+    fake_api, run_module, fake_clock, wire, kind, change
+):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, spoke(state="ACCEPTED", status="DISCONNECTED", type_=wire))
+    for _attempt in range(int(portal.UNREACHABLE_GRACE // POLL_INTERVAL)):
+        fake.expect("GET", "/v2/portal/spokes/1", response=spoke(state="ACCEPTED", status="DISCONNECTED", type_=wire))
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        f"the spoke portal to hub {HUB_UUID} is {kind} and still DISCONNECTED after {portal.UNREACHABLE_GRACE}s, so the hub may be lost; the {change} "
+        "drained the spoke into the hub, so a forced delete loses no spoke writes; set allow_data_loss=true to force the delete"
+    )
+    assert writes(fake) == []
+    assert fake_clock.sleeps == [5.0] * int(portal.UNREACHABLE_GRACE // POLL_INTERVAL)
+
+
+# The grace counts answered reads: a poll the spoke cluster does not answer ends it, and it starts again at the next
+# answered read that is still unreachable, so the refusal comes a whole grace after that read (#617).
+def test_absent_on_a_paused_spoke_is_refused_a_whole_grace_after_the_cluster_answers_again(fake_api, run_module, fake_clock):
+    polls = int(portal.UNREACHABLE_GRACE // POLL_INTERVAL)
+    held = spoke(state="ACCEPTED", status="DISCONNECTED", type_="PORTAL_PAUSED")
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, held)
+    for _attempt in range(polls):
+        fake.expect("GET", "/v2/portal/spokes/1", raises=LOST)
+    for _attempt in range(polls + 1):
+        fake.expect("GET", "/v2/portal/spokes/1", response=held)
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"the spoke portal to hub {HUB_UUID} is paused and still DISCONNECTED after {portal.UNREACHABLE_GRACE}s, ")
+    assert writes(fake) == []
+    assert fake_clock.sleeps == [5.0] * (2 * polls + 1)
+
+
+def test_absent_on_a_paused_spoke_whose_cluster_stops_answering_fails_as_not_answering_at_wait_timeout(fake_api, run_module, fake_clock):
+    """No refusal on the read made before the cluster stopped answering."""
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, spoke(state="ACCEPTED", status="DISCONNECTED", type_="PORTAL_PAUSED"))
+    for _attempt in range(4):
+        fake.expect("GET", "/v2/portal/spokes/1", raises=LOST)
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "wait_timeout": 20})
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    # The parentheses quote the last failure the wait polled past, as every wait that read nothing says.
+    assert result["msg"].startswith(f"the spoke portal to hub {HUB_UUID} is not answering (")
+    assert result["msg"].endswith("Connection reset by peer) after 20s")
+    assert writes(fake) == []
+
+
+def test_absent_on_a_paused_spoke_that_reads_disconnected_in_check_mode_refuses_at_once(fake_api, run_module, fake_clock):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, spoke(state="ACCEPTED", status="DISCONNECTED", type_="PORTAL_PAUSED"))
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent"}, check_mode=True)
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"the spoke portal to hub {HUB_UUID} is paused and DISCONNECTED, so the hub may be lost; ")
+    assert fake_clock.sleeps == []
+
+
+# The read-back after a write against a spoke portal another writer changed (#482)
+
+MOVED_HUB_HOST = {"address": "10.0.0.20", "port": 3713}
+NEW_ROOT = {"spoke_root": "/cache/hub-data", "hub_root": "/data"}
+
+
+def expect_new_root_proposed(fake):
+    expect_root_checks(fake, "/cache/hub-data", "/cache")
+    fake.expect("POST", "/v2/portal/spokes/1/roots/", body={"spoke_root_path": "/cache/hub-data", "hub_root_path": "/data"})
+
+
+def test_the_read_back_ignores_another_writers_change_to_hub_hosts_the_task_leaves_unset(fake_api, run_module):
+    """Another client moves hub_hosts between the root's proposal and the read-back; the task names only a new root."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake)
+    expect_new_root_proposed(fake)
+    expect_listed(fake, spoke(**ACCEPTED, hosts=[MOVED_HUB_HOST], roots=[root(authorized=True), root(local="101")]))
+    expect_root_path(fake, file_id="101", path="/cache/hub-data/")
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "roots": [NEW_ROOT]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["portal"]["hub_hosts"] == [MOVED_HUB_HOST]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"roots": [root(local="101")]},
+        {"type_": "PORTAL_READ_ONLY"},
+    ],
+    ids=["root", "type"],
+)
+def test_the_read_back_ignores_another_writers_root_or_type_beside_the_task_s_hub_hosts(fake_api, run_module, changed):
+    """The task sets hub_hosts alone. Between the PATCH and the read-back another client proposes a root on the spoke, or the
+    hub drains the portal to read_only."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED))
+    fake.expect("PATCH", "/v2/portal/spokes/1", body={"hub_hosts": [MOVED_HUB_HOST]})
+    expect_listed(fake, spoke(**ACCEPTED, hosts=[MOVED_HUB_HOST], **changed))
+    if "roots" in changed:
+        expect_root_path(fake, file_id="101", path="/cache/hub-data/")
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "hub_hosts": [{"address": "10.0.0.20"}]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+
+
+def test_a_lost_patch_is_reconciled_when_another_writer_proposed_a_root(fake_api, run_module):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED))
+    fake.expect("PATCH", "/v2/portal/spokes/1", body={"hub_hosts": [MOVED_HUB_HOST]}, raises=LOST)
+    expect_listed(fake, spoke(**ACCEPTED, hosts=[MOVED_HUB_HOST], roots=[root(local="101")]))
+    expect_root_path(fake, file_id="101", path="/cache/hub-data/")
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "hub_hosts": [{"address": "10.0.0.20"}]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["notes"] == ["write reconciled after a lost connection"]
+
+
+def test_a_patch_the_read_back_does_not_show_fails_on_hub_hosts_alone(fake_api, run_module):
+    """The read-back shows the old hub_hosts, and another client's root and type; expected and observed name hub_hosts alone."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED))
+    fake.expect("PATCH", "/v2/portal/spokes/1", body={"hub_hosts": [MOVED_HUB_HOST]})
+    expect_listed(fake, spoke(**ACCEPTED, type_="PORTAL_READ_ONLY", roots=[root(local="101")]))
+    expect_root_path(fake, file_id="101", path="/cache/hub-data/")
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "hub_hosts": [{"address": "10.0.0.20"}]})
+
+    assert result["failed"] is True
+    assert result["changed"] is True
+    assert result["msg"] == f"the spoke portal to hub {HUB_UUID} did not converge on hub_hosts"
+    assert (result["expected"], result["observed"]) == ({"hub_hosts": [MOVED_HUB_HOST]}, {"hub_hosts": [HUB_HOST]})
+
+
+def test_a_proposed_root_the_read_back_does_not_show_fails_naming_the_task_s_roots_alone(fake_api, run_module):
+    """The spoke already has an authorized root the task does not name; expected holds only the root the task proposed."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake)
+    expect_new_root_proposed(fake)
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "roots": [NEW_ROOT]})
+
+    assert result["failed"] is True
+    assert result["msg"] == f"the spoke portal to hub {HUB_UUID} did not converge on roots"
+    assert result["expected"] == {"roots": [{**NEW_ROOT, "authorized": False}]}
+
+
+def test_a_created_spoke_is_compared_on_its_type(fake_api, run_module):
+    """A create sends the type; a read-back that shows another type fails on it, though an existing portal's type is not compared."""
+    fake = fake_api()
+    expect_listed(fake)
+    fake.expect("POST", SPOKES, body={"type": "PORTAL_READ_WRITE", "hub_hosts": [HUB_HOST]}, response=spoke())
+    expect_listed(fake, spoke(type_="PORTAL_READ_ONLY"))
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "roots": []})
+
+    assert result["failed"] is True
+    assert result["msg"] == f"the spoke portal to hub {HUB_UUID} did not converge on type"
+    assert (result["expected"], result["observed"]) == ({"type": "read_write"}, {"type": "read_only"})
+
+
+# A PATCH answered 404 reads the spoke again, so another client's delete says so (#489).
+SPOKE_GONE = {"error_class": "fs_portal_not_found_error", "description": "Spoke 1 not found"}
+MOVED_HOSTS = {"hub_hosts": [{"address": "10.0.0.20", "port": 3713}]}
+
+
+def test_a_patch_answered_404_whose_reread_finds_the_spoke_deleted_fails_as_deleted(fake_api, run_module):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED))
+    fake.expect("PATCH", "/v2/portal/spokes/1", body=MOVED_HOSTS, status=404, response=SPOKE_GONE)
+    fake.expect("GET", "/v2/portal/spokes/1", status=404, response=SPOKE_GONE)
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "hub_hosts": [{"address": "10.0.0.20"}], "roots": []})
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        f"the spoke portal to hub {HUB_UUID} was deleted by another client after this task read it, so the task's write to it was not "
+        "applied; re-run the task (HTTP 404 fs_portal_not_found_error: Spoke 1 not found)"
+    )
+    assert (result["status"], result["error_class"]) == (404, "fs_portal_not_found_error")
+    assert not result.get("changed")
+
+
+def test_a_patch_answered_404_whose_reread_finds_the_spoke_fails_with_the_404(fake_api, run_module):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED))
+    fake.expect("PATCH", "/v2/portal/spokes/1", body=MOVED_HOSTS, status=404, response=SPOKE_GONE)
+    fake.expect("GET", "/v2/portal/spokes/1", response=spoke(**ACCEPTED))
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS, "hub_hosts": [{"address": "10.0.0.20"}], "roots": []})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("PATCH /v2/portal/spokes/1 failed: HTTP 404 fs_portal_not_found_error")

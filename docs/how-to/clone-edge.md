@@ -102,6 +102,10 @@ beside the source ([why they differ](../explanation/rebuilds.md)).
 4. Read `inventory/host_vars/edge02.yml`.
    The file starts with a header that names the source, and ends with comments that list each secret to supply and
    each value that was read but left out, with the reason.
+   The run prints the values left out, or how many there are
+   ([the rules](../reference/capture-and-clone.md#shape-of-the-files)).
+   When the target's inventory sets a variable the file holds to null, such as a group's `qumulo_quotas: ~`, the file's
+   value outranks the null, and the header and the run name each such variable.
    [What capture and clone read and write](../reference/capture-and-clone.md) shows the file and lists what the clone
    copies, replaces and leaves out.
 
@@ -114,6 +118,12 @@ beside the source ([why they differ](../explanation/rebuilds.md)).
    The target creates the share or export from the inventory's entry alone, so the clone refuses an entry that leaves
    out a key the source's entry sets to other than what a create gives
    ([the rules](../reference/capture-and-clone.md#declared-again-by-the-inventory)).
+
+   When the target's inventory defines `qumulo_tenants`, even as `[]`, the file cannot hold the source's tenants.
+   The clone leaves them out of the file with a note, and writes each of their shares and exports that the inventory
+   does not declare in the file's flat `qumulo_smb_shares` or `qumulo_nfs_exports`, naming the tenant.
+   It refuses a source tenant that the target would not get as the source holds it
+   ([the rules](../reference/capture-and-clone.md#what-the-adoption-and-the-clone-refuse)).
 
 The file goes in `host_vars/` beside the inventory source that defines the target.
 To write it elsewhere, add `-e clone_edge_host_vars_dir=/absolute/path`.
@@ -157,13 +167,14 @@ Declare the rest in the target's own `host_vars` or `group_vars`:
   ([Change the network without cutting the play off](inventory-recipes.md#change-the-network-without-cutting-the-play-off)),
   or leave it to Terraform ([Use a Terraform root's output as the inventory](terraform.md)).
 - **A tenant's networks.**
-  Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-  through it on those releases, and a later Qumulo Core release may change it.
   The clone copies each tenant's entry in `qumulo_tenants`, with its name, switches, settings, shares and exports, and
   the shared entries of the flat lists, and drops each tenant's `networks`, since they hold the source's addresses; the
   file's comments give one note for each tenant that had any.
   The first pass creates the source's other tenants with no network. Declare the target's own tenant networks afterwards, as
   [Manage tenants](tenants.md#bind-a-network-to-a-tenant) shows.
+  When the target's inventory defines `qumulo_tenants`, the clone writes none of the source's tenant entries, and writes
+  the shares and exports as [step 4](#clone-the-edge) says; the first pass then creates the tenants the inventory
+  declares, with the networks it gives them.
   On networking its host manages, the first pass refuses before any write, with "The cluster's networking is
   host-managed and it has no frontend network yet": add the target's HOST network under one tenant and run the baseline
   once, set `qumulo_management_network` to its id if the target's network status is unavailable, then run the clone's
@@ -219,8 +230,16 @@ ansible-playbook qumulo.cluster.clone_edge -i inventory \
   -e clone_edge_target=edge02 -e clone_edge_name=edge02 -e @clone-secrets.yml --ask-vault-pass
 ```
 
-Put `clone_edge_source_api_password` in the vaulted vars file too.
+Put `clone_edge_source_api_password`, or `clone_edge_source_api_token`, in the vaulted vars file too: the clone refuses
+a source outside the inventory without one, and takes none of its settings from the `QUMULO_*` environment variables
+but the timeouts. The source it adds is a second cluster, so from then on the environment fills the target's
+connection no more either: give the target its own password, and any other setting the run exports, in its
+variables ([One cluster or several](../reference/variables.md#one-cluster-or-several)).
+Name the source without a colon or square brackets,
+and give the `clone_edge_source_*` variables only for a source outside the inventory.
+[What the clone refuses](../reference/troubleshooting.md#cloning) lists the refusals.
 The header of the playbook lists every `clone_edge_source_*` variable.
+Each one you leave out takes its [default](../reference/capture-and-clone.md#clone-playbook-variables).
 
 ### Keep the join credentials in `group_vars`
 
@@ -242,6 +261,7 @@ When the file would differ, as when the source has changed or you edited the fil
 file as it was.
 To clone again, remove the file and run step 3 with `-e clone_edge_allow_configured_target=true`.
 The same variable clones onto a target that holds configuration of its own.
+Give it with `-e` for that run only: the clone refuses a value the inventory gives for the target.
 
 On a second run, the clone does not count what the earlier clone's file holds as the inventory's, so it leaves out and
 refuses the same entries the first run did.
@@ -261,7 +281,7 @@ The ones you are most likely to meet:
 - **The target is not fresh.**
   It holds a local user other than `admin` and `guest`, a domain join, an SMB share other than `Files`, an NFS export
   other than `/`, an S3 bucket, an S3 access key, or a tenant beyond the one formation creates.
-  Give a fresh cluster as the target, or set `clone_edge_allow_configured_target=true`.
+  Give a fresh cluster as the target, or pass `-e clone_edge_allow_configured_target=true`.
 - **The file exists and differs.**
   See [Clone again](#clone-again).
 - **A secret is missing.**
@@ -274,6 +294,9 @@ The ones you are most likely to meet:
   Give the inventory's entry each such key with the value the source holds, change the share or export on the source to
   the inventory's values, or take the entry out of the inventory, then clone again.
   Nothing was written and nothing changed on the target.
+- **The inventory's `qumulo_tenants` would leave the target without a tenant as the source holds it.**
+  [Troubleshooting: cloning](../reference/troubleshooting.md#cloning) gives the remedy, in its row for a source tenant
+  that the inventory would not give the target.
 - **The name is taken.**
   Give the target a name of its own in `clone_edge_name`.
 - **The target's UUID is the source's or another inventory host's.**

@@ -23,12 +23,12 @@ extends_documentation_fragment:
   - qumulo.cluster.attributes.info_module
 notes:
   - "API: GET /v1/multitenancy/tenants/."
-  - Qumulo marks the multitenancy REST API this module uses as preview; a later Qumulo Core release may change it.
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Read the cluster's tenants
   qumulo.cluster.tenant_info:
   register: tenant_facts

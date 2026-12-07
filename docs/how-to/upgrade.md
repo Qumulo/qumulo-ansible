@@ -58,15 +58,19 @@ How the plan chooses hops and orders portals and replication is in [How upgrades
    A host that declares its own `qumulo_upgrade_images` replaces the group's list whole.
 
 3. Look for an unfinished restore before the run.
-   Open `<edge_rebuild_artifact_dir>/<host>/restore/` for each host the run moves and for each source that replicates
-   to one.
-   By default that is `artifacts/<host>/restore/` beside the inventory.
+   Open `<host>/restore/` for each host the run moves and for each source that replicates to one, under each of the
+   directories that are set (`replication_pair_artifact_dir` and `edge_rebuild_artifact_dir`) and under `artifacts`
+   beside the inventory.
+   The run scans the same ones, so it finds a restore started before `replication_pair_artifact_dir` was set, but not
+   one under a directory that no variable names any more.
+   Give the directories as absolute paths: a relative one resolves against each run's working directory.
    A file named by 64 hexadecimal digits and `.yml` is a restore that has not finished.
    Finish that restore before the run, or remove the file if you reconnected the relationship by hand.
    [Find and clear restore records and locks](restore-replica.md#find-and-clear-restore-records-and-locks) lists them
    all at once.
    The plan, the check run of the next step included, warns of each open record that names a host it moves or
    reboots (W1), and goes on.
+   A live lock of a host the run locks, in any of those directories, fails that host (F22) instead.
 
 4. Check:
 
@@ -82,6 +86,7 @@ How the plan chooses hops and orders portals and replication is in [How upgrades
    It holds each hop's release, the clusters it moves, and each cluster's round, wave and step.
    A cluster already part of the way joins at the hop it needs.
    A list that leaves a quarter out is refused before anything is sent (F4), with the quarter and the clusters it strands.
+   When the check run refuses every cluster at its prediction, as it does a Qumulo Core container from 7.11.1 (F8), it writes no report; the refusals are in its output.
 
    A check run does not verify the images, since verify downloads the whole image on every node.
    Add `-e qumulo_upgrade_verify_in_check_mode=true` to run verify too, which installs nothing.
@@ -165,11 +170,11 @@ Only a platform upgrade reboots, so these settings change only a platform upgrad
 The plan still checks them on every hop, and refuses the values below on any upgrade.
 
 - Leave `qumulo_upgrade_reboot` unset or `rolling` to reboot the hosts in groups.
-  Leave `qumulo_upgrade_reboot_set_size` unset: Qumulo Core then sizes each group itself.
-  A declared size above the configured node fault tolerance is refused before anything is sent (F20).
-  A declared size above the current tolerance is waited for.
-  With any declared size, a drop in the tolerance after the last check can leave every node armed and nothing restarted
-  (G-UPGRADE-COUNT, in [Gaps](../reference/gaps.md)), so leave it unset.
+  Qumulo Core sizes its groups once, when the commit sets the reboot up, at the current node fault tolerance minus one,
+  at least one, and the run cannot change that size.
+  A run that sets `qumulo_upgrade_reboot_set_size`, which `qumulo.cluster` 0.1.0 accepted, fails at its start
+  ([Troubleshooting](../reference/troubleshooting.md#refusals-before-anything-is-sent)), so remove it wherever the run
+  sets it.
 - Set `qumulo_upgrade_reboot: all` to reboot every host together, which is one longer outage.
   On a platform upgrade, the run first waits for the cluster to reprotect fully, up to `cluster_upgrade_wait_timeout`.
 - Do not set `qumulo_upgrade_reboot: aggressive` or pass `-e qumulo_upgrade_aggressive=true`.
@@ -182,7 +187,7 @@ qumulo_upgrade_reboot: all
 
 A cluster whose configured node fault tolerance is 0, such as an unprotected edge, reboots every host at once whatever
 you declare, and the plan warns where it ignores a declaration.
-Why a set size is checked late, and what rolling costs, is in
+What rolling costs, and why it takes Qumulo Core's own group size, is in
 [Rolling reboots, and all at once](../explanation/upgrades.md#rolling-reboots-and-all-at-once).
 
 ### Choose where an image lives
@@ -225,7 +230,7 @@ Give such a host a node's address for this playbook alone:
 qumulo_upgrade_api_host: 10.0.1.21
 ```
 
-The playbook connects to `qumulo_upgrade_api_host` in place of `qumulo_api_host`.
+The playbook connects to `qumulo_upgrade_api_host` in place of `qumulo_api_host`, with the host's own credentials and `qumulo_cluster_uuid`.
 A NAT gateway or a firewall between the controller and the cluster can close an idle connection the same way.
 
 A Cloud Native Qumulo cluster otherwise upgrades like any other, with the cloud image.
@@ -295,6 +300,11 @@ qumulo_upgrade_images:
 ```
 
 A letter release is never an intermediate hop, and may be a host's final target.
+
+Remove `qumulo_upgrade_allow_limited_release` from the host's `host_vars` once the host has left the letter release.
+It is a standing setting of that host, not a consent for one run, so nothing takes it out after the upgrade, and left
+there it would waive the rule for a later letter release on that host without Qumulo Care's direction.
+
 What the waiver lifts at each source version is in [A limited release](../reference/upgrade.md#a-limited-release).
 
 ## See also

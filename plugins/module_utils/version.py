@@ -28,8 +28,8 @@ NO_DOCUMENT_DESCRIPTION = "Failed to retrieve OpenAPI spec"
 # The cached answers of a build that serves no document.
 NO_DOCUMENT = "no_openapi_document"
 
-# The oldest Qumulo Core release the integration tests run against; cluster_guard warns below it.
-TESTED_FLOOR = (7, 10, 3)
+# The oldest Qumulo Core release the collection claims; cluster_guard warns below it. tools/release_matrix.py's FLOOR is the same.
+TESTED_FLOOR = (7, 10, 0, 3)
 
 
 @dataclass(frozen=True)
@@ -40,12 +40,30 @@ class Gate:
 
 
 GATES = {
+    "authoritative_dns.record_ttl_seconds": Gate(
+        (7, 10, 3),
+        probe=("patch", "/v1/authoritative-dns/settings", "record_ttl_seconds"),
+        why="absent from 7.10.0.3, whose settings PATCH does not take it and whose read leaves it out",
+    ),
     "nfs_export.require_tls": Gate(
         (7, 11, 0),
         probe=("post", "/v3/nfs/exports/", "restrictions[].require_tls"),
         why="absent from 7.10.3, which drops unknown restriction fields without an error",
     ),
+    # By release, with no probe: the probe reads request bodies, and remote_root_path is a response field, which 7.10.3
+    # also leaves out until the hub reports the path.
+    "portal.remote_root_path": Gate((7, 10, 3), why="7.10.0.3's spoke roots carry no remote_root_path"),
+    # By release, with no probe: 7.10.0.3's request enum has PORTAL_READ_ONLY, yet its hub PATCH refuses it. The
+    # portal_pair role compares the hub's release with the same 7.10.3 in roles/portal_pair/tasks/decommission.yml.
+    "portal.drain": Gate((7, 10, 3), why="7.10.0.3 refuses making a portal read-only"),
+    # By release, with no probe: status is a response field. A 7.10.0.3 hub reads a spoke it cannot reach DEGRADED, as it
+    # reads a reachable spoke in trouble. roles/edge_rebuild/tasks/stale_hub.yml compares the hub's release with the same
+    # 7.10.3.
+    "portal.disconnected": Gate((7, 10, 3), why="7.10.0.3 has no DISCONNECTED portal status"),
     "portal.suspending": Gate((7, 11, 0), why="7.10.3 has no SUSPENDING portal state"),
+    # By release, with no probe: 7.10.3's refusal reads "not enabled", a feature switch, so its request enum is no guide.
+    # The portal_pair role compares the hub's release with the same 7.11.0 in roles/portal_pair/tasks/pair.yml.
+    "portal.paused_suspended": Gate((7, 11, 0), why="7.10.3 refuses both types"),
     # By release, with no probe: the waiver is a query parameter, which the probe's request bodies cannot show.
     "upgrade.compatibility_overrides": Gate(
         (7, 11, 0),

@@ -1,0 +1,80 @@
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+---
+DOCUMENTATION:
+  name: connection_setting
+  short_description: A setting of a host's connection, as the module will use it
+  version_added: 0.2.0
+  author: Qumulo, Inc. (@Qumulo)
+  description:
+    - Gives the user, port, certificate setting, CA path or expected UUID that a module of the C(qumulo) action group
+      uses when the collection's action plugin fills its connection from a host's C(qumulo_*) variables, or whether it
+      logs in with a token. A role or playbook that works out one of these itself reads it with this filter, so that it
+      reaches the module's answer.
+    - The setting is the host's variable when it is set, else the option's C(QUMULO_*) environment variable on the
+      controller, else the module's default, as C(docs/reference/variables.md) describes. A variable that is null,
+      empty or renders to C(omit) counts as unset.
+    - The environment fills the user, port, certificate setting, expected UUID and credentials only when the run can
+      reach one cluster, counted as the plugin counts, as each host whose C(qumulo_api_host) or C(qumulo_upgrade_api_host)
+      is set, and each host of the play when the template's host's address in use is not one of those. With more, a
+      setting whose variable is not exported, or is empty, is the module's default, and one whose variable is exported
+      fails the filter with the plugin's refusal of the host, which names variables and never their values. The CA
+      path comes from C(QUMULO_CA_PATH) in any inventory. A token login sends no user, so beside the host's own
+      C(qumulo_api_token) the user is never refused, and is what the plugin passes. The filter reads the host's name,
+      address and token, the play's hosts and the inventory's hosts from the template's variables.
+    - It reads the host's variable and the controller's environment only. A connection setting that a play's
+      C(module_defaults) for C(group/qumulo.cluster.qumulo) gives a module, or that a play's or task's C(environment)
+      keyword puts in the module's environment, reaches the module but not this filter, so its answer then differs from
+      the module's. A module that runs on another host reads that host's environment.
+    - It never gives a password, a token or an address.
+  options:
+    _input:
+      description:
+        - The host's variable for the setting, such as C(qumulo_api_port) for V(api_port), as the task sees it.
+        - For V(uses_token), the host's C(qumulo_api_token).
+      type: raw
+      required: true
+    option:
+      description:
+        - The setting.
+        - V(api_username) reads C(qumulo_api_username), C(QUMULO_API_USERNAME), else V(admin). V(api_port) reads
+          C(qumulo_api_port), C(QUMULO_API_PORT), else V(8000), as an integer. V(validate_certs) reads
+          C(qumulo_validate_certs), C(QUMULO_VALIDATE_CERTS), else V(true), as a boolean. V(ca_path) reads
+          C(qumulo_ca_path), C(QUMULO_CA_PATH), else null. V(expected_cluster_uuid) reads C(qumulo_cluster_uuid),
+          C(QUMULO_EXPECTED_CLUSTER_UUID), else null. A CA path is expanded as the module expands a path, and an
+          expected UUID is stripped, a blank one reading as null.
+        - V(uses_token) is true when the host sets C(qumulo_api_token), false when it sets C(qumulo_api_password), and
+          otherwise true when C(QUMULO_API_TOKEN) is set and not empty, in an inventory of one cluster.
+        - A port or boolean the module would refuse fails the filter, naming only the variable it read, the host's or the
+          C(QUMULO_*) one, and never its value.
+      type: str
+      required: true
+      choices: [api_username, api_port, validate_certs, ca_path, expected_cluster_uuid, uses_token]
+    password:
+      description:
+        - For V(uses_token), the host's C(qumulo_api_password). The filter reads only whether it is set.
+      type: raw
+
+EXAMPLES: |
+  - name: Read the cluster's node state on the port and with the certificate setting its modules use
+    ansible.builtin.uri:
+      url: "https://{{ qumulo_api_host }}:{{ qumulo_api_port | default(none) | qumulo.cluster.connection_setting('api_port') }}/v1/node/state"
+      validate_certs: "{{ qumulo_validate_certs | default(none) | qumulo.cluster.connection_setting('validate_certs') }}"
+      ca_path: "{{ qumulo_ca_path | default(none) | qumulo.cluster.connection_setting('ca_path') | default(omit, true) }}"
+    register: node_state
+
+  - name: Note whether the play connects as admin with a password
+    ansible.builtin.set_fact:
+      connects_as_admin: >-
+        {{ (qumulo_api_username | default(none) | qumulo.cluster.connection_setting('api_username')) | lower == 'admin'
+           and not (qumulo_api_token | default(none)
+                    | qumulo.cluster.connection_setting('uses_token', password=qumulo_api_password | default(none))) }}
+
+RETURN:
+  _value:
+    description:
+      - The setting, as an integer for V(api_port) and a boolean for V(validate_certs) and V(uses_token), or null for a
+        V(ca_path) or V(expected_cluster_uuid) that neither the host nor the environment gives.
+    returned: always
+    type: raw
+    sample: 8000

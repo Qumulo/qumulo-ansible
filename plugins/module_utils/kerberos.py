@@ -19,7 +19,6 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.client import (
     STATUS_HINTS,
     QumuloApiError,
     QumuloError,
-    QumuloMaybeApplied,
     Route,
     register_secret,
 )
@@ -283,7 +282,9 @@ class KerberosKeytab(Resource):
         try:
             still_held = bool(held_entries(self.client))
         except QumuloError as e:
-            raise QumuloError(f"the keytab's DELETE may have turned {MAPPING} off (QUIRK-161), and reading the keytab back failed: {e}", changed=True) from None
+            raise QumuloError(
+                f"the keytab's DELETE may have turned {MAPPING} off (QUIRK-161), and reading the keytab back failed: {e}", **{**e.details, "changed": True}
+            ) from None
         if still_held:
             return
 
@@ -293,8 +294,9 @@ class KerberosKeytab(Resource):
         try:
             wrote = self.client.read_modify_write(SETTINGS, turn_back_on, method="PUT") is not None
         except QumuloError as e:
-            lost = {"maybe_applied": True} if isinstance(e, QumuloMaybeApplied) else {}
-            raise QumuloError(f"the keytab's DELETE turned {MAPPING} off (QUIRK-161), and turning it back on failed: {e}", changed=True, **lost) from None
+            raise QumuloError(
+                f"the keytab's DELETE turned {MAPPING} off (QUIRK-161), and turning it back on failed: {e}", **{**e.details, "changed": True}
+            ) from None
         if wrote:
             self.notes.append(f"the keytab's DELETE turned {MAPPING} off (QUIRK-161); turned it back on")
 

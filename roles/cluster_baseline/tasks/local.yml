@@ -6,43 +6,61 @@
 - name: Create the local groups, without members
   qumulo.cluster.local_group:
     name: "{{ item.name }}"
-    gid: "{{ item.gid | default(omit) }}"
-  loop: "{{ qumulo_local_groups | default([]) }}"
+    gid: "{{ omit if item.gid | default(none) is none else item.gid }}"
+  loop: "{{ qumulo_local_groups | default([], true) }}"
   loop_control:
     label: "{{ item.name }}"
-  when: item.state | default('present') == 'present'
+  when: item.state | default('present', true) == 'present'
 
 - name: Apply the local users
-  qumulo.cluster.local_user:
-    name: "{{ item.name }}"
-    primary_group: "{{ item.primary_group | default(omit) }}"
-    uid: "{{ item.uid | default(omit) }}"
-    home_directory: "{{ item.home_directory | default(omit) }}"
-    password: "{{ item.password | default(omit) }}"
-    update_password: "{{ item.update_password | default('on_create') }}"
-    allow_admin_password_change: "{{ item.allow_admin_password_change | default(false) }}"
-    allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
-    state: "{{ item.state | default('present') }}"
-  loop: "{{ qumulo_local_users | default([]) }}"
-  loop_control:
-    label: "{{ item.name }}"
-  register: cluster_baseline_users
-  no_log: true
+  block:
+    - name: Apply the local users
+      qumulo.cluster.local_user:
+        name: "{{ item.name }}"
+        primary_group: "{{ omit if item.primary_group | default(none) is none else item.primary_group }}"
+        uid: "{{ omit if item.uid | default(none) is none else item.uid }}"
+        home_directory: "{{ omit if item.home_directory | default(none) is none else item.home_directory }}"
+        password: "{{ omit if item.password | default(none) is none else item.password }}"
+        update_password: "{{ item.update_password | default('on_create', true) }}"
+        allow_admin_password_change: "{{ item.allow_admin_password_change | default(false, true) }}"
+        # Only a password change can use the consent; a delete of the connecting user would cut off every later task.
+        allow_management_disruption: >-
+          {{ qumulo_allow_management_disruption | default(false) if item.state | default('present', true) == 'present' else false }}
+        state: "{{ item.state | default('present', true) }}"
+      loop: "{{ qumulo_local_users | default([], true) }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: cluster_baseline_users
+      no_log: true
+  rescue:
+    - name: Fail as the local users step did
+      ansible.builtin.include_tasks: management_refusal.yml
+      vars:
+        cluster_baseline_refusal_ways:
+          - ["set allow_management_disruption: true, and connect later tasks with the new password",
+             "{{ cluster_baseline_flag_way }}, and the steps after it connect with the new password"]
+          # The role never passes the consent to a delete.
+          - ["set allow_management_disruption: true, and connect later tasks as another user",
+             "delete it from a run that connects as another user. qumulo_allow_management_disruption does not lift this"]
 
-# The play's module_defaults read this inventory variable, so the switch must set it under its own name.
+# Each task's connection reads this inventory variable, so the switch must set it under its own name. local_user reports
+# connection_password_changed through a token of the user whose password changed too, and a token login, the host's or
+# QUMULO_API_TOKEN's, does not change with the password, so the switch is for a password login only.
 - name: Connect with the new password of the user the play connects as
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
     qumulo_api_password: "{{ (cluster_baseline_users.results | selectattr('connection_password_changed', 'defined') | first).item.password }}"
-  when: cluster_baseline_users.results | selectattr('connection_password_changed', 'defined') | list | length > 0
+  when:
+    - cluster_baseline_users.results | selectattr('connection_password_changed', 'defined') | list | length > 0
+    - not (qumulo_api_token | default(none) | qumulo.cluster.connection_setting('uses_token', password=qumulo_api_password | default(none)))
   no_log: true
 
 - name: Apply the local groups' members, or delete the groups declared absent
   qumulo.cluster.local_group:
     name: "{{ item.name }}"
-    gid: "{{ item.gid | default(omit) }}"
-    members: "{{ item.members | default(omit) }}"
-    purge: "{{ item.purge | default(false) }}"
-    state: "{{ item.state | default('present') }}"
-  loop: "{{ qumulo_local_groups | default([]) }}"
+    gid: "{{ omit if item.gid | default(none) is none else item.gid }}"
+    members: "{{ omit if item.members | default(none) is none else item.members }}"
+    purge: "{{ item.purge | default(false, true) }}"
+    state: "{{ item.state | default('present', true) }}"
+  loop: "{{ qumulo_local_groups | default([], true) }}"
   loop_control:
     label: "{{ item.name }}"

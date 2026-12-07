@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 
 from ansible_collections.qumulo.cluster.plugins.module_utils import network, tenancy
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, reading_back
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import CLUSTER_INFO_SUBSETS, node_state, product
 from ansible_collections.qumulo.cluster.plugins.module_utils.files import (
     AGGREGATES,
@@ -178,7 +178,7 @@ class ReplicationTarget(Relationship):
         with self._after_writes():
             deleted = self._delete_records([*evaluation.releases, *evaluation.prunes])
             self._authorize(own["id"], evaluation.directory)
-        after = self._settle(own["id"])
+            after = self._settle(own["id"])
         for record in deleted:
             if record in evaluation.prunes:
                 self.notes.append(f"pruned stale target record {record['id']} ({record['state']}), which held nothing")
@@ -482,7 +482,9 @@ class ReplicationTarget(Relationship):
         try:
             self.client.post(TARGET_DELETE, params={"id": record_id})
         except QumuloMaybeApplied as lost:
-            if self.client.get_or_none(TARGET_STATUS, params={"id": record_id}) is not None:
+            with reading_back(lost):
+                survivor = self.client.get_or_none(TARGET_STATUS, params={"id": record_id})
+            if survivor is not None:
                 raise QumuloError(f"{lost}; target record {record_id} still exists", changed=True, maybe_applied=True) from None
             self.notes.append(f"the delete of target record {record_id} was reconciled after a lost connection")
         except QumuloApiError as e:
@@ -502,7 +504,8 @@ class ReplicationTarget(Relationship):
         try:
             self.client.post(TARGET_AUTHORIZE, params={"id": own_id}, query=query)
         except QumuloMaybeApplied as lost:
-            found = self.client.get_or_none(TARGET_STATUS, params={"id": own_id})
+            with reading_back(lost):
+                found = self.client.get_or_none(TARGET_STATUS, params={"id": own_id})
             if found is None or found.data["state"] == PENDING:
                 raise QumuloError(
                     f"{lost}; target record {own_id} {'is gone' if found is None else 'still awaits authorization'}, and an authorize is never resent; "

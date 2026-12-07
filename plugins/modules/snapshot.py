@@ -73,8 +73,9 @@ seealso:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Snapshot the project tree before an upgrade, once however often the play reruns
   qumulo.cluster.snapshot:
     path: /data/projects
@@ -147,7 +148,8 @@ notes:
   elements: str
   sample: [write reconciled after a lost connection]
 maybe_applied:
-  description: True when the snapshot was requested and the connection was lost before the module could confirm that the cluster took it.
+  description: True when the snapshot was requested and the connection was lost, or a gateway answered with HTTP 502 or 504, before the module could
+    confirm that the cluster took it. With O(name), that includes a listing that failed. The task fails with C(changed) true.
   returned: on such a failure
   type: bool
   sample: true

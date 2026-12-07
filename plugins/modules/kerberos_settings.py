@@ -38,8 +38,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # A second run changes nothing. Deleting the cluster's keytab with qumulo.cluster.kerberos_keytab turns this setting
 # off (QUIRK-161), and that module turns it back on. A rerun after a failed put-back finds no keytab and does not turn
 # it on, so a play that deletes a keytab declares the setting after it.
@@ -95,15 +96,15 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options the read-back after the write did not return as written.
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  description: The values the read-back had to show, for the options that did not converge.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {use_alt_security_identities_mapping: true}
 observed:
   description: The values the cluster returned on that read-back, for the options in RV(expected).
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {use_alt_security_identities_mapping: false}
 """

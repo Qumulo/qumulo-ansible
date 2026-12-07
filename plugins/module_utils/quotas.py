@@ -69,17 +69,18 @@ class DirectoryQuota(Resource):
 
     def update(self, current, after, keys):
         def build(data):
-            return None if int(data["limit"]) == after["limit"] else self._body(after)
+            return self._body(after) if self.left_to_write(self.normalize(Current(None, data)), after) else None
 
         first = Response(200, current.data, current.etag)
-        self._send_limit(lambda: self.client.read_modify_write(QUOTA, build, method="PUT", params={"id": current.id}, first=first))
+        # After a 412, the re-read may show another writer already set the limit; then nothing is written.
+        self.wrote = self._send_limit(lambda: self.client.read_modify_write(QUOTA, build, method="PUT", params={"id": current.id}, first=first)) is not None
 
     def _body(self, after):
         return {"id": self.directory_id, "limit": str(after["limit"])}
 
     def _send_limit(self, send):
         try:
-            send()
+            return send()
         except QumuloApiError as e:
             self._raise_refused(e)
             raise

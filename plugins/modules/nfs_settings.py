@@ -68,8 +68,10 @@ options:
         otherwise changes only the settings that differ.
       - V(inherit) removes the tenant's override, so that the tenant uses the global settings. It needs O(tenant), the
         settings options are not used with it, and it changes nothing when the tenant has no override.
-      - A tenant has no override only when the cluster answers api_nfs_tenant_settings_do_not_exist_error; any other
-        error answer to the read of the override fails the task (QUIRK-112).
+      - A tenant has no override only when the cluster answers api_nfs_tenant_settings_do_not_exist_error, or, with
+        O(state=inherit), when the read of the override answers another 404 and a new read of the tenant list lacks the
+        tenant, which another client deleted after the task read the list. Any other error answer to the read of the
+        override fails the task (QUIRK-112).
     type: str
     choices: [present, inherit]
     default: present
@@ -93,15 +95,14 @@ notes:
     nesting check of O(tenant)."
   - The global settings route returns no ETag, so a change another client makes between the module's read and its write
     is overwritten. The PATCH of a tenant's override carries the If-Match of its read.
-  - O(tenant) resolves through the multitenancy REST API, which Qumulo marks as preview; a later Qumulo Core release
-    may change it.
   - The Kerberos flavours work only once the cluster is joined to Active Directory, or holds a standalone KDC's keytab
     (M(qumulo.cluster.kerberos_keytab)), and its DNS and time agree with the KDC's.
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Serve NFSv4.1 with Kerberos privacy only
   # The cluster refuses NFSv4.1 while one export's path is inside another's in the same tenant, and the factory export
   # of / contains every other export of its tenant. Remove or replace it first with qumulo.cluster.nfs_export.
@@ -246,15 +247,17 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options the read-back after the write did not return as written.
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  description: >-
+    The values the read-back had to show, for the options that did not converge. After the task creates a tenant's
+    override, they include every option, with the global settings' value for each one the task leaves unset (QUIRK-115).
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {idmap_domain: corp.example.com}
 observed:
   description: The values the cluster returned on that read-back, for the options in RV(expected).
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {idmap_domain: ''}
 """

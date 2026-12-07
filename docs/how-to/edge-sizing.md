@@ -241,6 +241,10 @@ The rebuilt edge forms again under a new UUID.
    `edge_cache_resize_allow_rebuild` needs `edge_rebuild_reinstall_tasks`, and the rebuild needs
    `-e qumulo_rebuild=true`, the declaration that this host is the one to rebuild
    ([A declaration](respond-to-a-refusal.md#a-declaration)).
+   `-e edge_cache_resize_allow_rebuild=true` and `-e qumulo_rebuild=true` go on the command line, never in `group_vars`
+   or `host_vars`: `edge_cache_resize` refuses the first in the inventory when it starts, and, on a run that gives it,
+   the second and every other consent of the rebuild too, before it reads the edge and in a check run as well. It fails
+   that edge, and the playbook goes on to the next ([why](../explanation/refusals-and-guards.md#a-consent)).
    The run needs everything a rebuild needs ([Before you start](edge-rebuild.md#before-you-start),
    [Rebuild in one run](edge-rebuild.md#rebuild-in-one-run)).
    A failed automatic rebuild ends the run

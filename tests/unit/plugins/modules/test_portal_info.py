@@ -121,3 +121,65 @@ def test_a_file_system_without_a_cache_size_reports_null(fake_api, run_module):
     result = run_module(portal_info, {**CONNECTION, "gather_subset": ["cache"]})
 
     assert result["portals"] == {"portal_cache_size_bytes": None}
+
+
+def test_on_7_10_0_3_a_spokes_root_reports_hub_root_null(fake_api, run_module):
+    """Qumulo Core 7.10.0.3 documents no hub_cluster_name, filesystem_uuid or root remote_root_path on a spoke."""
+    fake = fake_api(version="7.10.0.3")
+    spoke = {key: value for key, value in SPOKE.items() if key not in ("hub_cluster_name", "filesystem_uuid")}
+    spoke["roots"] = [{"local_root": "100", "remote_root": "900", "authorized": True}]
+    fake.expect("GET", "/v2/portal/spokes/", response={"entries": [spoke]})
+    attributes(fake, "100", "/hub-data/")
+
+    result = run_module(portal_info, {**CONNECTION, "gather_subset": ["spokes"]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["portals"]["spokes"][0]["roots"] == [{"spoke_root": "/hub-data", "hub_root": None, "authorized": True}]
+
+
+OTHER_SPOKE_UUID = "0b6d2a41-77c1-4b8e-9a51-2f0e6c3d9e02"
+
+
+def test_spoke_cluster_uuid_reports_only_that_spoke_s_hub_portal_and_reads_only_its_roots(fake_api, run_module):
+    """A hub serves many edges; the portal_pair role reads one portal's record on every run, and reading every root of
+    every portal on the hub for it cost one request per root."""
+    fake = fake_api()
+    other = {**HUB, "id": 4, "spoke_cluster_uuid": OTHER_SPOKE_UUID, "pending_roots": ["300", "301"]}
+    fake.expect("GET", "/v2/portal/hubs/", response={"entries": [other, {**HUB, "spoke_cluster_uuid": SPOKE_UUID.upper()}]})
+    attributes(fake, "200", "/archive/")
+
+    result = run_module(portal_info, {**CONNECTION, "gather_subset": ["hubs"], "spoke_cluster_uuid": SPOKE_UUID})
+
+    assert not result.get("failed"), result.get("msg")
+    assert [hub["spoke_cluster_uuid"] for hub in result["portals"]["hubs"]] == [SPOKE_UUID]
+    assert result["portals"]["hubs"][0]["roots"] == [{"spoke_root": None, "hub_root": "/archive", "authorized": False}]
+
+
+def test_spoke_cluster_uuid_that_no_hub_portal_names_reports_none(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v2/portal/hubs/", response={"entries": [{**HUB, "spoke_cluster_uuid": OTHER_SPOKE_UUID}]})
+
+    result = run_module(portal_info, {**CONNECTION, "gather_subset": ["hubs"], "spoke_cluster_uuid": SPOKE_UUID})
+
+    assert result["portals"] == {"hubs": []}
+
+
+def test_a_spoke_portal_whose_type_reads_null_fails_naming_the_portal(fake_api, run_module):
+    """#653: the read names the portal rather than ending in a traceback."""
+    fake = fake_api()
+    fake.expect("GET", "/v2/portal/spokes/", response={"entries": [{**SPOKE, "type": None}]})
+
+    result = run_module(portal_info, {**CONNECTION, "gather_subset": ["spokes"]})
+
+    assert result["failed"] is True
+    assert result["msg"] == f"the spoke portal to hub {HUB_UUID} reads its type as null, so the collection cannot judge it"
+
+
+def test_a_hub_portal_whose_type_reads_null_fails_naming_the_portal(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v2/portal/hubs/", response={"entries": [{**HUB, "type": None}]})
+
+    result = run_module(portal_info, {**CONNECTION, "gather_subset": ["hubs"]})
+
+    assert result["failed"] is True
+    assert result["msg"] == f"the hub portal for spoke {SPOKE_UUID} reads its type as null, so the collection cannot judge it"

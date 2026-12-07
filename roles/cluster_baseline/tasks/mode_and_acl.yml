@@ -15,10 +15,10 @@
     quiet: true
   vars:
     cluster_baseline_mode_and_acl: >-
-      {%- set acl_paths = qumulo_file_acls | default([]) | map(attribute='path')
+      {%- set acl_paths = qumulo_file_acls | default([], true) | map(attribute='path')
             | map('regex_replace', '/+', '/') | map('regex_replace', '(.)/$', '\\1') | list -%}
       {%- set found = namespace(paths=[]) -%}
-      {%- for item in qumulo_directories | default([]) if item.mode is defined and item.state | default('present') == 'present' -%}
+      {%- for item in qumulo_directories | default([], true) if item.mode | default(none) is not none and item.state | default('present', true) == 'present' -%}
         {%- if item.path | regex_replace('/+', '/') | regex_replace('(.)/$', '\\1') in acl_paths -%}
           {%- set found.paths = found.paths + [item.path] -%}
         {%- endif -%}

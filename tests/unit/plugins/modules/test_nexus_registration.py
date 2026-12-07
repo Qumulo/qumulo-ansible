@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from urllib.error import URLError
 
 import pytest
@@ -392,6 +393,7 @@ def test_pending_stored_key_refused_without_a_token_fails_naming_the_way_out(fak
     result = run_module(nexus_registration, {**CONNECTION})
 
     assert (result["failed"], result["changed"]) == (True, False)
+    assert (result["status"], result["error_class"]) == (500, "nexus_error")
     assert "join key already used" in result["msg"]
     assert "single-use" in result["msg"]
     assert "set join_key to a new key, or nexus_api_token to mint one" in result["msg"]
@@ -406,6 +408,7 @@ def test_rotate_failure_after_storing_a_key_reports_the_change(fake_api, run_mod
     result = run_module(nexus_registration, {**CONNECTION, "join_key": "KEY1"})
 
     assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (500, "dns_resolution_error")
     assert "Name or service not known" in result["msg"]
     assert "single-use" in result["msg"]
 
@@ -436,6 +439,24 @@ def test_a_rotate_whose_answer_is_lost_and_that_did_not_register_fails(fake_api,
     assert "may or may not have been applied" in result["msg"]
     assert "the registration status is PENDING_REGISTRATION" in result["msg"]
     assert "single-use" in result["msg"]
+
+
+@pytest.mark.parametrize("args", [{}, {"nexus_api_token": NEXUS_TOKEN}], ids=["stored", "with_a_token"])
+def test_a_lost_rotate_whose_status_read_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, fake_nexus, run_module, args):
+    """The rotate may have spent the stored key, so with a token the module must not mint another and rotate again."""
+    fake = fake_api()
+    nexus_fake = fake_nexus()
+    fake.expect("GET", REGISTRATION, response=PENDING)
+    fake.expect("POST", ROTATE, raises=LOST)
+    fake.expect("GET", REGISTRATION, status=403, response={"error_class": "permission_denied_error", "description": "test"})
+
+    result = run_module(nexus_registration, {**CONNECTION, **args})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back failed: GET" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert cluster_writes(fake) == [f"POST {ROTATE}"]
+    assert nexus_fake.log == []
 
 
 def test_rotate_that_leaves_the_cluster_unregistered_fails(fake_api, run_module):
@@ -572,4 +593,134 @@ def test_absent_in_check_mode_sends_nothing(fake_api, run_module):
     assert result["changed"] is True
     assert result["registration"] == NONE
     assert result["diff"] == {"before": {"registration_status": "REGISTERED"}, "after": {"registration_status": "NONE"}}
+    assert cluster_writes(fake) == []
+
+
+DENIED = {"error_class": "permission_denied_error", "description": "test"}
+
+
+def test_an_answered_rotate_with_the_stored_key_whose_status_read_is_refused_fails_as_a_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", REGISTRATION, response=PENDING)
+    fake.expect("POST", ROTATE, status=202, response=ROTATED)
+    fake.expect("GET", REGISTRATION, status=403, response=DENIED)
+
+    result = run_module(nexus_registration, {**CONNECTION})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "maybe_applied" not in result
+    assert "this task had already sent rotate" in result["msg"]
+
+
+def test_an_answered_join_whose_status_read_is_refused_fails_as_a_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", REGISTRATION, response=NONE)
+    fake.expect("PUT", REGISTRATION, body={"join_key": "KEY1"}, response=PENDING)
+    fake.expect("POST", ROTATE, status=202, response=ROTATED)
+    fake.expect("GET", REGISTRATION, status=403, response=DENIED)
+
+    result = run_module(nexus_registration, {**CONNECTION, "join_key": "KEY1"})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "maybe_applied" not in result
+    assert "this task had already stored the join key, sent rotate" in result["msg"]
+    assert "KEY1" not in str(result)
+
+
+@pytest.mark.parametrize("refusal", [(412, RACED), (400, upstream_page(GATEWAY_PAGE))], ids=["raced", "gateway_page"])
+@pytest.mark.parametrize("args", [{}, {"nexus_api_token": NEXUS_TOKEN}], ids=["stored", "with_a_token"])
+def test_a_raced_rotate_whose_status_read_is_refused_fails_with_the_reads_status_and_mints_nothing(fake_api, fake_nexus, run_module, fake_clock, args, refusal):
+    """The read after a 412 or a gateway page is not a refusal of the rotate, so the stored key is not given up for a minted one."""
+    fake = fake_api()
+    nexus_fake = fake_nexus()
+    fake.expect("GET", REGISTRATION, response=PENDING)
+    fake.expect("POST", ROTATE, status=refusal[0], response=refusal[1])
+    fake.expect("GET", REGISTRATION, status=403, response=DENIED)
+
+    result = run_module(nexus_registration, {**CONNECTION, **args})
+
+    assert result["failed"] is True
+    assert not result.get("changed")
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading the registration status after it failed: GET" in result["msg"]
+    assert "registering with the join key the cluster stores failed" not in result["msg"]
+    assert cluster_writes(fake) == [f"POST {ROTATE}"]
+    assert nexus_fake.log == []
+    assert NEXUS_TOKEN not in json.dumps(result)
+
+
+def test_a_rotate_answered_with_a_gateway_page_after_a_join_whose_status_read_is_refused_fails_as_a_change(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    fake.expect("GET", REGISTRATION, response=NONE)
+    fake.expect("PUT", REGISTRATION, body={"join_key": "KEY1"}, response=PENDING)
+    fake.expect("POST", ROTATE, status=400, response=upstream_page(GATEWAY_PAGE))
+    fake.expect("GET", REGISTRATION, status=403, response=DENIED)
+
+    result = run_module(nexus_registration, {**CONNECTION, "join_key": "KEY1"})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading the registration status after it failed: GET" in result["msg"]
+    assert "this task had already stored the join key" in result["msg"]
+    assert cluster_writes(fake) == [f"PUT {REGISTRATION}", f"POST {ROTATE}"]
+
+
+def test_absent_whose_read_after_the_delete_is_refused_fails_as_a_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", REGISTRATION, response=REGISTERED)
+    fake.expect("DELETE", REGISTRATION, response=NONE)
+    fake.expect("GET", REGISTRATION, status=403, response=DENIED)
+
+    result = run_module(nexus_registration, {**CONNECTION, "state": "absent"})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "this task had already deleted the registration" in result["msg"]
+
+
+def test_absent_whose_key_patch_is_refused_after_the_delete_fails_as_a_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", REGISTRATION, response=REGISTERED)
+    fake.expect("DELETE", REGISTRATION, response=PENDING)
+    fake.expect("GET", REGISTRATION, response=PENDING)
+    fake.expect("GET", SUPPORT, response={"enabled": True, "nexus_registration_key": "KEY1"}, etag='"a"')
+    fake.expect("PATCH", SUPPORT, body={"nexus_registration_key": ""}, if_match='"a"', status=403, response=DENIED)
+
+    result = run_module(nexus_registration, {**CONNECTION, "state": "absent"})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "this task had already deleted the registration" in result["msg"]
+    assert "KEY1" not in str(result)
+
+
+def test_absent_whose_read_after_clearing_the_stored_key_is_refused_fails_as_a_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", REGISTRATION, response=PENDING)
+    fake.expect("GET", SUPPORT, response={"enabled": True, "nexus_registration_key": "KEY1"}, etag='"a"')
+    fake.expect("PATCH", SUPPORT, body={"nexus_registration_key": ""}, if_match='"a"', status=202, response={"monitor_uri": "/v1/support/status"})
+    fake.expect("GET", REGISTRATION, status=403, response=DENIED)
+
+    result = run_module(nexus_registration, {**CONNECTION, "state": "absent"})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "this task had already cleared the stored join key" in result["msg"]
+    assert "KEY1" not in str(result)
+
+
+@pytest.mark.parametrize("after", [NONE, PENDING], ids=["none", "still_pending"])
+def test_absent_that_finds_no_stored_key_to_clear_reports_no_change(fake_api, run_module, after):
+    """PENDING with an empty stored key, as after another client cleared it: nothing is written, so nothing changed."""
+    fake = fake_api()
+    fake.expect("GET", REGISTRATION, response=PENDING)
+    fake.expect("GET", SUPPORT, response={"enabled": True, "nexus_registration_key": ""}, etag='"a"')
+    fake.expect("GET", REGISTRATION, response=after)
+
+    result = run_module(nexus_registration, {**CONNECTION, "state": "absent"})
+
+    assert result["changed"] is False
+    assert result.get("failed") is (None if after is NONE else True), result.get("msg")
     assert cluster_writes(fake) == []

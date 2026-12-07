@@ -28,7 +28,8 @@ options:
       - V(web_ui) the Web UI's banner and timeout.
       - V(network) the network document. With the V(tenants) area, a tenant's networks are written under its entry, each
         with C(vlan_id) when a frontend VLAN carries it and C(mtu) when that VLAN sets one, and C(managed_interfaces)
-        lists neither the VLANs that carry only tenant networks nor tenant networks on the frontend bond. A network on the
+        lists neither the VLANs that carry only tenant networks nor tenant networks on the frontend bond. Once a tenant
+        network is written so, a VLAN that carries no network is left out with them and noted in RV(capture.left_out) as C(VLAN <id>). A network on the
         backend bond, or one no tenant holds, stays in C(qumulo_network). Without the V(tenants) area, or on a cluster
         that does not offer the tenant list, every network is written in C(qumulo_network); on a cluster with two or more
         tenants, each network a tenant holds off the backend bond carries C(tenant) by name.
@@ -45,7 +46,7 @@ options:
       - V(saml) the SAML settings once SAML is set up, the IdP certificate included, which is public.
       - V(identity_mappings) the user-defined mappings, as C(qumulo_user_defined_mappings). C(qumulo_identity_attributes)
         is never returned, since the cluster cannot list it (G-ID-ATTRIBUTES).
-      - V(portal) the spoke portal.
+      - V(portal) the spoke portal, with the type it reads, V(paused) and V(suspended) included.
       - V(directories) each directory that a share, an export, a quota, a snapshot policy, an S3 bucket, the S3 base
         path or a replication target names, and each directory above one, the root included. A directory carries its
         ACL in place of its mode when the mode cannot express the ACL.
@@ -134,17 +135,17 @@ notes:
     bucket's /v1/s3/buckets/{name}/policy, and /v1/s3/access-keys/; V(ftp) GET /v0/ftp/settings; V(quotas) GET
     /v1/files/quotas/status/; V(snapshots) GET /v3/snapshots/policies/status/; V(replication) GET
     /v2/replication/source-relationships/status/ and /v2/replication/target-relationships/status/."
-  - Qumulo marks the C(/v3/smb/shares/) and C(/v3/nfs/exports/) routes the V(smb) and V(nfs) areas read as preview in
-    Qumulo Core 7.10.3 and 7.11.0; a later Qumulo Core release may change them.
-  - The V(network), V(smb), V(nfs) and V(tenants) areas resolve tenants through the multitenancy REST API, which Qumulo
-    marks as preview; a later Qumulo Core release may change it.
   - "Noted in RV(capture.left_out): a cloud cluster's tenant services, since no cloud cluster accepts a tenant write
     (G-TENANT-CLOUD); a missing tenant 1, written as the rename of V(Default) to the tenant that holds the network on
     networking the host manages, else as V(Default) absent, and not written when another tenant is named V(Default) or a
     replay could not delete it; a tenant whose identity configuration differs from tenant 1's, written in full but for
     its identity; with the V(tenants) area, or on a cluster with two or more tenants, a VLAN that carries networks of two
-    tenants, or of a tenant and of no tenant; and, on a cluster with two or more tenants, a backend network a tenant
-    holds (G-TENANT-BACKEND), and a network no tenant holds."
+    tenants, or of a tenant and of no tenant; on a cluster with two or more tenants, a backend network a tenant
+    holds (G-TENANT-BACKEND), and a network no tenant holds; and, on a cluster of one tenant whose tenant list is read,
+    a network no tenant holds off the backend bond. When that tenant is tenant 1, the note says a replay onto the
+    cluster leaves the network unbound and a rebuild puts it in tenant 1. A cluster of one tenant that lacks tenant 1
+    gets the note for two or more tenants instead, with or without the V(tenants) area, since a rebuild adds V(Default)
+    beside its tenant."
   - The cluster lists no identity that has attributes, so C(qumulo_identity_attributes) is never captured
     (G-ID-ATTRIBUTES).
   - The cluster returns neither its certificate nor the key (G-SSL-READBACK), nor the configured domain controllers
@@ -155,7 +156,9 @@ notes:
   - Each side of a portal records only the other side's addresses (G-PORTAL-HOSTS), and a replication source the
     address it reaches the target at, so RV(capture.peer_values) gives them for the peer's host, and
     C(playbooks/capture.yml) writes them as that host's C(qumulo_portal_hosts) or C(qumulo_replication_address) when
-    every record of them agrees and comes from a live portal or relationship.
+    every record of them agrees and comes from a live portal or relationship. A portal is live when it is ACCEPTED and
+    ACTIVE, or ACCEPTED and paused or suspended, whatever its status, since a suspended portal reads INACTIVE until its
+    type is changed back.
   - A directory, quota, snapshot policy or S3 bucket in a spoke root is the hub's data and is left out. A replication
     target directory is declared by its path alone, and what lies inside it is left out.
   - An area this cluster does not offer is listed in RV(unavailable_subsets) and in RV(capture.left_out).
@@ -164,8 +167,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Read the cluster's whole configuration
   qumulo.cluster.capture_info:
   register: captured
@@ -244,7 +248,8 @@ capture:
     host_vars:
       description:
         - The C(qumulo_*) variables, sorted by name, each in the shape the cluster_baseline role takes it, with keys
-          whose value is unset left out. C(qumulo_cluster_uuid) is always there.
+          whose value is unset left out, but for C(qumulo_authoritative_dns.record_ttl_seconds), which is there as
+          V(null) on a release that has no such setting, such as 7.10.0.3. C(qumulo_cluster_uuid) is always there.
         - No tenant id is returned anywhere; tenants are named.
         - C(qumulo_replication_relationships) lists the relationships this cluster is the source of, each entry's
           settings as M(qumulo.cluster.replication_relationship) takes them and its target named by inventory host.
@@ -275,7 +280,8 @@ capture:
         - What this cluster records of another cluster's own variables, sorted. Each has C(uuid), the other cluster's;
           C(variable), V(qumulo_portal_hosts) or V(qumulo_replication_address); C(value), a list of C(address) and
           C(port) or one C(address) and C(port); C(recorded_by), this cluster's UUID; and C(unusable), why the record
-          must not be copied, such as a portal that is not ACCEPTED and ACTIVE, or V(null).
+          must not be copied, such as a portal that is not ACCEPTED, or is not ACTIVE and not paused or suspended, or
+          V(null).
       type: list
       elements: dict
       sample:

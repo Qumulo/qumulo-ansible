@@ -94,8 +94,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Send audit logs to the SIEM as JSON
   qumulo.cluster.audit_destination:
     name: siem
@@ -215,13 +216,17 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote for the options that did not converge.
-  returned: when the cluster reads back different values from the ones written
+  description: >-
+    The values the read-back had to show, for the options that did not converge. After a create they include every
+    option the create set, which can include defaults the task left unset.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {server_port: 6514}
 observed:
   description: The values the cluster holds for the options in RV(expected).
-  returned: when the cluster reads back different values from the ones written
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {server_port: 514}
 """

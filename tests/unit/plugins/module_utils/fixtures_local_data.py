@@ -74,6 +74,42 @@ def attributes(path, *, file_id="100", mode="0755", owner=None, group=None, kind
     }
 
 
+# The archival state of a file restored from its object store, in the fields 7.11.0 has: RESTORED and
+# restore_expires_at are new in 7.11.0. A file no object store holds has archival null.
+RESTORED_ARCHIVAL = {"status": "RESTORED", "store_tier": "ARCHIVE", "job_id": "17", "restore_expires_at": "2026-11-12T08:00:00Z"}
+
+
+def attributes_7_11_0(path, *, archival=None, **fields):
+    """GET /v1/files/{ref}/info/attributes with every field 7.11.0 returns, file_revision and archival among them.
+
+    fields go to attributes(). archival is null unless given, as for a file no object store holds.
+    """
+    return {
+        **attributes(path, **fields),
+        "num_links": 2,
+        "major_minor_numbers": {"major": 0, "minor": 0},
+        "symlink_target_type": "FS_FILE_TYPE_UNKNOWN",
+        "blocks": "1",
+        "datablocks": "0",
+        "metablocks": "1",
+        "logical_datablocks": "0",
+        "size": "0",
+        "access_time": "2026-11-05T12:00:00.000000001Z",
+        "modification_time": "2026-11-05T12:00:00.000000001Z",
+        "change_time": "2026-11-05T12:00:00.000000001Z",
+        "creation_time": "2026-11-05T12:00:00.000000001Z",
+        "extended_attributes": {
+            key: False for key in ("read_only", "hidden", "system", "archive", "temporary", "compressed", "not_content_indexed", "sparse_file", "offline")
+        },
+        "directory_entry_hash_policy": "FS_DIRECTORY_HASH_VERSION_FOLDED",
+        "data_revision": None,
+        "user_metadata_revision": "0",
+        "file_revision": "3",
+        "archival": archival,
+        "lock": None,
+    }
+
+
 def file_acl_entry(trustee, rights, *, kind="ALLOWED", flags=()):
     """One entry of GET /v2/files/{ref}/info/acl: the trustee is the whole identity, rights in the server's order."""
     return {"type": kind, "flags": list(flags), "trustee": dict(trustee), "rights": list(rights)}

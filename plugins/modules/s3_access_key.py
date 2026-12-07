@@ -91,7 +91,31 @@ notes:
   - When the connection is lost after a key is made, or the module cannot store its secret, or the listing after the
     make does not show the key, the module removes that key and fails; the message says to run the task again. A key
     the listing cannot be read for is kept, since its secret is in its file, with a note. When the cluster refuses to
-    remove such a key, the failure names the key, and the file that holds its secret if there is one.
+    remove such a key, the failure names the key, and the file that holds its secret if there is one. When the
+    connection is lost as a key is made and the listing that looks for the new key fails too, or the removal of any
+    such key loses its answer, the module fails with C(changed) and RV(maybe_applied) true. When the listing fails, the
+    message ends with the next step, which names the keys the user held before the make, or says that it held none,
+    says that any other key was made by the make and nobody holds its secret, and gives the C(DELETE
+    /v1/s3/access-keys/<id>) that removes it. A rerun without O(access_key_id) after such a failure keeps the user's
+    newest key, which can be one the lost make left, whose secret nobody holds.
+  - With O(state=absent), the module deletes the user's keys, or only the key O(access_key_id) names, one at a time,
+    and reports C(changed) true only when one of its own DELETEs removed a key. A DELETE answered 404 with an error class
+    makes the module list the user's keys again, since the routes answer a missing key with the class of a missing
+    route (QUIRK-051). A 404 without one fails the task with no listing (C(docs/explanation/authentication.md)).
+    When that listing lacks the key, another client deleted it first, so the key is not counted, and the module adds the
+    note C(another client deleted access key <id> of <user> after this task read it) to RV(notes). The diff's before
+    leaves such a key out. When the listing still shows the key, or fails, the DELETE's 404 fails the task, with its
+    RV(status) and RV(error_class); C(docs/reference/troubleshooting.md) lists the messages. A task whose every DELETE
+    answered 404 for a key that the listing lacks succeeds with C(changed) false. Check mode reports the change the
+    task would make.
+  - With O(state=absent) and no O(access_key_id), when the cluster refuses the DELETE of a key after this task's
+    DELETE removed an earlier one, or does not answer before the retry deadline, the task fails with C(changed) true
+    and a message that ends with C(this task had already deleted <id>[, deleted <id>...]), naming the keys this task's
+    DELETEs removed. A refusal, or a DELETE the cluster does not answer, after only keys that another client deleted
+    fails without C(changed). A DELETE whose answer is lost fails with RV(maybe_applied) instead. When the cluster
+    answered the DELETE with an error, the result also has RV(status) and RV(error_class); when it did not answer
+    before the retry deadline, it has RV(cluster_unanswered) true; when it answered as a cluster that is not ready, it
+    has RV(cluster_not_ready) true.
 """
 
 EXAMPLES = r"""
@@ -200,13 +224,48 @@ secret_file:
 notes:
   description:
     - What the module noticed, such as a declared key that was gone and the new one made in its place, a user that does
-      not exist yet in check mode, or a new key whose listing could not be read.
+      not exist yet in check mode, a new key whose listing could not be read, or, with O(state=absent), a key that
+      another client deleted after the task listed it, which a new listing after the DELETE's 404 confirmed.
   returned: when there is something to note
   type: list
   elements: str
   sample: ["access key 00000000000003e8b5a2 of local:svc-backup does not exist, as after a rebuild; a new key would be made in its place"]
+status:
+  description:
+    - The HTTP status of a request the cluster answered with an error, such as a refused DELETE of a key.
+    - After a write of the task, it is the status of the request that failed after it, such as a refused DELETE of a key
+      after this task's DELETE removed an earlier one with O(state=absent), and the task fails with C(changed) true.
+    - A DELETE answered 404 with an error class fails the task with status 404 when the new listing of the user's keys
+      still shows the key or fails.
+    - The collection-wide return keys are listed in C(docs/reference/README.md).
+  returned: on a failure the cluster answered with an HTTP error
+  type: int
+  sample: 403
+error_class:
+  description: The error class the cluster named for that request, or V(unknown).
+  returned: on a failure the cluster answered with an HTTP error
+  type: str
+  sample: permission_denied_error
+cluster_unanswered:
+  description: V(true) when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused.
+  returned: on a failure because the cluster did not answer
+  type: bool
+  sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
 maybe_applied:
-  description: True when the connection was lost after a key's removal was sent, so the key may be gone. The module fails with C(changed) true.
+  description:
+    - True when the connection was lost, or a gateway answered with HTTP 502 or 504, after a key's removal was sent, so
+      the key may be gone.
+    - Also true when that happened after a key's creation was sent and the listing that looks for the new key failed
+      too, so a key whose secret is lost may have been made. The message then ends with the next step, as the notes say.
+    - The module fails with C(changed) true.
   returned: on such a failure
   type: bool
   sample: true

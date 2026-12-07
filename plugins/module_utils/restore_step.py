@@ -45,6 +45,12 @@ LAGGING = frozenset({DISCONNECTED, RECONNECTING, REESTABLISHING})
 LAST_STEP = 9
 # The server's refusal of a create or a reverse whose peer address cannot be reached; nothing is written (research R8, R19).
 CONNECTION_ERROR = "replication_connection_error"
+# The restore's artifact_dir, named by the variables the replication_pair role picks it from.
+EMPTY_ARTIFACT_DIR = (
+    "The restore's artifact directory, replication_pair_artifact_dir, else edge_rebuild_artifact_dir, else artifacts beside the inventory file, is empty"
+)
+# Where a note names the restore's records when that directory is empty.
+NO_ARTIFACT_DIR = "the restore's artifact directory, which is empty"
 # The declared entry's settings, which step 9 applies to R.
 SETTINGS = ("replication_enabled", "map_local_ids_to_nfs_ids", "source_root_read_only", "blackout_windows", "blackout_window_timezone")
 
@@ -300,9 +306,10 @@ class Restore:
 
     def _no_report_warning(self):
         if self.report is None and self.record is None:
+            # The role reads the report under edge_rebuild_artifact_dir's host directory first, then under host_dir.
+            under = f"<edge_rebuild_artifact_dir>/{self.edge}{' or ' + self.host_dir if self.host_dir else ''}"
             self.warnings.append(
-                f"{self.edge}: no rebuild report on this controller, under {self.host_dir or '<edge_rebuild_artifact_dir>/' + self.edge}, so this run "
-                "cannot tell a stranded restore from a failover by hand."
+                f"{self.edge}: no rebuild report on this controller, under {under}, so this run cannot tell a stranded restore from a failover by hand."
             )
 
     def _sort(self):
@@ -605,7 +612,7 @@ class Restore:
 
     def _step_7(self, target_r):
         if not self.params["artifact_dir"]:
-            stop = "edge_rebuild_artifact_dir is empty, so the restore cannot write the record it needs before it deletes the old record"
+            stop = f"{EMPTY_ARTIFACT_DIR}, so the restore cannot write the record it needs before it deletes the old record"
             return self._stop(stop, self._exit_steps_4_to_6())
         x = self.records.x
         x_point_snapshot = _int_or_none(x.get("recovery_point_snapshot_id"))
@@ -816,7 +823,7 @@ class Restore:
         refusals.extend(self._directory_refusals())
         refusals.extend(self._address_refusals())
         if not self.params["artifact_dir"]:
-            refusals.append("edge_rebuild_artifact_dir is empty, so no restore record could be written. Set it to a directory on the controller.")
+            refusals.append(f"{EMPTY_ARTIFACT_DIR}, so no restore record could be written. Set replication_pair_artifact_dir to a directory on the controller.")
         elif not self.params["record_directory_writable"]:
             refusals.append(
                 f"The record directory {self.directory} cannot be created or written. Make {self.params['artifact_dir']} writable, or run from "
@@ -1102,7 +1109,7 @@ class Restore:
             if states & {RECONNECTING, REESTABLISHING} and states <= RECONNECTED | LAGGING:
                 note = (
                     f"R {self.r_id} is {edge_r['state']} on {self.edge} and {target_r['state']} on {self.target_host}, with no restore record "
-                    f"under {self.directory or '<edge_rebuild_artifact_dir>'}: another controller's restore in its reconnect, or a reconnect by "
+                    f"under {self.directory or NO_ARTIFACT_DIR}: another controller's restore in its reconnect, or a reconnect by "
                     "hand. Wait for it, or run the restore from the controller that holds the record"
                 )
                 return self._skipped_or_named(note)
@@ -1112,9 +1119,10 @@ class Restore:
         return None
 
     def _stranded_pair(self):
+        record = f"at {self.record_path}" if self.record_path else f"under {NO_ARTIFACT_DIR}"
         note = (
             f"R {self.r_id}, the declared relationship's records on {self.edge} and {self.target_host}, is DISCONNECTED on both, with no old "
-            f"record and no restore record at {self.record_path or '<edge_rebuild_artifact_dir>'}. It reads as a failover by hand, which the "
+            f"record and no restore record {record}. It reads as a failover by hand, which the "
             "replication_failover role owns. It is also what a crash between the old record's delete and the restore record's write leaves, or a resume from a "
             "controller without the record, or a hand delete of the old record after the reverse. If it is your own stopped restore, do one "
             "of these: (1) move the record here from the controller that wrote it, deleting it there, and run again; (2) check that nobody "

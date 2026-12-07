@@ -1,21 +1,47 @@
 ---
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
-- name: Require each side's cluster UUID, which identifies the pairing
+
+# Each side's UUID as the modules' cluster option connects with it: the play host's from the variables its tasks see,
+# another inventory host's from that host's own variables. A value that names no inventory host gives none.
+- name: Name the two clusters by the UUIDs their inventory hosts declare
+  ansible.builtin.set_fact:
+    portal_pair_spoke_uuid: >-
+      {{ ('' if portal_pair_spoke is not string or portal_pair_spoke not in hostvars
+          else qumulo_cluster_uuid | default('', true) if portal_pair_spoke == inventory_hostname
+          else hostvars[portal_pair_spoke].qumulo_cluster_uuid | default('', true)) | lower }}
+    portal_pair_hub_uuid: >-
+      {{ ('' if portal_pair_hub is not string or portal_pair_hub not in hostvars
+          else qumulo_cluster_uuid | default('', true) if portal_pair_hub == inventory_hostname
+          else hostvars[portal_pair_hub].qumulo_cluster_uuid | default('', true)) | lower }}
+
+- name: Require each side as an inventory host with its cluster's UUID, which identifies the pairing
   ansible.builtin.assert:
     that:
-      - portal_pair_spoke.expected_cluster_uuid | default('') | length > 0
-      - portal_pair_hub.expected_cluster_uuid | default('') | length > 0
-      - portal_pair_spoke.expected_cluster_uuid | lower != portal_pair_hub.expected_cluster_uuid | lower
+      - portal_pair_spoke_uuid | length > 0
+      - portal_pair_hub_uuid | length > 0
+      - portal_pair_spoke_uuid != portal_pair_hub_uuid
     fail_msg: >-
-      portal_pair_spoke and portal_pair_hub must each set expected_cluster_uuid to its own cluster's UUID, and the
-      two must differ
+      portal_pair_spoke and portal_pair_hub must each name an inventory host whose qumulo_cluster_uuid is its cluster's
+      UUID, and the two UUIDs must differ
     quiet: true
 
-- name: Name the two clusters
-  ansible.builtin.set_fact:
-    portal_pair_spoke_uuid: "{{ portal_pair_spoke.expected_cluster_uuid | lower }}"
-    portal_pair_hub_uuid: "{{ portal_pair_hub.expected_cluster_uuid | lower }}"
+# A decommission first reaches the spoke after it has made the hub's portal read-only, so a side the modules could not
+# connect to is refused here, in the plugin's words, before either side is read or changed.
+- name: Require an address for each side
+  ansible.builtin.assert:
+    that: portal_pair_without_address == []
+    fail_msg: "{{ portal_pair_without_address | first | default('') }} has no qumulo_api_host, so qumulo.cluster cannot connect to it"
+    quiet: true
+  vars:
+    portal_pair_without_address: >-
+      {%- set found = namespace(names=[]) -%}
+      {%- for name in [portal_pair_spoke, portal_pair_hub] -%}
+        {%- set address = qumulo_api_host | default('', true) if name == inventory_hostname
+                          else hostvars[name].qumulo_api_host | default('', true) -%}
+        {%- if address == '' -%}{%- set found.names = found.names + [name] -%}{%- endif -%}
+      {%- endfor -%}
+      {{ found.names }}
 
 - name: Pair or decommission
   ansible.builtin.include_tasks:

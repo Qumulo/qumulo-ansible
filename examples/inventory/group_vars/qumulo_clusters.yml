@@ -9,10 +9,9 @@
 ansible_connection: local
 ansible_python_interpreter: "{{ ansible_playbook_python }}"
 
-# The connection. The collection's playbooks pass these to every module through
-# module_defaults for group/qumulo.cluster.qumulo; a playbook of your own copies
-# that header from playbooks/baseline.yml. You set them; nothing on the cluster
-# owns them.
+# The connection. A task that names no cluster takes these from its play host,
+# so a play needs no module_defaults header to pass them to the modules. You set
+# them; nothing on the cluster owns them.
 qumulo_api_port: 8000
 qumulo_api_username: admin
 # Each host holds its own encrypted password in host_vars; set exactly one of
@@ -60,14 +59,16 @@ qumulo_monitoring:
 # registration mints its own single-use join key (G-NEXUS-KEY). The license
 # step never uses it: the collection neither creates nor reads licenses in
 # Nexus, where a customer organization's users cannot see them (G-LICENSE).
-# Encrypted inline, the other way to keep a secret.
-# qumulo_nexus_api_token: !vault |
+# Its encrypted text goes in vault_qumulo_nexus_api_token, which
+# qumulo_nexus_api_token refers to.
+# vault_qumulo_nexus_api_token: !vault |
 #   $ANSIBLE_VAULT;1.1;AES256
 #   65653662316566383065666266616232633139373337656439626564396139333233376437303433
 #   6531613332633530663263383434356362323933346536620a393665306433383532616661616130
 #   35643339336539363162653633613630616638306231303435386333623338313364393665616136
 #   3138346635616661300a646439633261336365343636303339386633633233396466333665643537
 #   30303565323863653133313233656233373337396433356133356530613338313733
+# qumulo_nexus_api_token: "{{ vault_qumulo_nexus_api_token }}"
 
 # Upgrades: ansible-playbook qumulo.cluster.upgrade, which
 # docs/how-to/upgrade.md describes. Uncomment these to bring every cluster to
@@ -81,9 +82,9 @@ qumulo_monitoring:
 #   - https://mirror.example.com/qumulo/cloud_qumulo_core_7.10.0.3.qimg
 #   - https://mirror.example.com/qumulo/qumulo_core_7.10.3.qimg
 #   - https://mirror.example.com/qumulo/cloud_qumulo_core_7.10.3.qimg
-# A platform upgrade reboots the hosts in groups, rolling, or all at once.
-# qumulo_upgrade_reboot_set_size is best left unset, so Qumulo Core sizes the
-# groups.
+# A platform upgrade reboots the hosts in groups, rolling, or all at once. A
+# rolling group is Qumulo Core's own size: the current node fault tolerance
+# minus one, at least one.
 # qumulo_upgrade_reboot: rolling
 # A hop's commits begin only inside a window; its prepares run whenever the
 # playbook runs.

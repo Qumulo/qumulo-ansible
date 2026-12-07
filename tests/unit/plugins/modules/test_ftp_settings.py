@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from urllib.error import URLError
+
 import pytest
 from ansible_collections.qumulo.cluster.plugins.modules import ftp_settings
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
@@ -23,6 +25,7 @@ STORED = {
 }
 OPTIONS = {**STORED, "anonymous_user": ""}
 USERS = "/v1/users/"
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
 LOCAL_USERS = [{"id": "500", "name": "admin"}, {"id": "501", "name": "guest"}, {"id": "1000", "name": "ftp-guest"}]
 
 
@@ -108,6 +111,54 @@ def test_a_read_back_that_differs_fails_with_expected_and_observed(fake_api, run
     assert result["changed"] is True
     assert result["expected"] == {"chroot_users": True}
     assert result["observed"] == {"chroot_users": False}
+
+
+def test_a_failed_read_back_after_a_412_left_nothing_to_write_reports_no_change(fake_api, run_module):
+    """Another client set chroot_users between the read and the PATCH, so the retry sends nothing."""
+    raced = {**STORED, "chroot_users": True}
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=STORED, etag='"f1"')
+    fake.expect("PATCH", SETTINGS, body={"chroot_users": True}, if_match='"f1"', status=412, response={"error_class": "db_revision_mismatch_error"})
+    fake.expect("GET", SETTINGS, response=raced, etag='"f2"')
+    fake.expect("GET", SETTINGS, status=403, response={"error_class": "permission_denied_error", "description": "denied"})
+
+    result = run(run_module, chroot_users=True)
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert "maybe_applied" not in result
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_does_not_put_back_a_deleted_anonymous_user_another_client_replaced(fake_api, run_module):
+    """The task leaves anonymous_user unset; the retry must not send the empty name it read before the 412."""
+    deleted = {**STORED, "anonymous_user": guest("")}
+    raced = {**STORED, "anonymous_user": guest("ftp-guest")}
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=deleted, etag='"f1"')
+    fake.expect("PATCH", SETTINGS, body={"enabled": True}, if_match='"f1"', status=412, response={"error_class": "db_revision_mismatch_error"})
+    fake.expect("GET", SETTINGS, response=raced, etag='"f2"')
+    fake.expect("PATCH", SETTINGS, body={"enabled": True}, if_match='"f2"', response={"enabled": True})
+    fake.expect("GET", SETTINGS, response={**raced, "enabled": True}, etag='"f3"')
+
+    result = run(run_module, enabled=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["ftp_settings"]["anonymous_user"] == "local:ftp-guest"
+
+
+def test_a_lost_write_is_reconciled_when_another_client_changed_an_undeclared_field(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=STORED, etag='"f1"')
+    fake.expect("PATCH", SETTINGS, body={"chroot_users": True}, if_match='"f1"', raises=LOST)
+    fake.expect("GET", SETTINGS, response={**STORED, "chroot_users": True, "greeting": "Hello.\n"}, etag='"f3"')
+
+    result = run(run_module, chroot_users=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (True, ["write reconciled after a lost connection"])
+    assert result["ftp_settings"]["greeting"] == "Hello.\n"
+    assert len(writes(fake)) == 1
 
 
 # The greeting (G-FTP-GREETING)
@@ -266,9 +317,11 @@ def test_anything_but_a_local_user_fails_before_any_request_with_one_message(fak
 
 
 def test_a_user_the_cluster_lacks_fails_naming_it_and_local_user(fake_api, run_module):
+    """The PATCH's 404 names the user, not the settings: the read after it finds the settings, so the 404 stands."""
     fake = fake_api()
     fake.expect("GET", SETTINGS, response=STORED, etag='"f1"')
     fake.expect("PATCH", SETTINGS, status=404, response={"error_class": "auth_identity_not_found_error", "description": "nobody"})
+    fake.expect("GET", SETTINGS, response=STORED, etag='"f1"')
 
     result = run(run_module, anonymous_user="local:nobody")
 

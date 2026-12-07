@@ -96,9 +96,10 @@ attributes:
   idempotent:
     support: full
 notes:
-  - "API: GET /v1/file-system/security/keys/{name}; POST /v1/file-system/security/keys/; GET, PATCH and DELETE
-    /v1/file-system/security/keys/{id}; GET /v1/file-system/security/keys/{id}/usages; GET
-    /v1/file-system/security/keys/{id}/key-replacement-challenge and POST /v1/file-system/security/keys/{id}/replace."
+  - "API: GET /v1/file-system/security/keys/{name}; POST /v1/file-system/security/keys/; GET, PATCH (If-Match) and
+    DELETE /v1/file-system/security/keys/{id}; GET /v1/file-system/security/keys/{id}/usages; GET
+    /v1/file-system/security/keys/{id}/key-replacement-challenge and POST (If-Match)
+    /v1/file-system/security/keys/{id}/replace."
   - With O(private_key) or O(old_private_key) the controller needs the C(openssl) command; the module fails before any
     request without it.
   - The cluster refuses to delete a key that a snapshot, a snapshot policy or a replication target uses, so the module
@@ -109,8 +110,12 @@ notes:
     twice.
   - A replacement together with a change of O(comment) or O(enabled), and a new key with O(enabled=false), are each two
     writes, since the create takes no disabled field. If the connection is lost after the first write and
-    reading the key back shows it took, the module adds a note to RV(notes) and sends the second write. If the second
-    write fails, the task fails with C(changed) true, since the first took.
+    reading the key back shows it took, the module adds the note C(write reconciled after a lost connection) to
+    RV(notes), once, and sends the second write. If the second write fails, the task fails with C(changed) true, since
+    the first took. If that read fails, or shows the first write did not take, the task fails with RV(maybe_applied)
+    true and a message that ends with C(not sent after the lost write), the second write and C(run the task again). The
+    second write is named C(set enabled) after a create, and C(set comment), C(set enabled) or both after a replace.
+    C(docs/reference/troubleshooting.md) says what to do.
 seealso:
   - module: qumulo.cluster.snapshot_lock
     description: Locks a snapshot with a key from the key store, and unlocks it with the private key.
@@ -119,8 +124,9 @@ seealso:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # Keep private keys in an ansible-vault, unencrypted inside it; the module refuses a key with a passphrase of its own.
 - name: Register the legal-hold key, signing its name with the private key
   # The module derives the public key from the private one. A second run changes nothing.
@@ -226,13 +232,17 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the task wrote, for the options that did not converge.
-  returned: on a failure when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  description: >-
+    The values the read-back had to show, for the options that did not converge. After a create they include every
+    option the create set, which can include defaults the task left unset.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {enabled: false}
 observed:
   description: What the cluster read back for the keys of RV(expected).
-  returned: on a failure when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {enabled: true}
 """

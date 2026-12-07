@@ -142,29 +142,23 @@ notes:
 
 EXAMPLES = r"""
 # The qumulo.cluster.replication_failover role does these reads and calls before every step. Use the module directly
-# to read what a failover would do without the role. The role goes on without the source only when its read gave up or
-# ended in a 502, 503 or 504; this recipe treats every failure of the read as the source not answering.
-- name: Record how to connect to edge01 and dr01
-  # The reads below take their connections from cluster_baseline_connections, which this include records first.
-  ansible.builtin.include_role:
-    name: qumulo.cluster.cluster_baseline
-    tasks_from: connections.yml
-  vars:
-    cluster_baseline_connection_hosts: [edge01, dr01]
-
+# to read what a failover would do without the role. As the role does, this recipe goes on without the source only
+# when its read gave up or ended in a 502, 503 or 504; any other failure stops it, a read the connection plugin refused
+# among them, since that read never reached edge01.
 - name: Read the source's relationships, which may not answer
+  # cluster names an inventory host: the read takes its connection from that host's qumulo_* variables.
   qumulo.cluster.replication_info:
+    cluster: edge01
     gather_subset: [source, target]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['edge01'] }}"
   register: edge01_replication
-  failed_when: false
+  failed_when: >-
+    edge01_replication.replication is not defined
+    and not (edge01_replication.cluster_unanswered | default(false) or edge01_replication.status | default(0) in [502, 503, 504])
 
 - name: Read the target's relationships
   qumulo.cluster.replication_info:
+    cluster: dr01
     gather_subset: [source, target]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['dr01'] }}"
   register: dr01_replication
 
 - name: Plan the failover of edge01's projects to dr01
@@ -187,28 +181,24 @@ EXAMPLES = r"""
 
 - name: Read edge01's tenants
   qumulo.cluster.tenant_info:
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['edge01'] }}"
+    cluster: edge01
   register: edge01_tenants
 
 - name: Read edge01's network document
   qumulo.cluster.network_info:
+    cluster: edge01
     gather_subset: [document]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['edge01'] }}"
   register: edge01_networks
 
 - name: Read dr01's tenants
   qumulo.cluster.tenant_info:
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['dr01'] }}"
+    cluster: dr01
   register: dr01_tenants
 
 - name: Read dr01's network document
   qumulo.cluster.network_info:
+    cluster: dr01
     gather_subset: [document]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['dr01'] }}"
   register: dr01_networks
 
 - name: Plan the failback of edge01's projects with both addresses and both clusters' tenants

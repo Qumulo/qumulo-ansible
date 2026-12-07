@@ -16,6 +16,7 @@ import pytest
 from ansible_collections.qumulo.cluster.plugins.module_utils import continuity, network, tenancy
 from ansible_collections.qumulo.cluster.plugins.module_utils import tenancy_plan as planning
 from ansible_collections.qumulo.cluster.plugins.modules import network_config, tenancy_plan
+from ansible_collections.qumulo.cluster.plugins.modules import tenant as tenant_module
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures_tenancy import CORP as CAPTURED_CORP
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures_tenancy import FINANCE as CAPTURED_FINANCE
@@ -152,6 +153,20 @@ def test_the_cluster_s_one_tenant_declared_as_it_is_changes_nothing_and_refuses_
 
     assert result["changed"] is False
     assert refusals(result) == []
+
+
+def test_a_second_run_in_one_process_plans_as_the_first(run_module):
+    """An in-process runner reuses the module's argument spec, so a run must leave its defaults as it found them."""
+    first = passed(plan(run_module, tenants=[entry("Default")]))
+
+    assert passed(plan(run_module, tenants=[entry("Default")])) == first
+
+
+def test_factory_defaults_given_as_null_plans_as_when_unset(run_module):
+    """A caller may pass factory_defaults as null."""
+    unset = passed(plan(run_module, tenants=[entry("Default")]))
+
+    assert passed(plan(run_module, tenants=[entry("Default")], factory_defaults=None)) == unset
 
 
 # T1451a: the inventory rules (spec 014, FR-026), judged against the names after the declared renames.
@@ -2162,13 +2177,13 @@ def test_a_write_leaving_one_tenant_never_looks_up_the_management_network(run_mo
 EMPTY_HOSTED = doc(managed=False)  # a fresh host-managed cluster: no managed interfaces and no frontend network
 MESSAGE_2 = (
     "This run removes network {}, which carries this play's connection. List it under the networks of a tenant in "
-    "qumulo_tenants that is not state: absent, or set qumulo_allow_management_disruption: true and qumulo_api_host_after "
-    "to the address the play uses after the run."
+    "qumulo_tenants that is not state: absent, or pass -e qumulo_allow_management_disruption=true on a run limited to this "
+    "cluster and set qumulo_api_host_after to the address the play uses after the run."
 )
 DROPPED = (
     "Step 3's network document would drop {}, the address this play connects to, which would cut this play off from the "
-    "cluster. Set qumulo_allow_management_disruption: true, and set qumulo_api_host_after to the address the play "
-    "connects to after step 3."
+    "cluster. Pass -e qumulo_allow_management_disruption=true on a run limited to this cluster, and set "
+    "qumulo_api_host_after to the address the play connects to after step 3."
 )
 HOSTED_TWO = doc(host(1, "Default", ["192.0.2.21-24"], tenant=1), host(2, "finance", ["198.51.100.21-24"], tenant=2), managed=False, tenants=(DEFAULT, FINANCE))
 HOST2 = net(2, "finance", floating=["198.51.100.21-24"], type="HOST")
@@ -2534,7 +2549,7 @@ def test_the_address_check_of_step_3_runs_at_step_2(run_module, options, expecte
     result = verbose_plan(run_module, **{"tenants": [entry("Default", networks=[moved])], **options})
 
     assert refusals(result) == expected
-    assert result["verdicts"] == ([] if options.get("allow_management_disruption") else [verdict("3", "this network change", None, None)])
+    assert verdicts(result) == ([] if options.get("allow_management_disruption") else [verdict("3", "this network change", None, None)])
 
 
 REST_OFF_REFUSED = (
@@ -3027,6 +3042,23 @@ def test_replay_judges_the_inventory_as_plan_does_on_a_newly_formed_edge(run_mod
         }
 
 
+def test_replay_binds_a_backend_bond_network_listed_with_no_tenant_to_none_and_keeps_it_while_tenant_1_is_absent():
+    """Step 2's planned document gives a network on the inventory's backend bond no tenant (planned_document), so with
+    tenant 1 declared absent it holds none of it and the run keeps it (issue #354)."""
+    bond = {"interface_name": "bond1", "bonding_mode": "IEEE_8023AD", "mtu": 9000, "networks": [5]}
+
+    modeled = planning.replay(
+        [entry("Default", state="absent"), entry("eng", networks=[{"id": 2, "name": "eng-net", "type": "DHCP"}])],
+        [],
+        [],
+        {"smb_files_share": "absent", "nfs_root_export": "absent"},
+        {"frontend_networks": [{"id": 5, "name": "backend", "type": "DHCP"}], "managed_interfaces": {"backend_bond_config": bond}},
+    )
+
+    assert [refusal.message for refusal in modeled.findings.refusals] == []
+    assert modeled.bindings == {2: "eng", 5: None}
+
+
 def test_names_after_renames_reads_a_rename_to_do_and_leaves_one_done():
     held = [tenant(1, "Default"), tenant(2, "engineering"), tenant(3, "ops"), tenant(4, "operations")]
     tenants = [entry("eng", previous_name="engineering"), entry("ops", previous_name="operations")]
@@ -3213,3 +3245,1043 @@ def test_the_baseline_after_a_pass_of_tenant_1_s_network_refuses_a_management_ne
     result = plan(run_module, tenants=tenants, cluster=reads(held, document=document, status=read, **FACTORY_HELD), management_network=[1])
 
     assert any("network 1" in message and "not on the cluster" in message for message in refusals(result)), refusals(result)
+
+
+# Issue #591: where qumulo_api_host_after is set and step 3 writes a change, network_config moves the play there, so step
+# 2 judges step 3, 3b and 20a on that address, with the flag off as with it on in a rebuild's preflight. Network 2 gains
+# floating addresses, so step 3 writes a change, and ON_FINANCE is a node address of it.
+WIDER2 = {**INV2, "floating_ip_ranges": ["198.51.100.21-29"]}
+ON_FINANCE = "198.51.100.11"
+# Review of #591 (R615-5): a run that passes this way can leave qumulo_api_host's network without REST.
+MOVED_TO = (
+    " From step 3 on this play connects to qumulo_api_host_after, {}, so the write is judged on that address. Setting "
+    "qumulo_api_host_after to an address on a network that keeps this play's connection clears it too; where the run then "
+    "leaves qumulo_api_host's network without REST, set qumulo_api_host to that address in the inventory before the next run."
+)
+FINANCE_REST_OFF_REFUSED = (
+    "Setting rest_api_enabled: false on tenant finance would leave network 2 (finance) in tenant finance with "
+    "rest_api_enabled off, and this play would lose its connection. Set rest_api_enabled: true on finance, or list 2 "
+    "(finance) under a tenant that has rest_api_enabled: true."
+)
+
+
+def test_with_api_host_after_set_and_no_flag_3b_is_judged_on_the_address_step_3_moves_the_play_to(run_module):
+    """The play reaches the cluster on network 1, and step 3 moves it to network 2, whose tenant 3b leaves with REST off."""
+    result = verbose_plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", rest_api_enabled=False, networks=[WIDER2])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO),
+        api_host_after=ON_FINANCE,
+    )
+
+    assert refusals(result) == [FINANCE_REST_OFF_REFUSED + MOVED_TO.format(ON_FINANCE)]
+    assert [(item["step"], item["management_network"], item["moved"]) for item in result["verdicts"]] == [("3", [2], True), ("3b", [2], True)]
+    assert result["network"]["management_network"] == [2]
+    assert result["step_3b"][0]["management_network"] == [2]
+
+
+def test_a_step_3_that_writes_no_change_leaves_the_writes_after_it_on_api_host(run_module):
+    """network_config moves the play only where the document differs, so 3b stays on network 1."""
+    result = passed(
+        verbose_plan(
+            run_module,
+            tenants=[entry("Default", networks=[INV1]), entry("finance", rest_api_enabled=False, networks=[INV2])],
+            cluster=reads(DEFAULT, FINANCE, document=TWO),
+            api_host_after=ON_FINANCE,
+        )
+    )
+
+    assert [(item["step"], item["management_network"]) for item in result["verdicts"]] == [("3b", [1])]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(
+            {
+                "tenants": [entry("Default", rest_api_enabled=False, networks=[INV1]), entry("finance", networks=[WIDER2])],
+                "cluster": reads(DEFAULT, FINANCE, document=TWO),
+            },
+            id="3b turns REST off on the tenant of api_host's network",
+        ),
+        pytest.param(
+            {
+                "tenants": [entry("Default", networks=[]), entry("hr", rest_api_enabled=False, networks=[INV1]), entry("finance", networks=[WIDER2])],
+                "cluster": reads(DEFAULT, FINANCE, document=TWO),
+            },
+            id="step 3 moves api_host's network to a tenant with REST off",
+        ),
+        pytest.param(
+            {
+                "tenants": [entry("Default", networks=[INV1]), entry("finance", networks=[WIDER2])],
+                "cluster": reads(DEFAULT, FINANCE, document=TWO, status=NAT_STATUS),
+                "api_host": NAT,
+            },
+            id="api_host behind NAT with no management network",
+        ),
+    ],
+)
+def test_writes_from_step_3_on_that_keep_api_host_after_s_connection_pass(run_module, options):
+    """What step 2 refused on qumulo_api_host it now judges on qumulo_api_host_after, where the play is from step 3 on."""
+    result = passed(verbose_plan(run_module, api_host_after=ON_FINANCE, **options))
+
+    assert all(item["management_network"] == [2] for item in result["verdicts"] if item["step"] != "3a")
+
+
+UNPLACED_FIX = (
+    "Set qumulo_api_host_after to an address in the ranges of a network that keeps this play's connection after step 3, "
+    "or leave it unset where step 3 keeps qumulo_api_host."
+)
+# Review of #591 (R615-2): with the status unavailable an address in a HOST network's ranges is not placed either.
+STATUS_FIX = (
+    "Only the ranges of a network that is not HOST place an address without the network status, so on host-managed "
+    "networking leave qumulo_api_host_after unset where step 3 keeps qumulo_api_host, or run again once the network "
+    "status reads."
+)
+AFTER_UNPLACED = (
+    "From step 3 on this play connects to qumulo_api_host_after, {after}, but {why}, so step 2 cannot judge step 3 or the "
+    "writes after it. {fix} Where the move is known to be safe, as for an address behind NAT or a load balancer, or one "
+    "on host-managed networking with the network status unavailable, only -e qumulo_allow_management_disruption=true on a "
+    "run limited to this cluster lets the run through with qumulo_api_host_after set, and it skips the continuity rule for "
+    "every write of the run."
+)
+UNAVAILABLE_WHY = "the cluster's network status, which placing {0} ({0}) on a network needs, is unavailable: " + STATUS_UNAVAILABLE
+HOSTED_WIDER2 = [entry("Default", networks=[HOST1]), entry("finance", networks=[{**HOST2, "floating_ip_ranges": ["198.51.100.21-29"]}])]
+FINANCE3 = net(3, "finance3", floating=["198.51.100.31-34"], type="HOST")
+SPARE = doc(NET1, NET2, static(3, "spare", ["192.0.2.31-34"]), vlans=[vlan(20, 2, mtu=1500)], bond=(1, 3), tenants=(DEFAULT, FINANCE))
+SPARE_LISTED = {
+    "tenants": [entry("Default", networks=[INV1]), entry("finance", networks=[WIDER2])],
+    "network": {"frontend_networks": [net(3, "spare", ["192.0.2.31-34"])]},
+}
+
+# Each address step 2 cannot judge from step 3 on, though qumulo_management_network places qumulo_api_host: (options,
+# api_host_after, the refusal).
+CANNOT_JUDGE = {
+    "an address behind NAT": (
+        {
+            "tenants": [entry("Default", networks=[INV1]), entry("finance", networks=[WIDER2])],
+            "cluster": reads(DEFAULT, FINANCE, document=TWO, status=NAT_STATUS),
+        },
+        "203.0.113.9",
+        AFTER_UNPLACED.format(
+            after="203.0.113.9",
+            why="no network of the document step 3 leaves carries 203.0.113.9 (203.0.113.9), by its ranges or by the network status",
+            fix=UNPLACED_FIX,
+        ),
+    ),
+    "a name that resolves to no address": (
+        {"tenants": [entry("Default", networks=[INV1]), entry("finance", networks=[WIDER2])], "cluster": reads(DEFAULT, FINANCE, document=TWO)},
+        "nowhere.example.com",
+        # Issue #640: the refusal of an address that resolves to none stands for this one, whose flag would not help.
+        (
+            "From step 3 on this play connects to qumulo_api_host_after, nowhere.example.com, which resolves to no address on "
+            "the controller, so the play could not reach the cluster once step 3 has written its document. Set "
+            "qumulo_api_host_after to a name that resolves or to an IP address, or leave it unset where step 3 keeps qumulo_api_host."
+        ),
+    ),
+    "a host address no range holds, status unavailable": (
+        {"tenants": HOSTED_WIDER2, "cluster": reads(DEFAULT, FINANCE, document=HOSTED_TWO, unavailable=STATUS_UNAVAILABLE)},
+        "192.0.2.15",
+        AFTER_UNPLACED.format(after="192.0.2.15", why=UNAVAILABLE_WHY.format("192.0.2.15"), fix=STATUS_FIX),
+    ),
+    "a floating address, status unavailable": (
+        {"tenants": HOSTED_WIDER2, "cluster": reads(DEFAULT, FINANCE, document=HOSTED_TWO, unavailable=STATUS_UNAVAILABLE)},
+        "198.51.100.22",
+        AFTER_UNPLACED.format(after="198.51.100.22", why=UNAVAILABLE_WHY.format("198.51.100.22"), fix=STATUS_FIX),
+    ),
+    "a HOST network step 3 adds": (
+        {
+            "tenants": [entry("Default", networks=[HOST1]), entry("finance", networks=[HOST2, FINANCE3])],
+            "cluster": reads(DEFAULT, FINANCE, document=HOSTED_TWO, status=HOSTED_STATUS),
+        },
+        "198.51.100.31",
+        # Issue #640: step 3's refusal of an address only a HOST network it adds holds stands for this one, whose flag
+        # would not help.
+        (
+            "From step 3 on this play connects to qumulo_api_host_after, 198.51.100.31, but 198.51.100.31 is on HOST network 3 "
+            "(finance3), which is not on the cluster yet and so cannot carry this play's connection. Set qumulo_api_host_after "
+            "to an address that document keeps on a network the cluster already has, or leave it unset where step 3 keeps "
+            "qumulo_api_host."
+        ),
+    ),
+    "a network step 3 removes": (
+        {"tenants": [entry("Default", networks=[INV1]), entry("finance", networks=[])], "cluster": reads(DEFAULT, FINANCE, document=TWO, status=NAT_STATUS)},
+        ON_FINANCE,
+        # Review of #591 (R615-6): qumulo_api_host_after already holds an address on the removed network, so message 2
+        # drops its flag clause, and the moved sentence gives the address remedy.
+        "This run removes network 2 (finance), which carries this play's connection. List it under the networks of a tenant "
+        "in qumulo_tenants that is not state: absent." + MOVED_TO.format(ON_FINANCE),
+    ),
+    "a network no tenant holds": (
+        {**SPARE_LISTED, "cluster": reads(DEFAULT, FINANCE, document=SPARE)},
+        "192.0.2.31",
+        "Network 3 (spare) carries this play's connection but belongs to no tenant. List it under the networks of its tenant "
+        "in qumulo_tenants." + MOVED_TO.format("192.0.2.31"),
+    ),
+}
+
+
+@pytest.mark.parametrize("row", list(CANNOT_JUDGE))
+def test_an_api_host_after_step_2_cannot_judge_is_refused_naming_it(run_module, monkeypatch, row):
+    """Case 2 of the design for #591: qumulo_management_network names qumulo_api_host's network, so it places nothing
+    from step 3 on, and step 2 refuses where it cannot judge the address the play moves to. Without
+    qumulo_api_host_after each run passes."""
+    options, after, expected = CANNOT_JUDGE[row]
+    resolving(monkeypatch)  # only the name fails to resolve: the other addresses are literal
+    management = None if row in ("a network step 3 removes", "a network no tenant holds") else [1]
+
+    assert not refusals(plan(run_module, management_network=management, **options))
+    result = verbose_plan(run_module, management_network=management, api_host_after=after, **options)
+
+    # Review of #591: where step 3 removes the network, its document also drops the address.
+    assert refusals(result) == [expected, *([AFTER_DROPPED.format(ON_FINANCE)] if row == "a network step 3 removes" else [])]
+    assert f"qumulo_api_host_after, {after}" in expected
+
+
+SINGLE_TENANT = {
+    "STATIC": {"tenants": [entry("Default", networks=[{**INV1, "floating_ip_ranges": ["192.0.2.21-29"]}])], "cluster": reads()},
+    "HOST": {
+        "tenants": [entry("Default", networks=[{**HOST1, "floating_ip_ranges": ["192.0.2.21-29"]}])],
+        "cluster": reads(document=HOSTED, unavailable=STATUS_UNAVAILABLE),
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "after"),
+    [
+        pytest.param("STATIC", "203.0.113.9", id="an address behind NAT"),
+        pytest.param("HOST", "192.0.2.15", id="a host address no range holds, status unavailable"),
+        pytest.param("HOST", "192.0.2.22", id="a floating address, status unavailable"),
+        pytest.param("HOST", "198.51.100.31", id="an address on no network of the cluster"),
+        pytest.param("STATIC", "192.0.2.31", id="an address on a network the cluster lacks"),
+    ],
+)
+def test_with_one_tenant_api_host_after_changes_nothing_step_2_judges(run_module, monkeypatch, kind, after):
+    """With one tenant the rule asks only that tenant, so where the play connects from step 3 on does not matter."""
+    resolving(monkeypatch)
+    options = SINGLE_TENANT[kind]
+
+    result = passed(verbose_plan(run_module, api_host_after=after, **options))
+
+    assert [(item["step"], item["management_network"]) for item in result["verdicts"]] == [("3", None)]
+    assert result["network"].get("management_network") is None
+
+
+def test_the_tenant_module_s_guard_at_3b_judges_the_network_step_2_gives_it_on_api_host_after(fake_api, run_module):
+    """The role's step 3b passes tenant the plan's item on the connection step 3 moved to qumulo_api_host_after, so the
+    module's own guard judges the management network the item names: network 2, which 3b leaves with REST off. A check
+    run, which takes the tenants and bindings from the item too."""
+    planned = verbose_plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", rest_api_enabled=False, networks=[WIDER2])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO),
+        api_host_after=ON_FINANCE,
+    )
+    (item,) = planned["step_3b"]
+    fake = fake_api()
+    fake.expect("GET", "/v1/multitenancy/tenants/", response={"entries": [DEFAULT, FINANCE]})
+    fake.serve("/v3/network", wire(NET1, NET2, vlans=[vlan(20, 2, mtu=1500)]), optional=True)
+    fake.serve("/v1/cluster/protection/status", {"protection_system_type": "PROTECTION_SYSTEM_TYPE_EC"}, optional=True)
+    connection = {"api_host": ON_FINANCE, "api_password": "secret", "expected_cluster_uuid": CLUSTER_ID}
+
+    result = run_module(tenant_module, {**connection, **item}, check_mode=True)
+
+    assert result.get("failed"), result
+    assert result["msg"] == FINANCE_REST_OFF_REFUSED
+
+
+# Review of #591 (H615-1): step 3's document must still hold qumulo_api_host_after, as it must qumulo_api_host, since
+# network_config reads its write back on that address. LIVE shows network 2's node and floating addresses on a device.
+LIVE = status(address(1, "192.0.2.11", ["192.0.2.21"]), address(2, ON_FINANCE, ["198.51.100.21"]))
+RENUMBERED2 = net(2, "finance", ["198.51.100.111-114"], ["198.51.100.21-24"], vlan_id=20, mtu=1500)
+NARROWED2 = net(2, "finance", ["198.51.100.11-14"], ["198.51.100.31-34"], vlan_id=20, mtu=1500)
+AFTER_DROPPED = (
+    "Step 3's network document would drop {}, the address this play connects to from step 3 on, which would cut this "
+    "play off from the cluster at step 3. Set qumulo_api_host_after to an address that document keeps, or leave it "
+    "unset where step 3 keeps qumulo_api_host."
+)
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        pytest.param({}, AFTER_DROPPED.format(ON_FINANCE), id="a renumbered node range"),
+        pytest.param(
+            {"tenants": [entry("Default", networks=[INV1]), entry("finance", networks=[NARROWED2])], "api_host_after": "198.51.100.21"},
+            AFTER_DROPPED.format("198.51.100.21"),
+            id="a narrowed floating range",
+        ),
+        pytest.param(
+            {"api_host_after": "finance.example.com"}, AFTER_DROPPED.format(f"finance.example.com ({ON_FINANCE})"), id="a name of the dropped address"
+        ),
+        pytest.param({"allow_management_disruption": True}, AFTER_DROPPED.format(ON_FINANCE), id="with the flag"),
+        pytest.param(
+            {"tenants": [entry("Default", rest_api_enabled=False, networks=[INV1]), entry("finance", networks=[RENUMBERED2])]},
+            AFTER_DROPPED.format(ON_FINANCE),
+            id="3b turns REST off on the tenant of api_host's network",
+        ),
+        pytest.param(
+            {"cluster": reads(DEFAULT, FINANCE, document=TWO, unavailable=STATUS_UNAVAILABLE)},
+            AFTER_DROPPED.format(ON_FINANCE),
+            id="a renumbered node range, status unavailable",
+        ),
+        pytest.param(
+            {
+                "tenants": [entry("Default", networks=[HOST1]), entry("finance", networks=[{**HOST2, "floating_ip_ranges": ["198.51.100.31-34"]}])],
+                "cluster": reads(DEFAULT, FINANCE, document=HOSTED_TWO, unavailable=STATUS_UNAVAILABLE),
+                "management_network": [1],
+                "api_host_after": "198.51.100.22",
+            },
+            AFTER_DROPPED.format("198.51.100.22"),
+            id="host-managed, a narrowed floating range, status unavailable",
+        ),
+    ],
+)
+def test_a_step_3_that_drops_api_host_after_is_refused(run_module, monkeypatch, options, expected):
+    """network_config moves the play to qumulo_api_host_after and reads its write back there, so a document that drops
+    that address cuts the run at step 3 whatever the flag says, as one that drops qumulo_api_host does. Review of #591:
+    where step 2 also cannot place the address, the refusal stands for the "cannot judge" one, whose remedies of the flag
+    or a status that reads leave the drop."""
+    resolving(monkeypatch, ON_FINANCE)
+    keys = {
+        "tenants": [entry("Default", networks=[INV1]), entry("finance", networks=[RENUMBERED2])],
+        "cluster": reads(DEFAULT, FINANCE, document=TWO, status=LIVE),
+        "api_host_after": ON_FINANCE,
+        **options,
+    }
+
+    result = verbose_plan(run_module, **keys)
+
+    assert refusals(result) == [expected]
+
+
+# Review of #591 (R615-1, R615-7): a qumulo_api_host_after that resolves to qumulo_api_host's own addresses keeps the
+# play on the network qumulo_management_network names, so step 2 judges it as it judges qumulo_api_host.
+@pytest.mark.parametrize(
+    ("tenants", "declared"),
+    [
+        pytest.param([entry("Default", networks=[INV1]), entry("finance", rest_api_enabled=False, networks=[WIDER2])], None, id="no management network"),
+        pytest.param([entry("Default", networks=[INV1]), entry("finance", rest_api_enabled=False, networks=[WIDER2])], [1], id="network 1 declared"),
+        pytest.param(
+            [entry("Default", rest_api_enabled=False, networks=[INV1]), entry("finance", networks=[WIDER2])], [1], id="network 1 declared, 3b cuts it"
+        ),
+    ],
+)
+def test_an_api_host_after_that_is_api_host_s_own_address_is_judged_as_api_host(run_module, tenants, declared):
+    """Behind NAT, step 3 moves the play to the address it is already on: the refusals are those without the move."""
+    options = {"tenants": tenants, "cluster": reads(DEFAULT, FINANCE, document=TWO, status=NAT_STATUS), "api_host": NAT, "management_network": declared}
+
+    result = verbose_plan(run_module, api_host_after=NAT, **options)
+
+    assert refusals(result) == refusals(verbose_plan(run_module, **options))
+    assert [(item["step"], item["management_network"], item["moved"]) for item in result["verdicts"]] == [
+        ("3", declared or [], True),
+        ("3b", declared or [], True),
+    ]
+
+
+def test_a_delete_at_20a_is_judged_on_the_address_step_3_moves_the_play_to(run_module):
+    """Review of #591 (R615-11): step 20a, like 3b, is judged on qumulo_api_host_after, network 2, whose tenant 3b leaves
+    with REST off, and the tenant module's item for the delete names that network."""
+    result = verbose_plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", rest_api_enabled=False, networks=[WIDER2]), entry("hr", state="absent")],
+        cluster=reads(DEFAULT, FINANCE, tenant(3, "hr"), document=TWO),
+        api_host_after=ON_FINANCE,
+    )
+
+    assert refusals(result) == [
+        FINANCE_REST_OFF_REFUSED + MOVED_TO.format(ON_FINANCE),
+        FINANCE_REST_OFF_REFUSED.replace("Setting rest_api_enabled: false on tenant finance", "Deleting tenant hr") + MOVED_TO.format(ON_FINANCE),
+    ]
+    assert [(item["step"], item["management_network"], item["moved"]) for item in result["verdicts"]] == [
+        ("3", [2], True),
+        ("3b", [2], True),
+        ("20a", [2], True),
+    ]
+    assert result["step_20a"][0]["management_network"] == [2]
+
+
+def test_message_2_on_an_api_host_after_that_is_api_host_s_own_address_offers_the_flag(run_module):
+    """Review of #591: the same address is judged as qumulo_api_host, so message 2 keeps its flag clause, whose remedy
+    of another qumulo_api_host_after holds there. Removing the network also drops the address, refused after it."""
+    result = verbose_plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", networks=[])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO, status=NAT_STATUS),
+        api_host=ON_FINANCE,
+        api_host_after=ON_FINANCE,
+    )
+
+    assert refusals(result) == [MESSAGE_2.format("2 (finance)"), SAME_DROPPED.format(ON_FINANCE)]
+
+
+SAME_DROPPED = (
+    "Step 3's network document would drop {0}, the address this play connects to before step 3 and from step 3 on, which "
+    "would cut this play off from the cluster at step 3. Pass -e qumulo_allow_management_disruption=true on a run limited "
+    "to this cluster and set qumulo_api_host_after to an address that document keeps, or keep {0} in that document."
+)
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+def test_a_step_3_that_drops_an_api_host_after_that_is_api_host_s_own_address_is_refused_once(run_module, allow):
+    """Review of #591: qumulo_api_host_after is qumulo_api_host's own address, which step 3's document drops. One refusal
+    gives the one remedy that works, flag or not: dropping qumulo_api_host needs the flag, and the move needs an address
+    the document keeps. Review of #618 (H648-3): with the flag on, it asks only for the address."""
+    result = verbose_plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", networks=[RENUMBERED2])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO, status=LIVE),
+        api_host=ON_FINANCE,
+        api_host_after=ON_FINANCE,
+        allow_management_disruption=allow,
+    )
+
+    assert refusals(result) == [(NAMED_SAME_DROPPED if allow else SAME_DROPPED).format(ON_FINANCE)]
+
+
+# Review of #591: SAME_DROPPED without the flag clause, for a name in qumulo_api_host, and with the flag already on.
+NAMED_SAME_DROPPED = (
+    "Step 3's network document would drop {0}, the address this play connects to before step 3 and from step 3 on, which "
+    "would cut this play off from the cluster at step 3. Set qumulo_api_host_after to an address that document keeps, or "
+    "keep {0} in that document."
+)
+
+
+@pytest.mark.parametrize(
+    ("after", "shown"),
+    [pytest.param("finance.example.com", f"finance.example.com ({ON_FINANCE})", id="the name"), pytest.param(ON_FINANCE, ON_FINANCE, id="its address")],
+)
+def test_a_step_3_that_drops_a_named_api_host_s_address_as_api_host_after_is_refused_without_the_flag(run_module, monkeypatch, after, shown):
+    """Review of #591: step 2 does not check that the document keeps a name in qumulo_api_host, so the flag is not needed
+    for it, and the refusal of the dropped qumulo_api_host_after does not ask for it. Step 3 drops qumulo_api_host's
+    address, so the refusal says so, and does not offer to leave qumulo_api_host_after unset."""
+    resolving(monkeypatch, ON_FINANCE)
+    result = verbose_plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", networks=[RENUMBERED2])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO, status=LIVE),
+        api_host="finance.example.com",
+        api_host_after=after,
+    )
+
+    assert refusals(result) == [NAMED_SAME_DROPPED.format(shown)]
+
+
+# v4_enabled as the nfs_settings module reads it: "false" is off (#585)
+
+
+def test_a_global_v4_enabled_of_false_as_a_string_turns_nfsv4_on_nowhere(run_module):
+    result = plan(
+        run_module,
+        tenants=[entry("Default"), entry("finance")],
+        cluster=reads(DEFAULT, FINANCE, document=TWO, exports=LEDGER),
+        nfs_settings={"v4_enabled": "false"},
+    )
+
+    assert refusals(result) == []
+
+
+def test_a_global_v4_enabled_of_true_as_a_string_turns_nfsv4_on(run_module):
+    result = plan(
+        run_module,
+        tenants=[entry("Default"), entry("finance")],
+        cluster=reads(DEFAULT, FINANCE, document=TWO, exports=LEDGER),
+        nfs_settings={"v4_enabled": "yes"},
+    )
+
+    assert refusals(result) == [global_enable("finance", "/ledger", "/ledger/2026")]
+
+
+def test_a_tenant_s_v4_enabled_of_false_as_a_string_keeps_nfsv4_off_for_it(run_module):
+    """NFSv4.1 is on globally, and finance's override keeps it off; the entry keeps it off too."""
+    result = plan(
+        run_module,
+        tenants=[entry("Default"), entry("finance", nfs_settings={"v4_enabled": "false"})],
+        cluster=reads(DEFAULT, FINANCE, document=TWO, exports=LEDGER, overrides=V4_OFF, nfs={"v4_enabled": True}),
+    )
+
+    assert refusals(result) == []
+
+
+@pytest.mark.parametrize(
+    ("global_settings", "finance_settings", "place"),
+    [
+        ({"v4_enabled": "maybe"}, None, "qumulo_nfs_settings sets v4_enabled"),
+        (None, {"v4_enabled": "sometimes"}, "qumulo_tenants[1] (finance) sets nfs_settings.v4_enabled"),
+    ],
+    ids=["global", "a tenant's"],
+)
+def test_a_v4_enabled_the_nfs_settings_module_refuses_is_refused_at_step_2(run_module, global_settings, finance_settings, place):
+    """Step 19's nfs_settings module would refuse it after the steps before it have written."""
+    finance = entry("finance", **({"nfs_settings": finance_settings} if finance_settings else {}))
+    result = plan(
+        run_module,
+        tenants=[entry("Default"), finance],
+        cluster=reads(DEFAULT, FINANCE, document=TWO, exports=LEDGER),
+        **({"nfs_settings": global_settings} if global_settings else {}),
+    )
+
+    assert [message.split(", which the nfs_settings module refuses: ")[0] for message in refusals(result)] == [place]
+
+
+# Issue #639: a name in qumulo_api_host is checked against step 3's document as an IP address is, by the addresses it
+# resolves to on the controller. With qumulo_api_host_after set, step 3 moves the play there, so the name's drop does not
+# cut it off and only qumulo_api_host_after is checked.
+NAMED = "cluster.example.com"
+NAME_DROPPED = (
+    "Step 3's network document would drop {0}, the address this play connects to, which would cut this play off from the "
+    "cluster at step 3. Set qumulo_api_host_after to an address that document keeps, or keep {0} in that document."
+)
+# Review of #639 (W648-2): where the name keeps another address, the client tries that one too, so the play may get
+# through after a wait on the dropped one; the refusal says so and names the address kept.
+NAME_PARTLY_DROPPED = (
+    "Step 3's network document would drop {0} ({1}) and keep {2}; the play, which stays on {0}, may try {1} first on every "
+    "request from step 3 on and wait out request_timeout there, or reach whatever answers on it. Set "
+    "qumulo_api_host_after to {2}, or keep {0} ({1}) in that document."
+)
+NARROWED1 = net(1, "Default", ["192.0.2.11-14"], ["192.0.2.23-24"])
+NAME_CASES = {
+    "a renumbered node range": ({"tenants": [entry("Default", networks=[MOVED1])]}, (API_HOST,), [], NAME_DROPPED.format(f"{NAMED} ({API_HOST})")),
+    "a narrowed floating range": ({"tenants": [entry("Default", networks=[NARROWED1])]}, ("192.0.2.21",), [], NAME_DROPPED.format(f"{NAMED} (192.0.2.21)")),
+    "a removed network": (
+        {"tenants": [entry("Default", networks=[INV1]), entry("finance", networks=[])], "cluster": reads(DEFAULT, FINANCE, document=TWO, status=NAT_STATUS)},
+        (ON_FINANCE,),
+        [MESSAGE_2.format("2 (finance)")],
+        NAME_DROPPED.format(f"{NAMED} ({ON_FINANCE})"),
+    ),
+    "a name with two addresses, one dropped": (
+        {"tenants": [entry("Default", networks=[MOVED1])]},
+        (API_HOST, "192.0.2.41"),
+        [],
+        NAME_PARTLY_DROPPED.format(NAMED, API_HOST, "192.0.2.41"),
+    ),
+    # Second look (R2-2): an address no range of step 3's document holds is not one it keeps, so it is not offered.
+    "a name with a dropped address and one behind NAT": (
+        {"tenants": [entry("Default", networks=[MOVED1])]},
+        (API_HOST, NAT),
+        [],
+        NAME_DROPPED.format(f"{NAMED} ({API_HOST})"),
+    ),
+    "a name with a dropped address and a host address of the HOST network step 3 removes": (
+        {"tenants": [entry("Default", networks=[HOST3])], "cluster": reads(document=HOSTED)},
+        (API_HOST, "192.0.2.21"),
+        [],
+        # Review of #640: every network step 3's document keeps is a HOST network it adds, so no address it keeps
+        # carries the play.
+        NAME_DROPPED.format(f"{NAMED} (192.0.2.21)").replace("Set qumulo_api_host_after to an address that document keeps, or keep", "Keep"),
+    ),
+}
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+@pytest.mark.parametrize("case", list(NAME_CASES))
+def test_a_step_3_that_drops_a_named_api_host_s_address_is_refused(run_module, monkeypatch, case, allow):
+    """With qumulo_api_host_after unset the play stays on the name after step 3, so a document that drops every address it
+    resolves to cuts the play off, flag or not. As for qumulo_api_host_after, the drop of any one of its addresses is
+    refused, and where another is kept the refusal says the play may stall on the dropped one rather than that it is cut
+    off. With the flag off, message 2 comes first where step 3 removes the network."""
+    options, addresses, before, expected = NAME_CASES[case]
+    resolving(monkeypatch, *addresses)
+
+    result = plan(run_module, api_host=NAMED, allow_management_disruption=allow, **options)
+
+    assert refusals(result) == [*([] if allow else before), expected]
+
+
+@pytest.mark.parametrize(
+    ("options", "addresses"),
+    [
+        pytest.param({"api_host_after": "192.0.2.31"}, (API_HOST,), id="qumulo_api_host_after an address the document keeps"),
+        pytest.param({"api_host_after": "192.0.2.41"}, (API_HOST, "192.0.2.41"), id="qumulo_api_host_after the name's address the document keeps"),
+        pytest.param({"tenants": [entry("Default", networks=[{**MOVED1, "ip_ranges": ["192.0.2.11-14"]}])]}, (API_HOST,), id="the address kept"),
+        pytest.param({}, (NAT,), id="a name behind NAT"),
+        pytest.param({}, (), id="a name that resolves to no address"),
+    ],
+)
+def test_a_named_api_host_passes_where_step_3_keeps_the_play_s_connection(run_module, monkeypatch, options, addresses):
+    """The refusal's two remedies, followed, pass with the flag off, and a name whose addresses no range holds stays
+    unjudged."""
+    resolving(monkeypatch, *addresses)
+
+    passed(plan(run_module, api_host=NAMED, **{"tenants": [entry("Default", networks=[MOVED1])], **options}))
+
+
+# Issue #640: a qumulo_api_host_after that no range holds but the network status places, here a host address on HOST
+# network 1, is cut off by a step 3 that removes that network, as one its document drops is. Review of #640 (H648-1): the
+# refusal offers only the remedies that keep the play's connection. The status places a host address only on the
+# document's one HOST network, so where step 3 removes it every network its document keeps is new and on no device yet:
+# keeping the network is the one remedy. Leaving qumulo_api_host_after unset is offered only where step 3 keeps
+# qumulo_api_host, which the same status tells.
+ON_HOST = "192.0.2.12"
+HOSTS_STATUS = status(address(1, assigned_by="HOST"), host_addresses=[API_HOST, ON_HOST])
+HOST3 = net(3, "Default3", floating=["192.0.2.31-34"], type="HOST")
+REMOVED_UNDER = (
+    "Step 3's network document would remove network 1 (Default), on which the network status shows {0}, the address this "
+    "play connects to {1}, which would cut this play off from the cluster at step 3. {2}"
+)
+FROM_STEP_3 = "from step 3 on"
+BEFORE_AND_FROM_STEP_3 = "before step 3 and from step 3 on"
+KEEP_IT = "Keep network 1 (Default) in that document."
+ANOTHER_OR_KEEP_IT = "Set qumulo_api_host_after to an address that document keeps, or keep network 1 (Default) in that document."
+ANOTHER_UNSET_OR_KEEP_IT = (
+    "Set qumulo_api_host_after to an address that document keeps, or leave it unset where step 3 keeps qumulo_api_host, or "
+    "keep network 1 (Default) in that document."
+)
+# Issue #640: where step 3 also removes the network of an IP address in qumulo_api_host, with the flag off.
+FLAG_ANOTHER_OR_KEEP_IT = (
+    "Pass -e qumulo_allow_management_disruption=true on a run limited to this cluster and set qumulo_api_host_after to an "
+    "address that document keeps, or keep network 1 (Default) in that document."
+)
+MESSAGE_2_MOVED = (
+    "This run removes network 1 (Default), which carries this play's connection. List it under the networks of a tenant "
+    "in qumulo_tenants that is not state: absent."
+)
+HOSTED_FOR_TWO = reads(DEFAULT, tenant(2, "finance"), document=HOSTED, status=HOSTS_STATUS)
+# A DHCP network 1, whose node addresses only the status places, beside finance's STATIC network 2, which step 3 keeps.
+DHCP_TWO = doc(dhcp(1, "Default", tenant=1), NET2, vlans=[vlan(20, 2, mtu=1500)], tenants=(DEFAULT, FINANCE))
+DHCP_STATUS = status(address(1, API_HOST, assigned_by="DHCP"), address(1, ON_HOST, assigned_by="DHCP"), address(2, ON_FINANCE, ["198.51.100.21"]))
+DHCP1 = net(1, "Default", type="DHCP")
+STATIC3 = net(3, "Default3", ["192.0.2.31-34"], ["192.0.2.41-44"])
+DHCP_REMOVED = {
+    "tenants": [entry("Default", networks=[STATIC3]), entry("finance", networks=[INV2])],
+    "cluster": reads(DEFAULT, FINANCE, document=DHCP_TWO, status=DHCP_STATUS),
+}
+
+
+# Issue #640: where qumulo_api_host_after is set to an address step 3 keeps, the refusal of an IP address in
+# qumulo_api_host on a network step 3 removes or retypes asks only for the flag.
+API_HOST_ONLY_FLAG = (
+    "Step 3's network document would {0}, on which the network status shows 192.0.2.11, the address this play connects "
+    "to. With qumulo_api_host_after set, that needs only -e qumulo_allow_management_disruption=true on a run limited to "
+    "this cluster; pass it, or {1}."
+)
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+@pytest.mark.parametrize(
+    ("options", "unflagged", "expected"),
+    [
+        pytest.param({}, [], REMOVED_UNDER.format(ON_HOST, FROM_STEP_3, KEEP_IT), id="one tenant"),
+        pytest.param({"api_host": ON_HOST}, [], REMOVED_UNDER.format(ON_HOST, BEFORE_AND_FROM_STEP_3, KEEP_IT), id="qumulo_api_host's own address"),
+        pytest.param(
+            {"tenants": [entry("Default", networks=[HOST3]), entry("finance", networks=[])], "cluster": HOSTED_FOR_TWO},
+            [MESSAGE_2_MOVED + MOVED_TO.format(ON_HOST)],
+            REMOVED_UNDER.format(ON_HOST, FROM_STEP_3, KEEP_IT),
+            id="two tenants",
+        ),
+        pytest.param(
+            {"tenants": [entry("Default", networks=[HOST3]), entry("finance", networks=[])], "cluster": HOSTED_FOR_TWO, "api_host": ON_HOST},
+            [MESSAGE_2.format("1 (Default)")],
+            REMOVED_UNDER.format(ON_HOST, BEFORE_AND_FROM_STEP_3, KEEP_IT),
+            id="two tenants, qumulo_api_host's own address",
+        ),
+        pytest.param(
+            DHCP_REMOVED,
+            [MESSAGE_2_MOVED + MOVED_TO.format(ON_HOST)],
+            (REMOVED_UNDER.format(ON_HOST, FROM_STEP_3, FLAG_ANOTHER_OR_KEEP_IT), REMOVED_UNDER.format(ON_HOST, FROM_STEP_3, ANOTHER_OR_KEEP_IT)),
+            id="a DHCP network, which carries qumulo_api_host too",
+        ),
+        pytest.param(
+            {**DHCP_REMOVED, "api_host": ON_FINANCE},
+            [MESSAGE_2_MOVED + MOVED_TO.format(ON_HOST)],
+            REMOVED_UNDER.format(ON_HOST, FROM_STEP_3, ANOTHER_UNSET_OR_KEEP_IT),
+            id="a DHCP network, qumulo_api_host on a network step 3 keeps",
+        ),
+        pytest.param(
+            {**DHCP_REMOVED, "api_host": ON_HOST},
+            [MESSAGE_2.format("1 (Default)")],
+            REMOVED_UNDER.format(ON_HOST, BEFORE_AND_FROM_STEP_3, ANOTHER_OR_KEEP_IT),
+            id="a DHCP network, qumulo_api_host's own address",
+        ),
+    ],
+)
+def test_a_step_3_that_removes_the_network_the_status_places_api_host_after_on_is_refused(run_module, options, unflagged, expected, allow):
+    """network_config moves the play to an address on a network that is gone, flag or not. With two tenants and the flag
+    off, message 2 comes first, as where step 3 removes a network whose ranges hold the address. A removed HOST network
+    leaves only its own remedy; a removed DHCP network leaves an address on a network step 3 keeps, with the flag where
+    step 3 also removes qumulo_api_host's network (issue #640), and leaving qumulo_api_host_after unset where the status
+    shows qumulo_api_host elsewhere. Where qumulo_api_host is API_HOST, on the removed network too, its own refusal
+    follows with the flag off. Review round 1 of PR 701 (hunt F4): beside the refusal of qumulo_api_host_after it asks
+    for more than the flag, with the remedies of its own network: keeping a HOST network, or for a DHCP one, the flag and
+    an address step 3 keeps."""
+    keys = {"tenants": [entry("Default", networks=[HOST3])], "cluster": reads(document=HOSTED, status=HOSTS_STATUS), "api_host_after": ON_HOST, **options}
+
+    result = verbose_plan(run_module, allow_management_disruption=allow, **keys)
+
+    remedy = FLAG_ANOTHER_OR_KEEP_IT if keys["cluster"] is DHCP_REMOVED["cluster"] else KEEP_IT
+    tail = [] if allow or "api_host" in options else [API_HOST_REMOVED.format(API_HOST, remedy)]
+    assert refusals(result) == [*([] if allow else unflagged), expected[allow] if isinstance(expected, tuple) else expected, *tail]
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+def test_the_status_placed_refusal_offers_no_unset_remedy_where_step_3_drops_api_host_from_a_range(run_module, allow):
+    """Second look (R2-3): qumulo_api_host is a node address of finance's network 2, whose node range step 3 renumbers,
+    so leaving qumulo_api_host_after unset would not keep the connection, and the refusal does not offer it. With the
+    flag off, the literal drop of qumulo_api_host is refused after it."""
+    keys = {**DHCP_REMOVED, "tenants": [entry("Default", networks=[STATIC3]), entry("finance", networks=[RENUMBERED2])], "api_host": ON_FINANCE}
+
+    result = verbose_plan(run_module, api_host_after=ON_HOST, allow_management_disruption=allow, **keys)
+
+    # Issue #640: with the flag off the move needs it too. Review round 1 of PR 701 (hunt F4): qumulo_api_host_after is
+    # refused too, so qumulo_api_host's refusal asks for the flag and another qumulo_api_host_after, not the flag alone.
+    removed = REMOVED_UNDER.format(ON_HOST, FROM_STEP_3, ANOTHER_OR_KEEP_IT if allow else FLAG_ANOTHER_OR_KEEP_IT)
+    assert refusals(result) == [*([] if allow else [MESSAGE_2_MOVED + MOVED_TO.format(ON_HOST)]), removed, *([] if allow else [DROPPED.format(ON_FINANCE)])]
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(
+            {"tenants": [entry("Default", networks=[HOST1, HOST3]), entry("finance", networks=[])], "cluster": HOSTED_FOR_TWO}, id="the HOST network kept"
+        ),
+        # Issue #640: step 3 removes qumulo_api_host's network too, so the move needs the flag, as the refusal says.
+        pytest.param({**DHCP_REMOVED, "api_host_after": ON_FINANCE, "allow_management_disruption": True}, id="qumulo_api_host_after on a network step 3 keeps"),
+        pytest.param({**DHCP_REMOVED, "api_host": ON_FINANCE, "api_host_after": None}, id="qumulo_api_host_after unset where step 3 keeps qumulo_api_host"),
+        pytest.param({**DHCP_REMOVED, "tenants": [entry("Default", networks=[DHCP1, STATIC3]), entry("finance", networks=[INV2])]}, id="the DHCP network kept"),
+    ],
+)
+def test_each_remedy_the_status_placed_refusal_offers_keeps_the_play_s_connection(run_module, options, allow):
+    """Each remedy the refusal offers, followed on its own two-tenant row, passes, flag off or on, and keeps the play on a
+    network step 3 keeps."""
+    passed(verbose_plan(run_module, **{"allow_management_disruption": allow, "api_host_after": ON_HOST, **options}))
+
+
+@pytest.mark.parametrize(
+    ("options", "cluster"),
+    [
+        pytest.param({"tenants": [entry("Default", networks=[HOST1, HOST3])]}, {"status": HOSTS_STATUS}, id="the network kept"),
+        pytest.param({}, {"unavailable": STATUS_UNAVAILABLE}, id="status unavailable"),
+        pytest.param({}, {}, id="status not read"),
+    ],
+)
+def test_a_status_placed_api_host_after_passes_where_step_3_keeps_its_network_or_step_2_has_no_status(run_module, options, cluster):
+    """Keeping the network passes with one tenant too. Where step 2 has no status, which with one tenant and no create it
+    does not read, the address stays unjudged, as it does today."""
+    keys = {"tenants": [entry("Default", networks=[HOST3])], "api_host_after": ON_HOST, **options}
+
+    passed(verbose_plan(run_module, cluster=reads(document=HOSTED, **cluster), **keys))
+
+
+def test_a_name_step_3_drops_from_a_range_and_removes_the_status_network_of_is_refused_for_both(run_module, monkeypatch):
+    """Review of #640 (H648-2): qumulo_api_host_after is a name for 192.0.2.21, in network 1's floating range, and for
+    ON_HOST, which only the status places on network 1. Step 3 removes network 1, which drops the one and removes the
+    network of the other, so the refusal names both: keeping the floating address alone would bring the second refusal
+    on the next run."""
+    resolving(monkeypatch, "192.0.2.21", ON_HOST)
+    after = "both.example.com"
+
+    result = verbose_plan(
+        run_module,
+        tenants=[entry("Default", networks=[HOST3])],
+        cluster=reads(document=HOSTED, status=HOSTS_STATUS),
+        api_host_after=after,
+    )
+
+    # Review of #640: every network step 3 keeps is a HOST network it adds, and it removes qumulo_api_host's network, so
+    # keeping the address is the drop's one remedy.
+    dropped_part = AFTER_DROPPED.format(f"{after} (192.0.2.21)").split(" Set ", maxsplit=1)[0] + f" Keep {after} (192.0.2.21) in that document."
+    assert refusals(result)[0] == dropped_part + " " + REMOVED_UNDER.format(f"{after} ({ON_HOST})", FROM_STEP_3, KEEP_IT)
+
+
+# Issue #640's comments: what is left on the address the play is on across step 3.
+API_HOST_REMOVED = (
+    "Step 3's network document would remove network 1 (Default), on which the network status shows {0}, the address this "
+    "play connects to, which would cut this play off from the cluster at step 3. {1}"
+)
+HOST_REMOVED = {"tenants": [entry("Default", networks=[HOST3])], "cluster": reads(document=HOSTED, status=HOSTS_STATUS)}
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+@pytest.mark.parametrize(
+    ("options", "addresses", "unflagged", "expected"),
+    [
+        pytest.param({**HOST_REMOVED, "api_host": ON_HOST}, (), [], [API_HOST_REMOVED.format(ON_HOST, KEEP_IT)] * 2, id="a host address"),
+        pytest.param(
+            {**HOST_REMOVED, "api_host": NAMED}, (ON_HOST,), [], [API_HOST_REMOVED.format(f"{NAMED} ({ON_HOST})", KEEP_IT)] * 2, id="a name for a host address"
+        ),
+        pytest.param(
+            {**DHCP_REMOVED, "api_host": ON_HOST},
+            (),
+            [MESSAGE_2.format("1 (Default)")],
+            [API_HOST_REMOVED.format(ON_HOST, FLAG_ANOTHER_OR_KEEP_IT), API_HOST_REMOVED.format(ON_HOST, ANOTHER_OR_KEEP_IT)],
+            id="a DHCP address",
+        ),
+    ],
+)
+def test_a_step_3_that_removes_the_network_the_status_places_api_host_on_is_refused(run_module, monkeypatch, options, addresses, unflagged, expected, allow):
+    """With qumulo_api_host_after unset the play stays on qumulo_api_host, which only the status places, so a step 3 that
+    removes its network cuts the play off, as one that drops it from a range does. A removed HOST network leaves only
+    its own remedy; for an IP address on another network the move needs the flag too, as for a dropped one."""
+    resolving(monkeypatch, *addresses)
+
+    result = verbose_plan(run_module, allow_management_disruption=allow, **options)
+
+    assert refusals(result) == [*([] if allow else unflagged), expected[allow]]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({**HOST_REMOVED, "cluster": reads(document=HOSTED, unavailable=STATUS_UNAVAILABLE)}, id="status unavailable"),
+        pytest.param({**HOST_REMOVED, "cluster": reads(document=HOSTED)}, id="status not read"),
+        pytest.param({**HOST_REMOVED, "tenants": [entry("Default", networks=[HOST1, HOST3])]}, id="the network kept"),
+        pytest.param({**DHCP_REMOVED, "api_host_after": ON_FINANCE, "allow_management_disruption": True}, id="the flag and an address step 3 keeps"),
+    ],
+)
+def test_a_status_placed_api_host_passes_where_step_3_keeps_it_or_step_2_has_no_status(run_module, options):
+    passed(verbose_plan(run_module, api_host=ON_HOST, **options))
+
+
+RETYPED1 = net(1, "Default", ["192.0.2.31-34"], ["192.0.2.41-44"])
+RETYPED = {"tenants": [entry("Default", networks=[RETYPED1]), entry("finance", networks=[INV2])], "cluster": DHCP_REMOVED["cluster"]}
+
+
+def test_a_step_3_that_changes_the_status_placed_network_s_type_counts_as_removing_it(run_module):
+    """Issue #640: network 1 stays, but as a STATIC network whose ranges do not hold the address DHCP gave it."""
+    result = verbose_plan(run_module, api_host=ON_FINANCE, api_host_after=ON_HOST, allow_management_disruption=True, **RETYPED)
+
+    assert refusals(result) == [
+        (
+            "Step 3's network document would change network 1 (Default) from DHCP to STATIC, on which the network status shows "
+            f"{ON_HOST}, the address this play connects to from step 3 on, which would cut this play off from the cluster at "
+            "step 3. Set qumulo_api_host_after to an address that document keeps, or leave it unset where step 3 keeps "
+            "qumulo_api_host, or keep network 1 (Default) a DHCP network in that document."
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tenants", "change", "keep"),
+    [
+        pytest.param([STATIC3], "remove network 1 (Default)", "keep network 1 (Default) in that document", id="removed"),
+        pytest.param([RETYPED1], "change network 1 (Default) from DHCP to STATIC", "keep network 1 (Default) a DHCP network in that document", id="retyped"),
+    ],
+)
+def test_api_host_on_a_dhcp_network_step_3_removes_or_retypes_needs_the_flag_beside_a_kept_api_host_after(run_module, tenants, change, keep):
+    """Issue #640: qumulo_api_host, an IP address the status places on DHCP network 1, and qumulo_api_host_after an
+    address step 3 keeps. As for an IP address step 3 drops from a range, the move needs only the flag; the retyped row
+    is the common move from DHCP to static addresses (review round 1 of PR 701, walk F3). One tenant, so only this check
+    judges."""
+    result = verbose_plan(run_module, tenants=[entry("Default", networks=tenants)], cluster=ONE_DHCP, api_host_after="192.0.2.41")
+
+    assert refusals(result) == [API_HOST_ONLY_FLAG.format(change, keep)]
+
+
+def test_a_retyped_network_whose_ranges_hold_the_address_keeps_it(run_module):
+    retyped = {**RETYPED, "tenants": [entry("Default", networks=[{**RETYPED1, "ip_ranges": ["192.0.2.11-14"]}]), entry("finance", networks=[INV2])]}
+
+    passed(verbose_plan(run_module, api_host=ON_FINANCE, api_host_after=ON_HOST, allow_management_disruption=True, **retyped))
+
+
+# Review round 1 of PR 701 (hunt F3): DHCP network 1 replaced by STATIC network 3, a new id, whose ranges hold both DHCP addresses.
+RENUMBERED3 = {**RETYPED1, "id": 3, "name": "Default3", "ip_ranges": ["192.0.2.11-14"]}
+ONE_DHCP = reads(document=doc(dhcp(1, "Default", tenant=1)), status=status(address(1, API_HOST, assigned_by="DHCP"), address(1, ON_HOST, assigned_by="DHCP")))
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        pytest.param(
+            {**RETYPED, "tenants": [entry("Default", networks=[RENUMBERED3]), entry("finance", networks=[INV2])], "api_host": ON_FINANCE},
+            id="two tenants, the flag on",
+        ),
+        pytest.param(
+            {"tenants": [entry("Default", networks=[RENUMBERED3])], "cluster": ONE_DHCP, "allow_management_disruption": False}, id="one tenant, the flag off"
+        ),
+    ],
+)
+def test_a_network_replaced_under_a_new_id_whose_ranges_hold_the_address_keeps_it(run_module, keys):
+    """The address stays on the cluster, in network 3's ranges, whichever id carries it; as for a retyped network."""
+    passed(verbose_plan(run_module, **{"api_host_after": ON_HOST, "allow_management_disruption": True, **keys}))
+
+
+def test_a_network_replaced_under_a_new_id_whose_ranges_do_not_hold_the_address_is_refused(run_module):
+    result = verbose_plan(
+        run_module, tenants=[entry("Default", networks=[STATIC3])], cluster=ONE_DHCP, api_host_after=ON_HOST, allow_management_disruption=True
+    )
+
+    assert refusals(result) == [
+        REMOVED_UNDER.format(ON_HOST, FROM_STEP_3, "Set qumulo_api_host_after to an address that document keeps, or keep network 1 (Default) in that document.")
+    ]
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+def test_a_move_to_a_dhcp_address_step_3_puts_in_a_kept_network_s_ranges_passes(run_module, allow):
+    """Review round 1 of PR 701 (hunt F7): step 3 removes DHCP network 2, on which the status shows 192.0.2.40, and adds
+    192.0.2.40 to network 1's ranges, which keep it on the cluster whatever network carried it."""
+    cluster = reads(document=doc(NET1, dhcp(2, "lab", tenant=1)), status=status(address(1, API_HOST), address(2, "192.0.2.40", assigned_by="DHCP")))
+    widened = net(1, "Default", ["192.0.2.11-14", "192.0.2.40"], ["192.0.2.21-24"])
+
+    result = verbose_plan(
+        run_module, tenants=[entry("Default", networks=[widened])], cluster=cluster, api_host_after="192.0.2.40", allow_management_disruption=allow
+    )
+
+    passed(result)
+
+
+RENAMED1 = {**INV1, "name": "Default-renamed"}
+UNRESOLVED = (
+    "From step 3 on this play connects to qumulo_api_host_after, nowhere.example.com, which resolves to no address on the "
+    "controller, so the play could not reach the cluster once step 3 has written its document. Set qumulo_api_host_after "
+    "to a name that resolves or to an IP address{}."
+)
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+@pytest.mark.parametrize(
+    ("network_entry", "expected"),
+    [
+        pytest.param(RENAMED1, UNRESOLVED.format(", or leave it unset where step 3 keeps qumulo_api_host"), id="step 3 keeps qumulo_api_host"),
+        pytest.param(MOVED1, UNRESOLVED.format(""), id="step 3 drops qumulo_api_host"),
+    ],
+)
+def test_an_api_host_after_that_resolves_to_no_address_is_refused_where_step_3_writes(run_module, monkeypatch, network_entry, expected, allow):
+    """Issue #640: network_config would write, move, and fail at its read-back with the change made. One tenant, so no
+    verdict needs the address."""
+    resolving(monkeypatch)
+
+    result = verbose_plan(
+        run_module, tenants=[entry("Default", networks=[network_entry])], api_host_after="nowhere.example.com", allow_management_disruption=allow
+    )
+
+    assert refusals(result)[0] == expected
+
+
+def test_an_api_host_after_that_does_not_resolve_for_now_fails_as_not_ready(run_module, monkeypatch):
+    """Review round 1 of PR 701 (hunt F8): the controller's resolver failing for now (EAI_AGAIN) is not a refusal of a
+    name that resolves to no address; the run fails as the client fails, and passes on a retry."""
+
+    def failing(*args, **kwargs):
+        raise continuity.socket.gaierror(continuity.socket.EAI_AGAIN, "Temporary failure in name resolution")
+
+    monkeypatch.setattr(continuity.socket, "getaddrinfo", failing)
+
+    result = verbose_plan(run_module, tenants=[entry("Default", networks=[RENAMED1])], api_host_after="nowhere.example.com")
+
+    assert result.get("failed"), result
+    assert "did not resolve on the controller for now" in result["msg"]
+    assert "resolves to no address" not in result["msg"]
+
+
+def test_an_api_host_after_that_resolves_to_no_address_passes_where_step_3_writes_nothing(run_module, monkeypatch):
+    resolving(monkeypatch)
+
+    passed(verbose_plan(run_module, tenants=[entry("Default", networks=[INV1])], api_host_after="nowhere.example.com"))
+
+
+def test_a_dropped_api_host_with_api_host_after_set_asks_only_for_the_flag(run_module):
+    """Issue #640: qumulo_api_host_after is set to an address step 3 keeps; only the flag is missing."""
+    result = verbose_plan(run_module, tenants=[entry("Default", networks=[MOVED1])], api_host_after="192.0.2.31")
+
+    assert refusals(result) == [
+        (
+            f"Step 3's network document would drop {API_HOST}, the address this play connects to. With qumulo_api_host_after set, "
+            "that needs only -e qumulo_allow_management_disruption=true on a run limited to this cluster; pass it, or keep "
+            f"{API_HOST} in that document."
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "after",
+    [pytest.param("192.0.2.13", id="qumulo_api_host_after dropped"), pytest.param("nowhere.example.com", id="qumulo_api_host_after resolves to no address")],
+)
+def test_beside_a_refusal_of_api_host_after_the_drop_of_api_host_asks_for_the_flag_and_another_address(run_module, monkeypatch, after):
+    """Review round 1 of PR 701 (hunt F4): where step 2 also refuses qumulo_api_host_after itself, the flag alone does not
+    let the run through, so the refusal of qumulo_api_host asks for the flag and a qumulo_api_host_after that step 3
+    keeps, as on main."""
+    resolving(monkeypatch)  # names resolve to no address
+
+    result = verbose_plan(run_module, tenants=[entry("Default", networks=[MOVED1])], api_host_after=after)
+
+    assert len(refusals(result)) == 2
+    assert refusals(result)[1] == DROPPED.format(API_HOST)
+
+
+# The host address ON_HOST on one of two HOST networks the status cannot tell apart; step 3 removes finance's network 2.
+UNTOLD = {
+    "tenants": [entry("Default", networks=[HOST1]), entry("finance", networks=[net(3, "finance3", floating=["198.51.100.31-34"], type="HOST")])],
+    "cluster": reads(DEFAULT, FINANCE, document=HOSTED_TWO, status=HOSTS_STATUS),
+    "management_network": [1],
+}
+UNTOLD_WARNING = (
+    "The network status shows {0}, the address this play connects to{1}, as assigned by HOST, but cannot tell which of "
+    "HOST networks 1 (Default) and 2 (finance) carries it, and step 3's network document would remove network 2 "
+    "(finance). The run goes on; if {0} is on network 2 (finance), the write cuts this play off from the cluster. To be "
+    "sure, keep network 2 (finance) in that document, or set qumulo_api_host_after to an address in the ranges of a "
+    "network step 3 keeps."
+)
+
+
+@pytest.mark.parametrize(
+    ("options", "warned"),
+    [
+        pytest.param({"api_host_after": ON_HOST}, [UNTOLD_WARNING.format(API_HOST, ""), UNTOLD_WARNING.format(ON_HOST, " from step 3 on")], id="both"),
+        pytest.param({"api_host": ON_HOST}, [UNTOLD_WARNING.format(ON_HOST, "")], id="qumulo_api_host"),
+    ],
+)
+def test_where_the_status_cannot_tell_which_removed_host_network_carries_the_address_the_run_passes_with_a_warning(run_module, options, warned):
+    """The maintainer's ruling on #640: a refusal would stop runs whose address is on the network step 3 keeps."""
+    result = passed(verbose_plan(run_module, allow_management_disruption=True, **{**UNTOLD, **options}))
+
+    assert sorted(warning for warning in result["warnings"] if warning.startswith("The network status shows")) == sorted(warned)
+
+
+NEW_HOST = (
+    "From step 3 on this play connects to qumulo_api_host_after, {0}, but {0} is on HOST network 3 (Default3), which is "
+    "not on the cluster yet and so cannot carry this play's connection. Set qumulo_api_host_after to an address that "
+    "document keeps on a network the cluster already has, or leave it unset where step 3 keeps qumulo_api_host."
+)
+INTO3 = {**HOST3, "floating_ip_ranges": ["192.0.2.21-24"]}
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+@pytest.mark.parametrize(
+    ("networks", "after"),
+    [
+        pytest.param([HOST1, HOST3], "192.0.2.31", id="in the floating range of a HOST network step 3 adds"),
+        pytest.param([{**HOST1, "floating_ip_ranges": []}, INTO3], "192.0.2.22", id="moved there from network 1"),
+    ],
+)
+def test_an_api_host_after_only_a_new_host_network_holds_is_refused(run_module, networks, after, allow):
+    """Issue #640: a HOST network step 3 adds is on no device yet, so its floating range keeps no address; with one
+    tenant no verdict says so."""
+    result = verbose_plan(
+        run_module, tenants=[entry("Default", networks=networks)], cluster=reads(document=HOSTED), api_host_after=after, allow_management_disruption=allow
+    )
+
+    assert refusals(result) == [NEW_HOST.format(after)]
+
+
+def test_a_qumulo_api_host_moved_into_a_new_host_network_counts_as_dropped(run_module):
+    result = verbose_plan(
+        run_module, tenants=[entry("Default", networks=[{**HOST1, "floating_ip_ranges": []}, INTO3])], cluster=reads(document=HOSTED), api_host="192.0.2.22"
+    )
+
+    assert refusals(result) == [DROPPED.format("192.0.2.22")]
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        pytest.param(
+            {**DHCP_REMOVED, "tenants": [entry("Default", networks=[STATIC3]), entry("finance", networks=[RENUMBERED2])], "api_host": ON_HOST},
+            AFTER_DROPPED.format(ON_FINANCE).replace(", or leave it unset where step 3 keeps qumulo_api_host", ""),
+            id="qumulo_api_host on a network step 3 removes",
+        ),
+        pytest.param(
+            {**HOST_REMOVED, "api_host_after": "192.0.2.22"},
+            AFTER_DROPPED.format("192.0.2.22").split(" Set ", maxsplit=1)[0] + " Keep 192.0.2.22 in that document.",
+            id="host-managed, every network left new",
+        ),
+    ],
+)
+def test_the_drop_of_api_host_after_offers_only_remedies_that_keep_the_play_s_connection(run_module, options, expected):
+    """Review of #640: leaving qumulo_api_host_after unset is offered only where step 3 keeps qumulo_api_host by the status
+    too, and an address that document keeps only where it keeps a network the cluster already has."""
+    result = verbose_plan(run_module, **{"api_host_after": ON_FINANCE, **options}, allow_management_disruption=True)
+
+    assert refusals(result) == [expected]

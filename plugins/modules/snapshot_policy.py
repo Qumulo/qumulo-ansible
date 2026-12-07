@@ -63,12 +63,15 @@ options:
   schedule:
     description:
       - When the policy takes snapshots, in the fields the cluster uses for that frequency; it refuses a field another
-        frequency uses. Required to create a policy.
+        frequency uses. Required to create a policy, with every field of its frequency.
       - V(SCHEDULE_HOURLY_OR_LESS) takes O(schedule.fire_every), O(schedule.fire_every_interval), the window fields,
         O(schedule.on_days) and O(schedule.timezone). V(SCHEDULE_DAILY_OR_WEEKLY) takes O(schedule.hour),
         O(schedule.minute), O(schedule.on_days) and O(schedule.timezone). V(SCHEDULE_MONTHLY) takes
         O(schedule.day_of_month), O(schedule.hour), O(schedule.minute) and O(schedule.timezone).
-      - Only the fields the task gives are compared, so a field the cluster filled in is not a difference.
+      - The cluster refuses a schedule without any field its frequency uses, and fills in none. On an existing policy, a field
+        left out keeps the policy's value, also when the frequency changes, for a field the old frequency had; a field the
+        policy lacks must be given. A field left out is taken from the policy, so it is no difference.
+      - A field of another frequency, and an empty O(schedule.on_days), are refused before any request.
       - A schedule the cluster receives restarts the policy's timing, so the module sends the schedule only when it
         differs (QUIRK-006).
     type: dict
@@ -142,8 +145,9 @@ seealso:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Snapshot the project tree every hour on weekdays, kept for a week
   qumulo.cluster.snapshot_policy:
     policy_name: projects-hourly
@@ -305,8 +309,7 @@ snapshot_policy:
       sample: legal-hold
     schedule:
       description:
-        - When the policy takes snapshots. It holds the fields of O(schedule) that the policy's frequency uses, and in
-          check mode only the fields the task gave.
+        - When the policy takes snapshots. It holds the fields of O(schedule) that the policy's frequency uses.
         - C(on_days) is always the days in the order SUN to SAT, so V(EVERY_DAY) reads back as all seven.
       type: dict
       contains:
@@ -371,12 +374,17 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options that read back differently.
-  returned: when the cluster did not converge on what was written
+  description: >-
+    The values the read-back had to show, for the options that read back differently. After a create they include every
+    option the create set, which can include defaults the task left unset; after a recreate, the old policy's values for
+    the options the task leaves unset.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 observed:
   description: The values the cluster holds for the same options.
-  returned: when the cluster did not converge on what was written
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 """
 

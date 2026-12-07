@@ -24,8 +24,19 @@ The baseline applies all of them with the `cluster_baseline` role, in the order 
   ([Rejoin Active Directory](#rejoin-active-directory)).
   Check that no other cluster or machine uses a computer account of that name, because a join under an existing name
   takes the account over ([why](../explanation/identity.md#what-the-collection-can-and-cannot-see)).
-- Have the password of a domain user that may join machines.
-  Keep it in a vault, as [Store secrets](store-secrets.md) shows.
+- Have a domain account for the join, and its password.
+  Delegate to it these rights over computer objects in the organizational unit in `ou`:
+  - for a join, to create them, reset their passwords and write their properties;
+  - for a leave with credentials, to delete them.
+
+  When `ou` is unset, delegate them on the domain's default container for computers, `CN=Computers` unless the domain
+  has redirected it.
+  Do not use a domain admin ([why](../explanation/identity.md#the-join-account)).
+  Clusters that share one join account but have their computer accounts in different organizational units need the
+  delegation on each of those organizational units.
+  Keep the password in a vault, as [Store secrets](store-secrets.md) shows.
+  If you rotate it, update the vaulted `join_password` too, since a later join and every leave with credentials use it,
+  including the leave in an edge rebuild's predestroy phase.
 
 ## Join the domain
 
@@ -113,6 +124,44 @@ The baseline refuses a keytab declared under `qumulo_kerberos` beside `qumulo_ad
   ([Rejoin Active Directory](#rejoin-active-directory) shows the leave), then run the baseline with the keytab and
   without `qumulo_ad`.
 
+### If the answer to the join, the change or the leave was lost
+
+When the connection was lost after the request was sent, or a gateway answered it with HTTP 502 or 504, the module
+does not send it again.
+With `wait`, which is the default, it waits for the cluster's AD operation to end, and the task fails with
+`changed: true` and `maybe_applied: true` when the read of the operation or of the membership after it fails, or the
+wait runs out.
+The message starts with the lost request's, and goes on `reading back failed:` with the read's error and
+`; run the task again once the cluster answers`, or `<operation> is still <state> after <n>s`.
+With `wait: false`, a lost answer fails at once with `maybe_applied: true`.
+With `wait`, the module also compares the AD monitor's `last_action_time`, `status` and `domain` with the read it made
+before the request, and reads the monitor once more after a poll interval when none changed.
+When none changed, the request may not have reached the cluster, and the task fails with `changed: true` and
+`maybe_applied: true`; so does a join or a change that the monitor shows failed after the request
+([Maybe applied](../explanation/state-management.md#maybe-applied) says why).
+When the operation ran and did not fail, the module compares the membership it reads after the wait with what the task
+declared, and fails with `reading back did not confirm it`, `maybe_applied: true`, and `expected` and `observed` when
+the read does not show it.
+A leave warns that the computer account could not be deleted only when an operation ended after the read before the
+leave.
+A new `last_action_time` can also come from another client's join, change or leave, a cancel, or a dismissal of the AD
+error, so the module takes it for this task's operation only when the read after it shows what the task declared.
+A request still on its way when the monitor is last read may yet run after the task fails.
+With `wait`, the returned `ad_domain` is the membership read after the wait, so it shows whether the leave or the change
+took effect.
+[Troubleshooting](../reference/troubleshooting.md#a-change-that-may-or-may-not-have-been-applied) lists the messages.
+
+1. Read the membership, as [Join the domain](#join-the-domain) does, once the cluster answers again.
+2. Run the baseline, or the task, again.
+   It waits for an operation that is still running, then reads the membership and sends only what the cluster still
+   lacks, so it sends nothing when the request took.
+
+When the cluster answered the request and a read after it failed, the message ends with `this task had already asked
+the cluster to join <domain>`, `to change the settings of <domain>` or `to leave <domain>`, and the result has
+`changed: true` without `maybe_applied`.
+Run the task again once the cluster answers.
+[Troubleshooting](../reference/troubleshooting.md#a-failure-after-a-write-that-took-effect) lists the message.
+
 ## Change the join in place
 
 Edit `qumulo_ad` and run the baseline, with `--check --diff` first.
@@ -130,7 +179,7 @@ qumulo_ad:
 ```
 
 `domain_netbios`, `ou` and `domain` are set only by a join.
-A different value for any of them on a joined cluster fails the task.
+A different value for any of them on a joined cluster fails the task, but an empty `domain_netbios` matches any name.
 Leave the domain and join again ([Rejoin Active Directory](#rejoin-active-directory);
 [why](../explanation/identity.md#settings-only-a-join-can-set)).
 
@@ -144,8 +193,9 @@ To set them, leave and join again ([Rejoin Active Directory](#rejoin-active-dire
 Do this to move the cluster to another domain, to change `domain_netbios` or `ou`, or to rename a joined cluster.
 The baseline never leaves a domain, so you leave with a task of your own and then let the baseline join again.
 
-1. Write the play that leaves, under the collection's play header.
-   With `join_user` and `join_password` the leave deletes the computer account.
+1. Write the play that leaves, with the `module_defaults` header from
+   [Set up an inventory for your clusters](set-up-inventory.md#check-the-connection).
+   With `join_user` and `join_password`, neither empty nor null, the leave deletes the computer account.
    Without them it leaves the account in Active Directory and warns, so a cluster joined without credentials can use the
    same play.
 
@@ -162,7 +212,7 @@ The baseline never leaves a domain, so you leave with a task of your own and the
          api_password: "{{ qumulo_api_password | default('') }}"
          api_token: "{{ qumulo_api_token | default('') }}"
          validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-         ca_path: "{{ qumulo_ca_path | default(omit) }}"
+         ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
          expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
      tasks:
        - name: Leave the domain, deleting the computer account when the credentials are given
@@ -172,8 +222,6 @@ The baseline never leaves a domain, so you leave with a task of your own and the
            join_password: "{{ qumulo_ad.join_password | default(omit) }}"
            state: absent
    ```
-
-   The header is the one [playbooks/baseline.yml](../../playbooks/baseline.yml) carries; a play of your own copies it.
 
 2. Leave.
    Run the leave play before you edit the inventory, because it reads the domain from `qumulo_ad`.
@@ -345,13 +393,14 @@ again under the same name.
 The leave deletes the old computer account, so grant the new account the group memberships and delegations the old one
 had, in Active Directory.
 Without credentials the leave keeps the computer account, and the replay refuses to join under the old name unless a
-predestroy record shows the old edge left with credentials, or you set `edge_rebuild_old_edge_destroyed: true` to say
+predestroy record shows the old edge left with credentials, or you pass `-e edge_rebuild_old_edge_destroyed=true` to say
 the old edge is gone ([Rebuild an unprotected edge](edge-rebuild.md#if-the-old-edge-was-lost)).
 
 ## See also
 
 - [Identity and Active Directory](../explanation/identity.md): why the name is the computer account, what a join
-  sets, what the collection cannot see, and why mappings and SAML follow the join.
+  sets, what the collection cannot see, why the join account should hold only the rights a join and a leave need, and
+  why mappings and SAML follow the join.
 - [Inventory variables](../reference/variables.md#active-directory): `qumulo_ad`;
   [mappings, home directories and SAML](../reference/variables.md#mappings-home-directories-and-saml).
 - [Troubleshooting](../reference/troubleshooting.md#the-inventory-and-the-cluster-disagree): the Active Directory

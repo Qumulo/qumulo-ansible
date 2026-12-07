@@ -33,8 +33,8 @@ You do not need to have done it.
 You need:
 
 - **A hub and an edge.** The edge is a virtual or hardware edge, an unprotected edge. The hub can be any Qumulo
-  cluster. Both run Qumulo Core 7.10.3 or later.
-  [Tested Qumulo Core versions](../reference/tested-versions.md) lists the builds the collection has passed against.
+  cluster. Both run Qumulo Core 7.10.0.3 or later.
+  [Tested Qumulo Core versions](../reference/tested-versions.md) says which builds were tested and how to read their results.
 - **The admin password** of each cluster, or an access token for each. The playbooks connect as `admin` unless you
   say otherwise. Use the same kind for both clusters.
 - **Network reach from the Ansible control host** to each cluster's REST API over HTTPS, on port 8000 unless the cluster
@@ -42,9 +42,9 @@ You need:
 - **The certificate of the CA that signed each cluster's TLS certificate**, in PEM. If the certificates chain to a CA
   the control host already trusts, you can leave this out. A cluster that still serves its factory certificate cannot be
   verified: see [The factory certificate](#the-factory-certificate) below before step 2.
-- **A control host** that reaches Ansible Galaxy, with ansible-core 2.20 or later, `curl`, `jq`, GNU `sed`, and bash
-  or zsh. The modules run on the control host and talk to the clusters over the REST API, so nothing is installed on
-  a cluster.
+- **A control host** that reaches Ansible Galaxy, with ansible-core 2.16 or later, `curl`, `jq`, GNU `sed`, and bash
+  or zsh. The Python that ansible-core runs on must be [one the collection supports](../reference/tested-versions.md#controller-python).
+  The modules run on the control host and talk to the clusters over the REST API, so nothing is installed on a cluster.
 
 ### The factory certificate
 
@@ -73,14 +73,14 @@ ansible-galaxy collection list qumulo.cluster
 ```
 
 ```text
-ansible [core 2.20.x]
+ansible [core 2.16.x]
 ...
 Collection     Version
 -------------- -------
 qumulo.cluster 0.1.0
 ```
 
-The first line shows your ansible-core version, 2.20 or later, in place of `2.20.x`. The install prints a line ending
+The first line shows your ansible-core version, 2.16 or later, in place of `2.16.x`. The install prints a line ending
 `was installed successfully`. It installs the newest release, so the version you see may be later than the 0.1.0
 shown.
 [Install and pin the collection](../how-to/install-the-collection.md#pin-a-version-in-a-project) covers pinning a
@@ -248,7 +248,7 @@ cat > read-clusters.yml <<'EOF'
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Read the cluster's identity, version, license and capacity
@@ -265,8 +265,8 @@ cat > read-clusters.yml <<'EOF'
 EOF
 ```
 
-The `module_defaults` block is the header every playbook in the collection starts with. It hands the inventory's
-connection variables to every module, so no task repeats them. The task uses
+The `module_defaults` block hands the inventory's connection variables to every module, so no task repeats them.
+The task uses
 [cluster_info](../../plugins/modules/cluster_info.py), which sends only reads.
 
 ```sh
@@ -291,7 +291,7 @@ What differs by kind of cluster is the last two items:
 - `<state>` is `LICENSE_STATE_ACTIVE` for a licensed cluster. An unprotected edge may run without a license, and then it
   is `LICENSE_STATE_NONE`. [License an edge](../how-to/licensing.md) covers an edge that needs one.
 
-Check that both versions are 7.10.3 or later. If the run fails, the message says what to fix:
+Check that both versions are 7.10.0.3 or later. If the run fails, the message says what to fix:
 `set exactly one of api_password or api_token` means this shell lacks a password variable from step 2, and
 [Troubleshooting](../reference/troubleshooting.md#connecting) lists the other connection failures.
 
@@ -313,7 +313,7 @@ cat > read-fleet.yml <<'EOF'
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Read the portals
@@ -452,8 +452,10 @@ Your output depends on your clusters:
   gets `license: required`. A cluster with neither gets no `license` line: it holds no active license for its UUID, and
   the file's closing comments name `qumulo_capacity.license_document`.
 - `qumulo_managed_by: none` appears unless you set `terraform_provider` in step 3.
-- An edge that step 5 showed paired also has a `qumulo_portal:` line, and both clusters have `qumulo_portal_hosts`. An
-  edge that is not paired has neither.
+- An edge that step 5 showed paired also has a `qumulo_portal:` line, and both clusters have `qumulo_portal_hosts`; an
+  edge that is not paired has neither. On an edge below Qumulo Core 7.10.3, such as 7.10.0.3, which does not report the
+  hub path of a portal's roots, the `qumulo_portal:` line is missing, and a comment at the end of the file says to
+  declare it by hand ([Pair an edge with its hub](../how-to/pair-edge-with-hub.md) shows its shape).
 
 Each string in the files is tagged `!unsafe`, so Ansible reads a value taken from the cluster as written and never
 treats it as a template. In a real project you would review these files and commit them now.
@@ -598,8 +600,8 @@ unavailable briefly, and a replication relationship makes its target directory r
 to reach each other at addresses only you know: portals use port 3713 in both directions, and replication uses port 3712
 from the edge to the hub. Do them on clusters that are not serving users, or at a quiet time.
 
-Your project is ready for both. If the edge was already paired, capture adopted its `qumulo_portal` and
-`qumulo_portal_hosts`, and the baseline you just ran holds them. To pair it, or to replicate a directory to the hub,
+Your project is ready for both. If the edge was already paired, capture adopted its `qumulo_portal_hosts`, and its
+`qumulo_portal` on 7.10.3 or later, and the baseline you just ran holds them. To pair it, or to replicate a directory to the hub,
 follow [Pair an edge with its hub through a portal](../how-to/pair-edge-with-hub.md) and
 [Replicate a directory to another cluster](../how-to/replicate-a-directory.md). Each ends with a way to remove what it
 made.

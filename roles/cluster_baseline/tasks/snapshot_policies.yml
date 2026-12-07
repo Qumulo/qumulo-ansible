@@ -13,15 +13,15 @@
 - name: Apply the snapshot policies
   qumulo.cluster.snapshot_policy:
     policy_name: "{{ item.policy_name }}"
-    path: "{{ item.path | default(omit) }}"
-    enabled: "{{ item.enabled | default(omit) }}"
-    schedule: "{{ item.schedule | default(omit) }}"
-    expiration_time_to_live: "{{ item.expiration_time_to_live | default(omit) }}"
-    snapshot_name_template: "{{ item.snapshot_name_template | default(omit) }}"
-    lock_key: "{{ item.lock_key | default(omit) }}"
-    recreate: "{{ item.recreate | default(omit) }}"
-    state: "{{ item.state | default('present') }}"
-  loop: "{{ cluster_baseline_policy_plan.policies | default(qumulo_snapshot_policies | default([])) }}"
+    path: "{{ omit if item.path | default(none) is none else item.path }}"
+    enabled: "{{ omit if item.enabled | default(none) is none else item.enabled }}"
+    schedule: "{{ omit if item.schedule | default(none) is none else item.schedule }}"
+    expiration_time_to_live: "{{ omit if item.expiration_time_to_live | default(none) is none else item.expiration_time_to_live }}"
+    snapshot_name_template: "{{ omit if item.snapshot_name_template | default(none) is none else item.snapshot_name_template }}"
+    lock_key: "{{ omit if item.lock_key | default(none) is none else item.lock_key }}"
+    recreate: "{{ omit if item.recreate | default(none) is none else item.recreate }}"
+    state: "{{ item.state | default('present', true) }}"
+  loop: "{{ cluster_baseline_policy_plan.policies | default(qumulo_snapshot_policies | default([], true)) }}"
   loop_control:
     label: "{{ item.policy_name }}"
 

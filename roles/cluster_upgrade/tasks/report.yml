@@ -28,7 +28,16 @@
 - name: Report the hop
   qumulo.cluster.upgrade_report:
     hop: "{{ cluster_upgrade_hop }}"
-    results: "{{ cluster_upgrade_results | default({}) }}"
+    # Of each registered result, only the fields the report reads. The rest is the core's own, such as the exception of a
+    # failed task, which ansible-core 2.16 does not write.
+    results: >-
+      {%- set found = namespace(results={}) -%}
+      {%- for host, entries in (cluster_upgrade_results | default({})).items() -%}
+        {%- set read = entries | select('mapping') | map('dict2items') | map('selectattr', 'key', 'in', cluster_upgrade_report_fields)
+              | map('items2dict') | list -%}
+        {%- set found.results = found.results | combine({host: read}) -%}
+      {%- endfor -%}
+      {{ found.results }}
     held: "{{ upgrade_held | default([]) }}"
     lock_held: "{{ upgrade_lock_held | default([]) }}"
     # The hosts step 2 kept for a second prepare: one whose unit was held before step 3 is held, not failed.
@@ -40,8 +49,11 @@
       {{ found.hosts }}
     check_mode_run: "{{ ansible_check_mode }}"
     peers: "{{ cluster_upgrade_peers | default({'commits': [], 'reboots': []}) }}"
-    window: "{{ cluster_upgrade_window.window | default(none) }}"
+    window: "{{ cluster_upgrade_window.window | default(omit) }}"
     lines: "{{ [upgrade_stop_reason] if upgrade_stop_reason is defined else [] }}"
+  vars:
+    cluster_upgrade_report_fields: [skipped, failed, msg, maybe_applied, unfinished_commit, plan, from, to, upgrade_type, phases,
+                                    downtime_seconds, reboot, commit_sent, prepared, ready, notes, warnings]
   register: cluster_upgrade_report
   run_once: true
 

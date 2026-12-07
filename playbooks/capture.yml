@@ -49,27 +49,28 @@
 #
 # which also writes host_vars/edge01.yml beside the inventory source that
 # defines the host, where Ansible reads it, with every captured variable the
-# inventory does not already define, and qumulo_managed_by: none and
-# qumulo_terraform_owned_areas: [] when it defines neither. A variable the
-# inventory defines, such as those of the qumulo.cluster.terraform inventory
-# plugin, is left out, since a host_vars file would override it, and so is an
-# area the inventory gives to Terraform. A host whose host_vars file already
-# exists beside any inventory source fails instead, and the file is left as it
-# was. The baseline refuses a share, export or network declared twice, so the
-# file also leaves out each share or export entry the inventory declares the
-# same way, as a group's flat qumulo_smb_shares can declare a share the captured
-# qumulo_tenants holds under a tenant, or removes, as a group's
-# qumulo_factory_defaults can, each with a comment naming the inventory's entry.
-# When the inventory defines qumulo_tenants, the file cannot hold the captured
-# one, so each share and export a captured tenant holds that the inventory
-# does not declare is written in the flat lists for its tenant, and a captured
-# tenant the inventory does not declare, or removes, gets a comment. A host
-# whose file would hold a network the inventory declares, or an entry the
-# inventory declares with other values, fails instead, naming each; so does one
-# whose captured tenant the inventory declares with other switches or
-# settings, or holds a network the inventory does not list for it, or lists
-# with other values. Review the new file, check it with
-# `playbooks/baseline.yml --check`, and commit it.
+# inventory does not already define, a variable it sets to null counting as
+# undefined, and qumulo_managed_by: none and qumulo_terraform_owned_areas: []
+# when it defines neither. The file's header and the run name each variable the
+# file holds that the inventory sets to null. A variable the inventory defines,
+# such as those of the qumulo.cluster.terraform inventory plugin, is left out,
+# since a host_vars file would override it, and so is an area the inventory
+# gives to Terraform. A host whose host_vars file already exists beside any
+# inventory source fails instead, and the file is left as it was. The baseline
+# refuses a share, export or network declared twice, so the file also leaves out
+# each share or export entry the inventory declares the same way, as a group's
+# flat qumulo_smb_shares can declare a share the captured qumulo_tenants holds
+# under a tenant, or removes, as a group's qumulo_factory_defaults can, each
+# with a comment naming the inventory's entry. When the inventory defines
+# qumulo_tenants, the file cannot hold the captured one, so each share and
+# export a captured tenant holds that the inventory does not declare is written
+# in the flat lists for its tenant, and a captured tenant the inventory does not
+# declare, or removes, gets a comment. A host whose file would hold a network
+# the inventory declares, or an entry the inventory declares with other values,
+# fails instead, naming each; so does one whose captured tenant the inventory
+# declares with other switches or settings, or holds a network the inventory
+# does not list for it, or lists with other values. Review the new file, check
+# it with `playbooks/baseline.yml --check`, and commit it.
 #
 # Captured state is a one-time import into the inventory. The inventory stays
 # the source of truth afterwards, and nothing replays a capture: a rebuild
@@ -77,35 +78,61 @@
 - name: Capture each cluster's configuration
   hosts: qumulo_clusters
   gather_facts: false
-  module_defaults:
-    group/qumulo.cluster.qumulo:
-      api_host: "{{ qumulo_api_host }}"
-      api_port: "{{ qumulo_api_port | default(8000) }}"
-      api_username: "{{ qumulo_api_username | default('admin') }}"
-      api_password: "{{ qumulo_api_password | default('') }}"
-      api_token: "{{ qumulo_api_token | default('') }}"
-      validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
-      expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   vars_files: [vars/host_vars_file.yml]
   vars:
     # Beside the outermost source that defines the host, so that no source reads the capture as an inventory.
     capture_dir: >-
-      {{ qumulo_capture_dir | default((capture_sources | sort | first | dirname) ~ '/captures') }}/{{ inventory_hostname }}
+      {{ qumulo_capture_dir if qumulo_capture_dir | default(none) is not none
+         else (capture_sources | sort | first | dirname) ~ '/captures' }}/{{ inventory_hostname }}
     capture_file: "{{ capture_dir }}/host_vars.captured.yml"
+    # Adoption writes the host's host_vars once, given with -e for the run that adopts it: the play's vars outrank the
+    # inventory's, and the play's start check refuses a value there, which would adopt each new host of every later
+    # capture.
+    qumulo_adopt: false
   tasks:
+    # The action plugin fills each module's connection from this host's qumulo_* variables, and refuses every
+    # module task of this play on a host without an address: the role's, and the play's own, which name the host
+    # with cluster. This check refuses such a host once, before any task runs, and says what to set.
+    - name: Refuse a host without qumulo_api_host, before any task connects to it
+      ansible.builtin.assert:
+        that: qumulo_api_host | default('', true) | length > 0
+        fail_msg: "{{ inventory_hostname }} has no qumulo_api_host: set it to the address of the cluster's REST API"
+        quiet: true
+      tags: [always]
+
+    - name: Refuse an adoption the inventory gives, which belongs to the run that adopts the host
+      ansible.builtin.include_role:
+        name: qumulo.cluster.cluster_baseline
+        tasks_from: stored_consents.yml
+      vars:
+        cluster_baseline_stored_consents: [qumulo_adopt]
+        cluster_baseline_stored_lists: {}
+        cluster_baseline_stored_unread: []
+        cluster_baseline_stored_host: cluster
+        cluster_baseline_stored_reader: playbook
+
     - name: Require an inventory source to put the capture beside, or qumulo_capture_dir
       ansible.builtin.assert:
-        that: qumulo_capture_dir is defined or capture_sources | length > 0
+        that: qumulo_capture_dir | default(none) is not none or capture_sources | length > 0
         fail_msg: "{{ inventory_hostname }} comes from no inventory file or directory; set qumulo_capture_dir"
         quiet: true
 
     - name: Read the cluster_baseline role's areas, which the capture leaves to Terraform
       ansible.builtin.include_vars:
-        file: "{{ playbook_dir }}/../roles/cluster_baseline/vars/main.yml"
+        file: "{{ playbook_dir }}/../roles/cluster_baseline/vars/main/ownership.yml"
 
+    # capture_info refuses a leave_out name that is no area, so the run passes the known areas alone and warns of the
+    # others, as the baseline does (roles/cluster_baseline/vars/main/ownership.yml).
+    - name: Warn of the areas in qumulo_terraform_owned_areas that the role does not know
+      ansible.builtin.set_fact:
+        cluster_baseline_unknown_areas_warning: "{{ cluster_baseline_unknown_areas_message | qumulo.cluster.warn }}"
+      when: cluster_baseline_unknown_areas_warning is not defined and cluster_baseline_unknown_areas | length > 0
+
+    # cluster refuses a host without qumulo_api_host here too, so a run that skips the check above, as --start-at-task
+    # or --skip-tags always does, never reads the cluster the controller's QUMULO_* variables name.
     - name: Read the node's state and version
       qumulo.cluster.cluster_info:
+        cluster: "{{ inventory_hostname }}"
         gather_subset: [node, version]
       register: capture_info
 
@@ -119,8 +146,9 @@
 
     - name: Read everything the collection configures, leaving out the areas Terraform owns
       qumulo.cluster.capture_info:
+        cluster: "{{ inventory_hostname }}"
         inventory_clusters: "{{ capture_inventory_clusters }}"
-        leave_out: "{{ cluster_baseline_owned_areas }}"
+        leave_out: "{{ cluster_baseline_owned_area_names | select('in', cluster_baseline_known_areas) | list }}"
       register: capture_read
 
     # A cluster records neither the addresses the other side of a portal
@@ -146,7 +174,7 @@
           {%- for variable in capture_read.capture.from_peers -%}
             {%- set records = capture_peer_records | selectattr('variable', 'equalto', variable) | list -%}
             {%- set unusable = records | selectattr('unusable') | list -%}
-            {%- set values = records | map(attribute='value') | unique | list -%}
+            {%- set values = records | map(attribute='value') | unique(case_sensitive=true) | list -%}
             {%- if records and not unusable and values | length == 1 and variable == 'qumulo_replication_address' -%}
               {%- set out.vars = out.vars | combine({variable: values[0].address})
                     | combine({'qumulo_replication_port': values[0].port} if values[0].port != 3712 else {}) -%}
@@ -155,7 +183,7 @@
             {%- else -%}
               {%- set why = ('only the peers record it, and no peer is captured in this run (G-PORTAL-HOSTS)' if not records
                   else 'the record of it on ' ~ unusable[0].recorded_by ~ ' is ' ~ unusable[0].unusable ~ ', so it is not copied'
-                  if unusable else 'the peers ' ~ records | map(attribute='recorded_by') | unique | join(', ')
+                  if unusable else 'the peers ' ~ records | map(attribute='recorded_by') | unique(case_sensitive=true) | join(', ')
                        ~ ' record different values of it, and the inventory holds one') -%}
               {%- set out.supply = out.supply + [{'variable': variable, 'why': why}] -%}
             {%- endif -%}
@@ -195,10 +223,12 @@
         # Written only when the inventory sets neither, so that a list the role
         # would default from qumulo_managed_by is never replaced.
         capture_ownership: >-
-          {{ {} if qumulo_managed_by is defined or qumulo_terraform_owned_areas is defined
+          {{ {} if qumulo_managed_by | default(none) is not none or qumulo_terraform_owned_areas | default(none) is not none
              else {'qumulo_managed_by': 'none', 'qumulo_terraform_owned_areas': cluster_baseline_owned_areas} }}
         capture_source: "{{ capture_sources | first }}"
         capture_host_vars_dir: "{{ capture_source if capture_source is directory else capture_source | dirname }}/host_vars"
+        capture_written: "{{ capture_kept.variables | default({}) }}"
+        capture_written_file: "{{ capture_host_vars_dir }}/{{ inventory_hostname }}.yml"
       block:
         - name: Require one inventory source to write host_vars beside
           ansible.builtin.assert:
@@ -213,11 +243,22 @@
         - name: Choose the captured variables the inventory does not already define
           ansible.builtin.set_fact:
             capture_adopted: >-
-              {{ capture_host_vars
-                 | combine(capture_ownership)
+              {{ capture_candidates
                  | dict2items
-                 | rejectattr('key', 'in', hostvars[inventory_hostname].keys() | list)
+                 | rejectattr('key', 'in', capture_inventory_defines)
                  | items2dict }}
+          vars:
+            capture_candidates: "{{ capture_host_vars | combine(capture_ownership) }}"
+            # A variable the inventory sets to null defines nothing, so the file's value, which outranks the null, is
+            # written.
+            capture_inventory_defines: >-
+              {%- set found = namespace(names=[]) -%}
+              {%- for name in capture_candidates -%}
+                {%- if hostvars[inventory_hostname][name] | default(none) is not none -%}
+                  {%- set found.names = found.names + [name] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ found.names }}
 
         - name: Look for the host's host_vars beside every inventory source
           ansible.builtin.stat:
@@ -250,15 +291,21 @@
           ansible.builtin.fail:
             msg: >-
               {{ inventory_hostname }}: the inventory contradicts what adoption would write, so no host_vars file was
-              written: {{ capture_kept.refusals | join('; ') }}. For a network both declare, take it out of the
-              inventory variable named. For a tenant network the inventory does not list, or lists otherwise, list it
+              written: {{ capture_kept.refusals | join('; ') }}. {% if capture_kept.refusals | length >
+              capture_unknown_tenants | length %}For a network both declare, take it out of the inventory variable
+              named. For a tenant network the inventory does not list, or lists otherwise, list it
               under that tenant in the inventory's qumulo_tenants as the capture holds it. When qumulo_tenants is []
               in a group's variables, remove it from them, so that adoption writes the captured one; when the group's
               list is one other hosts need, give this host its own qumulo_tenants in its inventory entry, starting from
               the one in {{ capture_file }}, which replaces the group's for this host. For each such share, export or
               tenant, give the inventory's entry the values {{ capture_file }} holds, change it on the cluster to the
-              inventory's values, or take the entry out of the inventory. Then adopt again
+              inventory's values, or take the entry out of the inventory. {% endif %}{% if capture_unknown_tenants %}{{
+              capture_unknown_tenant_said }} {% endif %}{% if capture_kept.refusals | length > capture_unknown_tenants
+              | length %}Then adopt again{% endif %}
           when: capture_kept.refusals | length > 0
+          vars:
+            # A capture names in a shared entry only the tenants it captures, so a name its tenants lack is no inventory's to remedy.
+            capture_unknown_tenants: "{{ capture_kept.refusals | select('search', capture_unknown_tenant) | list }}"
 
         - name: Look for the inventory's host_vars directory
           ansible.builtin.stat:
@@ -280,7 +327,8 @@
             header: |-
               Adopted from {{ inventory_hostname }} by playbooks/capture.yml: Qumulo Core {{ capture_info.cluster.version | default('unknown') }},
               cluster {{ capture_info.cluster.cluster_id }}. Variables the inventory already defined are left out.
-              Review it, check it with playbooks/baseline.yml --check, and commit it.
+              Review it, check it with playbooks/baseline.yml --check, and commit it.{% if capture_over_null | length > 0 +%}
+              {{ capture_over_null_header }}{% endif %}
             supply: "{{ capture_supply }}"
             left_out: "{{ capture_read.capture.left_out + capture_kept.left_out }}"
           register: capture_adopted_text
@@ -288,8 +336,20 @@
 
         - name: Write the host's host_vars
           ansible.builtin.copy:
-            dest: "{{ capture_host_vars_dir }}/{{ inventory_hostname }}.yml"
+            dest: "{{ capture_written_file }}"
             force: false
             mode: "0644"
             content: "{{ capture_adopted_text.text }}"
           delegate_to: localhost
+
+        - name: Say which variables the file holds over the inventory's null
+          ansible.builtin.debug:
+            msg: "{{ capture_over_null_said }}"
+          when: capture_over_null | length > 0
+
+        - name: Say what the host_vars file leaves out
+          ansible.builtin.debug:
+            msg: "{{ capture_notes_said }}"
+          vars:
+            capture_notes: "{{ capture_read.capture.left_out + capture_kept.left_out }}"
+          when: capture_notes | length > 0

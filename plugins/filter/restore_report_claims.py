@@ -9,12 +9,15 @@ from ansible.errors import AnsibleFilterError
 from ansible_collections.qumulo.cluster.plugins.module_utils.restore_record import report_claims
 
 
-def restore_report_claims(host_dir):
-    """The newest rebuild report's claim in host_dir, as the restore's modules read it."""
+def restore_report_claims(host_dirs):
+    """The newest rebuild report's claim in host_dirs, a host's directory or a list of them, as the restore's modules
+    read it."""
     try:
-        return report_claims(host_dir)
+        return report_claims(host_dirs)
     except OSError as e:
-        raise AnsibleFilterError(f"Could not read {host_dir}") from e
+        # The message carries the reason itself, raised from None, so every ansible-core shows it once: 2.19 and later
+        # append an error's cause to its message, and earlier releases show the cause only in a traceback.
+        raise AnsibleFilterError(f"Could not read {e.filename or host_dirs}: {e}") from None
 
 
 class FilterModule:

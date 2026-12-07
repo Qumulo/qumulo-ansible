@@ -363,3 +363,322 @@ def test_the_cluster_s_refusal_fails_with_its_message(fake_api, run_module):
 
     assert result["failed"] is True
     assert "not supported on this platform" in result["msg"]
+
+
+# A 412 retry or a lost write against a destination another writer changed (#449)
+
+PRECONDITION_FAILED = {"error_class": "http_precondition_failed_error", "description": "etag"}
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
+PAUSE = {**CONNECTION, "name": "siem", "enabled": False}
+
+
+def expect_item(fake, config, etag):
+    fake.expect("GET", SIEM, response={"id": "1", "config": config}, etag=etag)
+
+
+def test_the_read_back_ignores_another_writers_change_to_an_option_the_task_leaves_unset(fake_api, run_module):
+    """Another client moves the port between the PUT and the read-back; the task sets only enabled."""
+    fake = fake_api()
+    expect_found(fake, syslog())
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), response={"id": "1", "config": syslog(enabled=False)})
+    expect_found(fake, syslog(enabled=False, port=601))
+
+    result = run_module(audit_destination, PAUSE)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["audit_destination"]["server_port"] == 601
+
+
+def test_a_lost_put_is_reconciled_when_another_writer_changed_an_option_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, syslog())
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), raises=LOST)
+    expect_found(fake, syslog(enabled=False, port=601))
+
+    result = run_module(audit_destination, PAUSE)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["notes"] == ["write reconciled after a lost connection"]
+
+
+@pytest.mark.parametrize(
+    "options, body, observed, drift",
+    [
+        ({"enabled": False}, syslog(enabled=False), syslog(port=601), "enabled"),
+        ({"server_port": 601}, syslog(port=601), syslog(enabled=False), "server_port"),
+        ({"type": "SYSLOG", "enabled": False}, syslog(enabled=False), cloudwatch(name="siem", enabled=False), "type"),
+    ],
+    ids=["enabled", "server_port", "type"],
+)
+def test_a_lost_put_that_did_not_apply_fails_as_maybe_applied_on_the_options_the_task_sets(fake_api, run_module, options, body, observed, drift):
+    """The read-back lacks the task's value of drift and shows another writer's change to an option the task leaves unset; the
+    failure names drift alone. In the type row, the other writer made the destination CLOUDWATCH, which drops its SYSLOG options."""
+    fake = fake_api()
+    expect_found(fake, syslog())
+    fake.expect("PUT", SIEM, body=body, raises=LOST)
+    expect_found(fake, observed)
+
+    result = run_module(audit_destination, {**CONNECTION, "name": "siem", **options})
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith(f"did not converge on {drift}")
+
+
+def test_a_412_rebuilds_the_put_from_the_reread_and_the_diff_shows_the_reread_as_before(fake_api, run_module):
+    """The 412 came from another writer moving the port; the retry keeps that port, and the diff does not show it as the task's."""
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    expect_item(fake, syslog(port=601), etag='"2"')
+    fake.expect("PUT", SIEM, body=syslog(enabled=False, port=601), if_match='"2"', response={"id": "1", "config": syslog(enabled=False, port=601)})
+    expect_found(fake, syslog(enabled=False, port=601))
+
+    result = run_module(audit_destination, PAUSE, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["audit_destination"]["server_port"] == 601
+    assert result["diff"]["before"] == {**SIEM_OPTIONS, "server_port": 601, "enabled": True, "log_format": "csv"}
+
+
+def test_a_412_whose_reread_finds_the_destination_deleted_fails_as_deleted(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", SIEM, status=404, response={"error_class": "audit_destination_not_found_error", "description": "not found"})
+
+    result = run_module(audit_destination, PAUSE)
+
+    assert result["failed"] is True
+    assert result.get("changed", False) is False
+    assert result["msg"].startswith("audit destination 'siem' was deleted by another client after this task read it")
+    assert (result["status"], result["error_class"]) == (404, "audit_destination_not_found_error")
+    assert [e.method for e in writes(fake)] == ["PUT"]
+
+
+def test_a_destination_another_client_deletes_before_the_put_fails_as_deleted(fake_api, run_module):
+    gone = {"error_class": "audit_destination_not_found_error", "description": "not found"}
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), if_match='"1"', status=404, response=gone)
+    fake.expect("GET", SIEM, status=404, response=gone)
+
+    result = run_module(audit_destination, PAUSE)
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("audit destination 'siem' was deleted by another client after this task read it")
+    assert (result["status"], result["error_class"]) == (404, "audit_destination_not_found_error")
+
+
+def test_a_412_whose_reread_already_holds_the_change_writes_nothing_more(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    expect_item(fake, syslog(enabled=False), etag='"2"')
+    expect_found(fake, syslog(enabled=False))
+
+    result = run_module(audit_destination, PAUSE)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert [e.method for e in writes(fake)] == ["PUT"]
+
+
+def test_a_412_keeps_the_type_another_writer_gave_the_destination_when_the_task_leaves_type_unset(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    expect_item(fake, cloudwatch(name="siem"), etag='"2"')
+    fake.expect(
+        "PUT", SIEM, body=cloudwatch(name="siem", enabled=False), if_match='"2"', response={"id": "1", "config": cloudwatch(name="siem", enabled=False)}
+    )
+    expect_found(fake, cloudwatch(name="siem", enabled=False))
+
+    result = run_module(audit_destination, PAUSE, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["audit_destination"]["type"] == "CLOUDWATCH"
+    assert result["diff"]["before"] == {"name": "siem", "type": "CLOUDWATCH", "enabled": True, "log_group_name": "qumulo-audit", "region": "us-east-1"}
+
+
+def test_a_412_whose_reread_is_another_type_fails_on_an_option_of_the_first_before_writing_again(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(port=601), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    expect_item(fake, cloudwatch(name="siem"), etag='"2"')
+
+    result = run_module(audit_destination, {**CONNECTION, "name": "siem", "server_port": 601})
+
+    assert result["failed"] is True
+    assert "server_port applies only to SYSLOG" in result["msg"]
+    assert [e.method for e in writes(fake)] == ["PUT"]
+
+
+def test_a_412_whose_reread_is_a_cloudwatch_destination_terraform_owns_is_refused_before_writing_again(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    expect_item(fake, cloudwatch(name="siem"), etag='"2"')
+
+    result = run_module(audit_destination, {**PAUSE, "terraform_owned_areas": ["audit.cloudwatch"]})
+
+    assert result["failed"] is True
+    assert "take_over_from_terraform" in result["msg"]
+    assert [e.method for e in writes(fake)] == ["PUT"]
+
+
+def test_a_412_whose_reread_is_another_type_writes_the_tasks_type_without_the_first_reads_options(fake_api, run_module):
+    """The task sets type; another writer made the destination CLOUDWATCH. The retry changes the type back with the task's
+    SYSLOG options alone, not the address and format the first read held."""
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(port=601), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    expect_item(fake, cloudwatch(name="siem"), etag='"2"')
+    retyped = {**NULLS, "type": "SYSLOG", "name": "siem", "enabled": True, "server_port": 601}
+    fake.expect("PUT", SIEM, body=retyped, if_match='"2"', response={"id": "1", "config": retyped})
+    expect_found(fake, retyped)
+
+    result = run_module(audit_destination, {**CONNECTION, "name": "siem", "type": "SYSLOG", "server_port": 601})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+
+
+def test_a_412_whose_reread_is_a_cloudwatch_destination_terraform_owns_refuses_the_tasks_change_of_type(fake_api, run_module):
+    """The task sets type SYSLOG; the retry would change a CloudWatch destination, which Terraform owns."""
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(port=601), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    expect_item(fake, cloudwatch(name="siem"), etag='"2"')
+
+    options = {"name": "siem", "type": "SYSLOG", "server_port": 601, "terraform_owned_areas": ["audit.cloudwatch"]}
+    result = run_module(audit_destination, {**CONNECTION, **options})
+
+    assert result["failed"] is True
+    assert "take_over_from_terraform" in result["msg"]
+    assert [e.method for e in writes(fake)] == ["PUT"]
+
+
+# An update never renames back a destination another client renamed: the PUT carries the task's name (#629).
+RENAMED_WRITE = (
+    "audit destination 'siem' was renamed to 'siem-old' by another client after this task read it, so the task's write to it was not applied; re-run the task"
+)
+
+
+def test_a_412_whose_reread_shows_the_destination_renamed_writes_nothing_more(fake_api, run_module):
+    fake = fake_api()
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("PUT", SIEM, body=syslog(enabled=False), if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    expect_item(fake, syslog(name="siem-old"), etag='"2"')
+
+    result = run_module(audit_destination, PAUSE)
+
+    assert result["failed"] is True
+    assert result["msg"] == RENAMED_WRITE
+    assert not result.get("changed")
+    assert [e.method for e in writes(fake)] == ["PUT"]
+
+
+@pytest.mark.parametrize("check_mode", [False, True])
+def test_a_destination_renamed_between_the_list_and_its_read_is_refused_with_nothing_to_write(fake_api, run_module, check_mode):
+    """The refusal does not wait for a diff: the task's destination no longer holds its name, so a rerun would create
+    another, and a check run must not predict a write the real run refuses."""
+    fake = fake_api()
+    fake.expect("GET", DESTINATIONS, response=listing(syslog(enabled=False)))
+    expect_item(fake, syslog(name="siem-old", enabled=False), '"1"')
+
+    result = run_module(audit_destination, PAUSE, check_mode=check_mode)
+
+    assert result["failed"] is True
+    assert result["msg"] == RENAMED_WRITE
+    assert writes(fake) == []
+
+
+def test_a_destination_renamed_between_the_list_and_its_read_is_not_written(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", DESTINATIONS, response=listing(syslog()))
+    expect_item(fake, syslog(name="siem-old"), '"1"')
+
+    result = run_module(audit_destination, PAUSE)
+
+    assert result["failed"] is True
+    assert result["msg"] == RENAMED_WRITE
+    assert writes(fake) == []
+
+
+# A 412 on the DELETE reads the destination again by id, checks it again, and deletes again (#489).
+DROP = {**CONNECTION, "name": "siem", "state": "absent"}
+
+
+def expect_delete_412(fake):
+    expect_found(fake, syslog(), etag='"1"')
+    fake.expect("DELETE", SIEM, if_match='"1"', status=412, response=PRECONDITION_FAILED)
+
+
+def test_a_412_on_the_delete_reads_again_and_deletes_a_destination_another_client_changed(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_delete_412(fake)
+    expect_item(fake, syslog(port=601), '"2"')
+    fake.expect("DELETE", SIEM, if_match='"2"')
+
+    result = run_module(audit_destination, DROP, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"]["before"]["server_port"] == 601
+
+
+def test_a_412_on_the_delete_whose_reread_shows_the_destination_renamed_deletes_nothing(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_delete_412(fake)
+    expect_item(fake, syslog(name="siem-old"), '"2"')
+
+    result = run_module(audit_destination, DROP)
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "audit destination 'siem' was renamed to 'siem-old' by another client after this task read it, so the task's delete was not applied; re-run the task"
+    )
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_delete_whose_reread_is_a_cloudwatch_destination_terraform_owns_deletes_nothing(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_delete_412(fake)
+    expect_item(fake, cloudwatch(name="siem"), '"2"')
+
+    result = run_module(audit_destination, {**DROP, "terraform_owned_areas": ["audit.cloudwatch"]})
+
+    assert result["failed"] is True
+    assert "take_over_from_terraform" in result["msg"]
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_delete_whose_reread_finds_the_destination_gone_is_satisfied(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_delete_412(fake)
+    fake.expect("GET", SIEM, status=404, response={"error_class": "audit_destination_not_found_error", "description": "not found"})
+    fake.expect("GET", DESTINATIONS, response=listing())  # the lookup by name finds no destination of the name either
+
+    result = run_module(audit_destination, DROP)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (False, ["another client deleted audit destination 'siem' after this task read it"])
+
+
+def test_a_destination_renamed_between_the_list_and_its_read_is_not_deleted(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", DESTINATIONS, response=listing(syslog()))
+    expect_item(fake, syslog(name="siem-old"), '"1"')
+
+    result = run_module(audit_destination, DROP)
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "audit destination 'siem' was renamed to 'siem-old' by another client after this task read it, so the task's delete was not applied; re-run the task"
+    )
+    assert writes(fake) == []

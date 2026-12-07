@@ -18,7 +18,12 @@
         ready_to_commit: true
         prepare: "{{ cluster_upgrade_prepares }}"
         commit_record: >-
-          {{ (cluster_upgrade_artifact_dir ~ '/' ~ inventory_hostname ~ '/upgrade/commit.yml') if cluster_upgrade_prepares else omit }}
+          {{ (cluster_upgrade_artifact_root ~ '/' ~ inventory_hostname ~ '/upgrade/commit.yml') if cluster_upgrade_prepares else omit }}
+        image: "{{ cluster_upgrade_entry.image_redacted | default(omit, true) }}"
+        image_secret: "{{ cluster_upgrade_image_secret }}"
+        version: "{{ cluster_upgrade_entry.version }}"
+        build: "{{ cluster_upgrade_entry.build | default(omit, true) }}"
+        reboot: "{{ cluster_upgrade_entry.reboot }}"
       vars:
         cluster_upgrade_prepares: >-
           {{ (cluster_upgrade_step.wave | default(0, true)) > 0
@@ -46,7 +51,12 @@
       qumulo.cluster.upgrade:
         state: committed
         prepare: false
-        commit_record: "{{ cluster_upgrade_artifact_dir }}/{{ inventory_hostname }}/upgrade/commit.yml"
+        commit_record: "{{ cluster_upgrade_artifact_root }}/{{ inventory_hostname }}/upgrade/commit.yml"
+        image: "{{ cluster_upgrade_entry.image_redacted | default(omit, true) }}"
+        image_secret: "{{ cluster_upgrade_image_secret }}"
+        version: "{{ cluster_upgrade_entry.version }}"
+        build: "{{ cluster_upgrade_entry.build | default(omit, true) }}"
+        reboot: "{{ cluster_upgrade_entry.reboot }}"
       register: cluster_upgrade_commit
 
     - name: Note the host committed

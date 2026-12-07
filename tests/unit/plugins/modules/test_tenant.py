@@ -210,10 +210,11 @@ def test_the_cloud_platforms_refusal_says_tenant_writes_are_not_supported(fake_a
 
 
 def empty_content(fake, smb=(), nfs=()):
-    fake.expect("GET", SHARES, response={"entries": []})
-    fake.expect("GET", EXPORTS, response={"entries": []})
+    """The delete's reads of the tenant's content: the overrides, then the shares, then the exports, last before the DELETE."""
     fake.expect("GET", SMB_OVERRIDES, response=list(smb))
     fake.expect("GET", NFS_OVERRIDES, response=list(nfs))
+    fake.expect("GET", SHARES, response={"entries": []})
+    fake.expect("GET", EXPORTS, response={"entries": []})
 
 
 def test_delete_is_satisfied_when_no_tenant_has_the_name(fake_api, run_module):
@@ -228,8 +229,11 @@ def test_delete_is_satisfied_when_no_tenant_has_the_name(fake_api, run_module):
 
 def test_delete_sends_if_match_and_names_the_overrides_the_cascade_removed(fake_api, run_module):
     fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
-    empty_content(fake, smb=[{"key": 2, "value": {"session_encryption": "REQUIRED"}}, {"key": 1, "value": {}}], nfs=[{"key": 1, "value": {}}])
+    overrides = {"smb": [{"key": 2, "value": {"session_encryption": "REQUIRED"}}, {"key": 1, "value": {}}], "nfs": [{"key": 1, "value": {}}]}
+    empty_content(fake, **overrides)
     fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance")]})  # listed again just before the DELETE (#637)
+    empty_content(fake, **overrides)  # read again just before the DELETE (#604)
     fake.expect("DELETE", item(2), if_match='"t2"', status=200)
 
     result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"}, diff=True)
@@ -240,10 +244,28 @@ def test_delete_sends_if_match_and_names_the_overrides_the_cascade_removed(fake_
     assert result["diff"]["before"]["name"] == "finance"
 
 
+def test_delete_of_a_tenant_another_client_deleted_since_the_read_is_unchanged(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    empty_content(fake, smb=[{"key": 2, "value": {"session_encryption": "REQUIRED"}}])
+    fake.expect("GET", item(2), status=404, response={"error_class": "tenant_does_not_exist_error", "description": "no tenant 2"})
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["tenant"]) == (False, {})
+    assert result["notes"] == ["another client deleted tenant 'finance' after this task read it"]
+    assert "removed_overrides" not in result
+    assert result["diff"] == {"before": {}, "after": {}}
+    assert writes(fake) == []
+
+
 def test_a_lost_delete_is_reconciled_by_the_name_being_gone(fake_api, run_module):
     fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
     empty_content(fake)
     fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance")]})  # listed again just before the DELETE (#637)
+    empty_content(fake)
     fake.expect("DELETE", item(2), raises=URLError(ConnectionResetError("reset by peer")))
     fake.expect("GET", TENANTS, response={"entries": [DEFAULT]})
 
@@ -251,6 +273,24 @@ def test_a_lost_delete_is_reconciled_by_the_name_being_gone(fake_api, run_module
 
     assert result["changed"] is True, result.get("msg")
     assert result["notes"] == ["write reconciled after a lost connection"]
+    # Counted on the list read just before the DELETE, not on the read back after it (#637).
+    assert [warning.split(":")[0] for warning in result.get("warnings", [])] == ["deleting tenant finance changes the cluster from 2 tenants to 1"]
+
+
+def test_a_lost_delete_that_leaves_two_tenants_warns_of_no_rebind(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"), entry(3, "eng"))
+    empty_content(fake)
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance"), entry(3, "eng")]})
+    empty_content(fake)
+    fake.expect("DELETE", item(2), raises=URLError(ConnectionResetError("reset by peer")))
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(3, "eng")]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert result["changed"] is True, result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert not result.get("warnings")
 
 
 def test_delete_refuses_the_last_tenant(fake_api, run_module):
@@ -270,6 +310,8 @@ def test_delete_refuses_a_tenant_that_holds_a_network_a_share_or_an_export(fake_
         entry(2, "finance", networks=[2]),
         document=managed(static(1, "Default", ["10.20.0.5-6"], 1), static(2, "fin-vlan", ["10.30.0.5-6"], 2)),
     )
+    fake.expect("GET", SMB_OVERRIDES, response=[])
+    fake.expect("GET", NFS_OVERRIDES, response=[])
     fake.expect("GET", SHARES, response={"entries": [{"share_name": "Files", "tenant_id": 1}, {"share_name": "ledger", "tenant_id": 2}]})
     fake.expect("GET", EXPORTS, response={"entries": [{"export_path": "/", "tenant_id": 1}, {"export_path": "/ledger", "tenant_id": 2}]})
 
@@ -299,6 +341,8 @@ def test_in_check_mode_content_removed_judges_the_roles_planned_removals(fake_ap
 
 def test_content_removed_is_ignored_in_a_real_run(fake_api, run_module):
     fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    fake.expect("GET", SMB_OVERRIDES, response=[])
+    fake.expect("GET", NFS_OVERRIDES, response=[])
     fake.expect("GET", SHARES, response={"entries": [{"share_name": "ledger", "tenant_id": 2}]})
     fake.expect("GET", EXPORTS, response={"entries": []})
 
@@ -725,3 +769,400 @@ def test_a_create_from_one_tenant_reads_the_network_document_once(fake_api, run_
 
     assert result["changed"] is True, result.get("msg")
     assert len(reads(fake, NETWORK)) == 1
+
+
+# A 412 retry or a lost write against a tenant another writer changed (#383)
+
+PRECONDITION_FAILED = {"error_class": "http_precondition_failed_error", "description": "etag"}
+LOST = URLError(ConnectionResetError("reset by peer"))
+
+
+def test_a_412_rewrites_a_switch_the_task_sets_that_another_writer_changed(fake_api, run_module):
+    """nfs_enabled matched at the first read, so the first PATCH left it out; the re-read shows it off, so the retry sends it."""
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance", smb_enabled=False))
+    fake.expect("GET", item(2), response=entry(2, "finance", smb_enabled=False), etag='"t2"')
+    fake.expect("PATCH", item(2), body={"smb_enabled": True}, if_match='"t2"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", item(2), response=entry(2, "finance", smb_enabled=False, nfs_enabled=False), etag='"t3"')
+    fake.expect("PATCH", item(2), body={"nfs_enabled": True, "smb_enabled": True}, if_match='"t3"', response=entry(2, "finance"))
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance")]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "smb_enabled": True, "nfs_enabled": True})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+
+
+def test_a_412_keeps_another_writers_change_to_a_switch_the_task_leaves_unset(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance", smb_enabled=False))
+    fake.expect("GET", item(2), response=entry(2, "finance", smb_enabled=False), etag='"t2"')
+    fake.expect("PATCH", item(2), body={"smb_enabled": True}, if_match='"t2"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", item(2), response=entry(2, "finance", smb_enabled=False, ssh_enabled=False), etag='"t3"')
+    fake.expect("PATCH", item(2), body={"smb_enabled": True}, if_match='"t3"', response=entry(2, "finance", ssh_enabled=False))
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance", ssh_enabled=False)]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "smb_enabled": True})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["tenant"]["ssh_enabled"] is False
+
+
+def test_a_lost_patch_is_reconciled_when_another_writer_changed_a_switch_the_task_leaves_unset(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance", smb_enabled=False))
+    fake.expect("GET", item(2), response=entry(2, "finance", smb_enabled=False), etag='"t2"')
+    fake.expect("PATCH", item(2), body={"smb_enabled": True}, if_match='"t2"', raises=LOST)
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance", ssh_enabled=False)]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "smb_enabled": True})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+
+
+def test_a_lost_patch_that_did_not_apply_fails_as_maybe_applied_on_the_switch_the_task_sets(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance", smb_enabled=False))
+    fake.expect("GET", item(2), response=entry(2, "finance", smb_enabled=False), etag='"t2"')
+    fake.expect("PATCH", item(2), body={"smb_enabled": True}, if_match='"t2"', raises=LOST)
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance", smb_enabled=False, ssh_enabled=False)]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "smb_enabled": True})
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on smb_enabled")
+
+
+def test_a_412_whose_reread_already_holds_the_switch_writes_nothing_more(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance", smb_enabled=False))
+    fake.expect("GET", item(2), response=entry(2, "finance", smb_enabled=False), etag='"t2"')
+    fake.expect("PATCH", item(2), body={"smb_enabled": True}, if_match='"t2"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", item(2), response=entry(2, "finance", ssh_enabled=False), etag='"t3"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance", ssh_enabled=False)]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "smb_enabled": True}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert [f"{e.method} {e.path}" for e in writes(fake)] == [f"PATCH {item(2)}"]
+    assert result["diff"]["before"]["ssh_enabled"] is False
+
+
+# An update never renames back a tenant another client renamed: the PATCH would carry the task's name (#629).
+RENAMED_WRITE = (
+    "tenant 'finance' was renamed to 'accounts' by another client after this task read it, so the task's write to it was not applied; re-run the task"
+)
+
+
+def test_a_tenant_renamed_between_the_list_and_its_read_is_not_written(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance", smb_enabled=False))
+    fake.expect("GET", item(2), response=entry(2, "accounts", smb_enabled=False), etag='"t2"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "smb_enabled": True})
+
+    assert result["failed"] is True
+    assert result["msg"] == RENAMED_WRITE
+    assert not result.get("changed")
+    assert writes(fake) == []
+
+
+def test_a_412_whose_reread_shows_the_tenant_renamed_writes_nothing_more(fake_api, run_module, fake_clock):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance", smb_enabled=False))
+    fake.expect("GET", item(2), response=entry(2, "finance", smb_enabled=False), etag='"t2"')
+    fake.expect("PATCH", item(2), body={"smb_enabled": True}, if_match='"t2"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", item(2), response=entry(2, "accounts", smb_enabled=False), etag='"t3"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "smb_enabled": True})
+
+    assert result["failed"] is True
+    assert result["msg"] == RENAMED_WRITE
+    assert not result.get("changed")
+    assert [f"{e.method} {e.path}" for e in writes(fake)] == [f"PATCH {item(2)}"]
+
+
+def test_a_412_on_a_rename_whose_reread_still_shows_the_previous_name_renames_it(fake_api, run_module, fake_clock):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("PATCH", item(2), body={"name": "accounts"}, if_match='"t2"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", item(2), response=entry(2, "finance", ssh_enabled=False), etag='"t3"')
+    fake.expect("PATCH", item(2), body={"name": "accounts"}, if_match='"t3"', response=entry(2, "accounts", ssh_enabled=False))
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "accounts", ssh_enabled=False)]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "accounts", "previous_name": "finance"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+
+
+def test_a_412_on_a_rename_whose_reread_already_holds_the_new_name_writes_nothing_more(fake_api, run_module, fake_clock):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("PATCH", item(2), body={"name": "accounts"}, if_match='"t2"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", item(2), response=entry(2, "accounts"), etag='"t3"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "accounts")]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "accounts", "previous_name": "finance"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+
+
+def test_a_rename_whose_read_shows_the_tenant_under_a_third_name_is_not_written(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    fake.expect("GET", item(2), response=entry(2, "treasury"), etag='"t2"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "accounts", "previous_name": "finance"})
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "tenant 'accounts' was renamed to 'treasury' by another client after this task read it, so the task's write to it was not applied; re-run the task"
+    )
+    assert writes(fake) == []
+
+
+# A 412 on the DELETE reads the tenant again by id, runs the delete's checks on that read, and deletes again (#489).
+
+
+def expect_delete_412(fake, *listed):
+    """The first attempt; listed, the tenants listed again just before its DELETE, is Default and finance unless given."""
+    empty_content(fake)
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("GET", TENANTS, response={"entries": list(listed or (DEFAULT, entry(2, "finance")))})
+    empty_content(fake)
+    fake.expect("DELETE", item(2), if_match='"t2"', status=412, response=PRECONDITION_FAILED)
+
+
+def test_a_412_on_the_delete_runs_the_checks_again_and_deletes_a_tenant_another_client_changed(fake_api, run_module, fake_clock):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete_412(fake)
+    fake.expect("GET", item(2), response=entry(2, "finance", ssh_enabled=False), etag='"t3"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance", ssh_enabled=False)]})
+    empty_content(fake, nfs=[{"key": 2, "value": {}}])
+    fake.expect("DELETE", item(2), if_match='"t3"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"]["before"]["ssh_enabled"] is False  # the tenant as the delete found it
+    assert result["removed_overrides"] == ["nfs"]
+
+
+def test_a_412_on_the_delete_whose_reread_holds_a_network_deletes_nothing(fake_api, run_module, fake_clock):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete_412(fake)
+    fake.expect("GET", item(2), response=entry(2, "finance", networks=[1]), etag='"t3"')
+    fake.expect("GET", TENANTS, response={"entries": [entry(1, "Default"), entry(2, "finance", networks=[1])]})
+    fake.expect("GET", SMB_OVERRIDES, response=[])
+    fake.expect("GET", NFS_OVERRIDES, response=[])
+    fake.expect("GET", SHARES, response={"entries": []})
+    fake.expect("GET", EXPORTS, response={"entries": []})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("tenant finance still holds network 1 (Default).")
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_delete_whose_reread_shows_the_tenant_renamed_deletes_nothing(fake_api, run_module, fake_clock):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete_412(fake)
+    fake.expect("GET", item(2), response=entry(2, "accounts"), etag='"t3"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "tenant 'finance' was renamed to 'accounts' by another client after this task read it, so the task's delete was not applied; re-run the task"
+    )
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_delete_whose_reread_finds_the_tenant_gone_is_satisfied(fake_api, run_module, fake_clock):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete_412(fake)
+    fake.expect("GET", item(2), status=404, response={"error_class": "tenant_does_not_exist_error", "description": "no tenant 2"})
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT]})  # the lookup by name finds no tenant of the name either
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (False, ["another client deleted tenant 'finance' after this task read it"])
+    assert "removed_overrides" not in result
+
+
+# A share, export or override another client creates in the tenant does not move its ETag, so the delete reads the
+# tenant's content again just before its DELETE (#604).
+
+
+def test_a_share_another_client_creates_after_the_content_check_stops_the_delete(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    empty_content(fake)
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance")]})  # listed again just before the DELETE (#637)
+    fake.expect("GET", SMB_OVERRIDES, response=[])
+    fake.expect("GET", NFS_OVERRIDES, response=[])
+    fake.expect("GET", SHARES, response={"entries": [{"share_name": "ledger", "tenant_id": 2}]})
+    fake.expect("GET", EXPORTS, response={"entries": []})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("tenant finance still holds SMB share 'ledger'.")
+    assert writes(fake) == []
+
+
+def test_an_override_another_client_creates_after_the_first_check_is_named_among_the_removed(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    empty_content(fake)
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance")]})  # listed again just before the DELETE (#637)
+    empty_content(fake, nfs=[{"key": 2, "value": {}}])
+    fake.expect("DELETE", item(2), if_match='"t2"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["removed_overrides"] == ["nfs"]
+
+
+def test_a_412_on_the_delete_whose_reread_finds_the_tenant_gone_and_another_under_its_name_fails(fake_api, run_module, fake_clock):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete_412(fake)
+    fake.expect("GET", item(2), status=404, response={"error_class": "tenant_does_not_exist_error", "description": "no tenant 2"})
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(3, "finance")]})
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"] == "tenant 'finance' was deleted by another client after this task read it, and another now holds its name; re-run the task"
+    assert not result.get("changed")
+    assert len(writes(fake)) == 1
+
+
+def test_a_retried_delete_that_leaves_one_tenant_warns_from_the_list_it_was_judged_on(fake_api, run_module, fake_clock):
+    """The first list holds three tenants; another client deletes one, so the retried delete takes the cluster from 2 to 1."""
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"), entry(3, "eng"))
+    expect_delete_412(fake, DEFAULT, entry(2, "finance"), entry(3, "eng"))
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t3"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance")]})
+    empty_content(fake)
+    fake.expect("DELETE", item(2), if_match='"t3"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert [warning.split(":")[0] for warning in result.get("warnings", [])] == ["deleting tenant finance changes the cluster from 2 tenants to 1"]
+
+
+def test_a_412_on_the_delete_judges_the_continuity_rule_on_the_network_document_read_again(fake_api, run_module, fake_clock):
+    """#629: between the attempts another client moved the play's address from Default's network to eng's, whose
+    rest_api_enabled is off; the retry judges the re-listed bindings on that document, not the first attempt's."""
+    eng = entry(3, "eng", networks=[2], rest_api_enabled=False)
+    first = managed(static(1, "Default", ["10.20.0.5-6"], 1), static(2, "eng-vlan", ["10.30.0.5-6"], 3))
+    moved = managed(static(1, "Default", ["10.40.0.5-6"], 1), static(2, "eng-vlan", ["10.20.0.5-6"], 3))
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"), eng)
+    empty_content(fake)
+    fake.expect("GET", NETWORK, response=first)
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance"), eng]})
+    empty_content(fake)
+    fake.expect("DELETE", item(2), if_match='"t2"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t3"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT, entry(2, "finance"), eng]})
+    empty_content(fake)
+    fake.expect("GET", NETWORK, response=moved)
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("Deleting tenant finance would leave network 2 (eng-vlan) in tenant eng with rest_api_enabled off")
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_delete_whose_relist_lacks_the_tenant_is_satisfied(fake_api, run_module, fake_clock):
+    """Another client deleted the tenant between the re-read and the list read again: no 'no tenant left' refusal."""
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete_412(fake)
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t3"')
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT]})
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT]})  # the lookup by name
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (False, ["another client deleted tenant 'finance' after this task read it"])
+
+
+def test_a_tenant_renamed_between_the_list_and_its_read_is_not_deleted(fake_api, run_module):
+    """#604: the read that gives the DELETE its ETag is checked too, with no 412."""
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    empty_content(fake)
+    fake.expect("GET", item(2), response=entry(2, "accounts"), etag='"t2"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("tenant 'finance' was renamed to 'accounts' by another client after this task read it, so the task's delete")
+    assert writes(fake) == []
+
+
+# Without a 412, the delete's listener-rebind warning counts the tenants listed again just before the DELETE, not those of
+# the run's first read: another client may create or delete a tenant in between (#637).
+
+
+def expect_delete(fake, *listed):
+    """A delete whose tenant list, read again just before the DELETE, holds listed."""
+    empty_content(fake)
+    fake.expect("GET", item(2), response=entry(2, "finance"), etag='"t2"')
+    fake.expect("GET", TENANTS, response={"entries": list(listed)})
+
+
+def test_a_delete_warns_from_the_tenants_listed_just_before_it_when_another_client_deleted_one(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"), entry(3, "eng"))
+    expect_delete(fake, DEFAULT, entry(2, "finance"))
+    empty_content(fake)
+    fake.expect("DELETE", item(2), if_match='"t2"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert [warning.split(":")[0] for warning in result.get("warnings", [])] == ["deleting tenant finance changes the cluster from 2 tenants to 1"]
+
+
+def test_a_delete_warns_of_no_rebind_when_another_client_created_a_tenant_just_before_it(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete(fake, DEFAULT, entry(2, "finance"), entry(3, "eng"))
+    empty_content(fake)
+    fake.expect("DELETE", item(2), if_match='"t2"')
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert not result.get("warnings")
+
+
+def test_a_tenant_the_list_just_before_the_delete_lacks_is_another_clients_delete(fake_api, run_module):
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete(fake, DEFAULT)
+    fake.expect("GET", TENANTS, response={"entries": [DEFAULT]})  # the lookup by name
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (False, ["another client deleted tenant 'finance' after this task read it"])
+    assert not result.get("warnings")
+    assert writes(fake) == []
+
+
+def test_a_delete_the_list_just_before_it_shows_would_leave_no_tenant_is_refused(fake_api, run_module):
+    """The cluster refuses to delete the last tenant too (spec 014's research)."""
+    fake = cluster(fake_api, DEFAULT, entry(2, "finance"))
+    expect_delete(fake, entry(2, "finance"))
+
+    result = run_module(tenant, {**CONNECTION, "name": "finance", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"] == "Deleting tenant finance would leave the cluster with no tenant."
+    assert writes(fake) == []

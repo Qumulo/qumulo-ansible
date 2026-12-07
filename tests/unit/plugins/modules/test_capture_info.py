@@ -87,6 +87,7 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures
     USERS,
     acl_path,
     attributes,
+    attributes_7_11_0,
     attributes_path,
     file_acl_entry,
     file_acl_response,
@@ -109,6 +110,8 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures
     NET1,
     NET2,
     NET3,
+    ONE_WITH_SPARE,
+    ONE_WITH_SPARE_CAPTURE,
     SPARE_NET,
     SWITCHES,
     TENANTS_LEFT_OUT,
@@ -334,6 +337,9 @@ def test_a_network_without_networks_or_interfaces_declares_none(fake_api, run_mo
 DNS_SYSTEM = {"dns_servers": ["10.0.0.2"], "dns_search_domains": []}
 DNS_DEFAULTS = {"/v1/dns/configs/system": DNS_SYSTEM, "/v1/dns/lookup-override-config": {"lookup_overrides": []}}
 AUTHORITATIVE = {"enabled": True, "fqdn": "edge01.corp.example.com.", "host_restrictions": ["10.0.0.0-255", "192.0.2.7"], "record_ttl_seconds": 30}
+# The settings PATCH as /openapi.json documents it from 7.10.3, which the record_ttl_seconds gate reads on a replay.
+TTL_SCHEMA = {"type": "object", "properties": {"record_ttl_seconds": {"type": "number"}}}
+TTL_OPENAPI = {"paths": {"/v1/authoritative-dns/settings": {"patch": {"requestBody": {"content": {"application/json": {"schema": TTL_SCHEMA}}}}}}}
 
 
 def test_dns_and_time_in_their_modules_shape(fake_api, run_module):
@@ -357,8 +363,9 @@ def test_dns_and_time_in_their_modules_shape(fake_api, run_module):
     unchanged(run_module, time_settings, **hv["qumulo_time"])
 
 
-def test_authoritative_dns_in_its_modules_shape(fake_api, run_module):
-    cluster(fake_api, {**DNS_DEFAULTS, "/v1/authoritative-dns/settings": AUTHORITATIVE})
+def test_authoritative_dns_in_its_modules_shape(fake_api, run_module, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))  # where the record_ttl_seconds gate caches what it read of /openapi.json
+    cluster(fake_api, {**DNS_DEFAULTS, "/v1/authoritative-dns/settings": AUTHORITATIVE, "/openapi.json": TTL_OPENAPI})
 
     captured = capture(run_module, "dns")
 
@@ -384,6 +391,23 @@ def test_an_authoritative_name_never_set_is_captured_empty(fake_api, run_module)
     unchanged(run_module, authoritative_dns, **hv["qumulo_authoritative_dns"])
 
 
+def test_authoritative_dns_without_a_record_ttl_is_captured_null(fake_api, run_module):
+    """Qumulo Core 7.10.0.3's settings have no TTL; the capture holds it null, which a replay leaves unset."""
+    without_ttl = {key: value for key, value in AUTHORITATIVE.items() if key != "record_ttl_seconds"}
+    cluster(fake_api, {**DNS_DEFAULTS, "/v1/authoritative-dns/settings": without_ttl}, version="7.10.0.3")
+
+    captured = capture(run_module, "dns")
+
+    hv = captured["host_vars"]
+    assert hv["qumulo_authoritative_dns"] == {
+        "enabled": True,
+        "fqdn": "edge01.corp.example.com.",
+        "host_restrictions": ["10.0.0.0-10.0.0.255", "192.0.2.7"],
+        "record_ttl_seconds": None,
+    }
+    unchanged(run_module, authoritative_dns, **hv["qumulo_authoritative_dns"])
+
+
 def test_authoritative_dns_the_cluster_does_not_offer_is_left_out_with_the_rest_of_dns_kept(fake_api, run_module):
     fake = cluster(fake_api, DNS_DEFAULTS)
     fake.serve("/v1/authoritative-dns/settings", NOT_FOUND, status=404)
@@ -395,8 +419,9 @@ def test_authoritative_dns_the_cluster_does_not_offer_is_left_out_with_the_rest_
     assert "does not offer them" in reasons(captured)["the authoritative DNS settings"]
 
 
-def test_the_authoritative_name_terraform_owns_is_left_out(fake_api, run_module):
-    cluster(fake_api, {**DNS_DEFAULTS, "/v1/authoritative-dns/settings": AUTHORITATIVE})
+def test_the_authoritative_name_terraform_owns_is_left_out(fake_api, run_module, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))  # where the record_ttl_seconds gate caches what it read of /openapi.json
+    cluster(fake_api, {**DNS_DEFAULTS, "/v1/authoritative-dns/settings": AUTHORITATIVE, "/openapi.json": TTL_OPENAPI})
 
     captured = capture(run_module, "dns", leave_out=["dns.fqdn"])
 
@@ -994,6 +1019,27 @@ def test_the_spoke_portal_names_its_hub_by_inventory_host_and_records_each_peers
     unchanged(run_module, portal_hub, spoke_cluster_uuid=SPOKE_UUID, spoke_hosts=SPOKE_HOSTS, type="read_only", authorized_roots=["/shared"])
 
 
+@pytest.mark.parametrize(
+    ("wire", "kind", "status"),
+    [("PORTAL_PAUSED", "paused", "ACTIVE"), ("PORTAL_PAUSED", "paused", "DISCONNECTED"), ("PORTAL_SUSPENDED", "suspended", "INACTIVE")],
+)
+def test_a_paused_or_suspended_spoke_portal_is_declared_with_its_type(fake_api, run_module, wire, kind, status):
+    """The hub pauses or suspends a portal from Qumulo Core 7.11.0 on. capture() checks the declaration against
+    cluster_baseline's argument spec, which accepts the type, and the portal_pair role sets it again on a replay. A
+    suspended portal reads INACTIVE for good, and a paused one DISCONNECTED or INACTIVE as the pause settles, so the status
+    says nothing of its hub's addresses, which are recorded for the replay."""
+    spoke = {**spoke_record(status=status), "type": wire}
+    cluster(fake_api, {"/v2/portal/spokes/": {"entries": [spoke]}, "/v2/portal/hubs/": {"entries": []}, **ROOT_100}, version="7.11.0")
+
+    captured = capture(run_module, "portal", inventory_clusters={HUB_UUID: "hub01"})
+
+    assert captured["host_vars"]["qumulo_portal"] == {"hub": "hub01", "type": kind, "roots": [{"spoke_root": "/edge-data", "hub_root": "/data"}]}
+    assert [(record["uuid"], record["unusable"]) for record in captured["peer_values"]] == [(HUB_UUID, None)]
+    # The portal_pair role names no type to portal_spoke for a declared paused or suspended portal; portal_hub sets it.
+    portal = captured["host_vars"]["qumulo_portal"]
+    unchanged(run_module, portal_spoke, hub_cluster_uuid=HUB_UUID, hub_hosts=HUB_HOSTS, roots=portal["roots"])
+
+
 def test_a_spoke_portal_whose_hub_is_not_in_the_inventory_is_left_out(fake_api, run_module):
     cluster(fake_api, {"/v2/portal/spokes/": {"entries": [spoke_record()]}, "/v2/portal/hubs/": {"entries": []}, **ROOT_100})
 
@@ -1013,7 +1059,7 @@ def test_a_spoke_portal_whose_hub_is_not_in_the_inventory_is_left_out(fake_api, 
 @pytest.mark.parametrize(
     "spoke, state, why",
     [
-        (spoke_record(hub_path=""), ROOT_100, "the hub has not reported the path of every root"),
+        (spoke_record(hub_path=""), ROOT_100, "the hub has not reported the path of every root; capture again once the portal is ACTIVE"),
         (spoke_record(state="DELETING", status="DISCONNECTED"), ROOT_100, "it is DELETING, not ACCEPTED"),
         (spoke_record(), {"/v1/files/100/info/attributes": NO_SUCH_ENTRY}, "a root's directory on this cluster no longer exists"),
     ],
@@ -1028,6 +1074,21 @@ def test_a_spoke_portal_that_cannot_be_declared_is_left_out(fake_api, run_module
 
     assert "qumulo_portal" not in captured["host_vars"]
     assert why in reasons(captured)[f"the spoke portal to hub {HUB_UUID}"]
+
+
+def test_on_7_10_0_3_a_spoke_portal_is_left_out_with_a_note_naming_the_release(fake_api, run_module):
+    """7.10.0.3's spoke never reports a root's hub path, so capturing again cannot help."""
+    spoke = {key: value for key, value in spoke_record().items() if key not in ("hub_cluster_name", "filesystem_uuid")}
+    spoke["roots"] = [{key: value for key, value in root.items() if key != "remote_root_path"} for root in spoke["roots"]]
+    cluster(fake_api, {"/v2/portal/spokes/": {"entries": [spoke]}, "/v2/portal/hubs/": {"entries": []}, **ROOT_100}, version="7.10.0.3")
+
+    captured = capture(run_module, "portal", inventory_clusters={HUB_UUID: "hub01"})
+
+    assert "qumulo_portal" not in captured["host_vars"]
+    assert captured["spoke_roots"] == ["/edge-data"]
+    assert reasons(captured)[f"the spoke portal to hub {HUB_UUID}"] == (
+        "Qumulo Core 7.10.0.3 does not report the hub path of a spoke root; declare qumulo_portal in the inventory by hand"
+    )
 
 
 def test_a_portal_record_that_is_not_live_is_marked_unusable_and_a_deleting_one_is_not_recorded(fake_api, run_module):
@@ -1338,6 +1399,35 @@ def test_an_acl_naming_file_owner_and_file_group_owner_round_trips(fake_api, run
     (declared,) = captured["host_vars"]["qumulo_file_acls"]
     assert [ace["trustee"] for ace in declared["aces"]] == ["internal:File Owner", "internal:File Group Owner"]
     unchanged(run_module, file_acl, **declared)
+
+
+def test_directories_in_the_7_11_0_shape_are_captured_by_their_options_alone(fake_api, run_module):
+    """7.11.0 adds file_revision and archival to the attributes; capture declares the directory module's options only."""
+    state = {
+        "/v3/smb/shares/?populate-trustee-names=true": {"entries": [share("projects", "/data/", "1")]},
+        "/v3/nfs/exports/": {"entries": []},
+        "/v1/files/quotas/status/?limit=1000": {"quotas": [], "paging": {"next": ""}},
+        "/v3/snapshots/policies/status/": {"entries": []},
+        "/v2/replication/target-relationships/status/": [],
+        "/v2/portal/spokes/": {"entries": []},
+        "/v1/s3/settings": S3_EMPTY["/v1/s3/settings"],
+        "/v1/s3/buckets/": S3_EMPTY["/v1/s3/buckets/"],
+        attributes_path("/"): attributes_7_11_0("/", mode="0777"),
+        attributes_path("/data"): attributes_7_11_0("/data", file_id="101", mode="0750"),
+        **acl_of("/", "0777"),
+        **acl_of("/data", "0750"),
+    }
+    cluster(fake_api, state, version="7.11.0")
+
+    captured = capture(run_module, "directories")
+
+    directories = captured["host_vars"]["qumulo_directories"]
+    assert directories == [
+        {"path": "/", "mode": "0777", "owner": "local:admin", "group": "local:Users"},
+        {"path": "/data", "mode": "0750", "owner": "local:admin", "group": "local:Users"},
+    ]
+    for entry in directories:
+        unchanged(run_module, directory, **entry)
 
 
 SMB_SETTINGS = {
@@ -2579,6 +2669,44 @@ def test_a_network_no_tenant_holds_beside_two_tenants_is_written_flat_so_the_pre
     changes_nothing(run_module, hv)
 
 
+def test_a_network_no_tenant_holds_beside_one_tenant_is_written_flat_and_noted_since_a_rebuild_puts_it_in_tenant_1(fake_api, run_module):
+    """Issue #354: a replay onto this cluster leaves the network in no tenant, but a rebuild's replay of one tenant puts it
+    in tenant 1, which the rebuild preflight reports as drift."""
+    tenancy_cluster(fake_api, [listed_tenant(1, "Default", networks=[1])], ONE_WITH_SPARE)
+
+    captured = capture_tenancy(run_module)
+
+    hv = captured["host_vars"]
+    assert {variable: hv[variable] for variable in ONE_WITH_SPARE_CAPTURE} == ONE_WITH_SPARE_CAPTURE
+    assert reasons(captured)["the tenant of network 2 (spare)"] == (
+        "no tenant holds it, and a replay onto this cluster leaves it so, but a rebuild puts it in tenant 1, which the rebuild "
+        "preflight reports as drift and fails on unless edge_rebuild_ignore_drift is set; list it under the tenant that is to "
+        "hold it"
+    )
+    changes_nothing(run_module, hv)
+
+
+def test_a_network_no_tenant_holds_beside_one_tenant_is_noted_with_the_tenants_area_left_out(fake_api, run_module):
+    tenancy_cluster(fake_api, [listed_tenant(1, "Default", networks=[1])], ONE_WITH_SPARE)
+
+    captured = capture_tenancy(run_module, "network", "tenants", leave_out=["tenants"])
+
+    assert "a rebuild puts it in tenant 1" in reasons(captured)["the tenant of network 2 (spare)"]
+    assert "the tenant of network 1 (Default)" not in reasons(captured)
+
+
+def test_a_network_no_tenant_holds_beside_one_tenant_other_than_tenant_1_gets_the_several_tenants_note_with_the_tenants_area_left_out(fake_api, run_module):
+    """A rebuild adds Default beside eng, so it never puts the network in tenant 1."""
+    tenancy_cluster(fake_api, [WITHOUT_TENANT_1_ENG], WITH_SPARE)
+
+    captured = capture_tenancy(run_module, "network", "tenants", leave_out=["tenants"])
+
+    assert reasons(captured)["the tenant of network 2 (spare)"] == (
+        "no tenant holds it, and with more than one tenant the baseline refuses a new network without one, so a replay onto a "
+        "rebuilt cluster with several tenants refuses it; list it under the tenant that is to hold it"
+    )
+
+
 def test_a_missing_tenant_1_without_the_network_area_gathered_says_the_replay_refuses_until_the_networks_are_listed(fake_api, run_module):
     """The remedy is one the inventory can give, as for smb or nfs not gathered, so the entry is written."""
     tenancy_cluster(fake_api, [WITHOUT_TENANT_1_ENG], WITHOUT_TENANT_1)
@@ -2921,6 +3049,25 @@ def test_a_vlan_that_carries_a_tenant_s_network_and_an_unbound_one_with_tenants_
 
     assert "a replay onto this cluster keeps it" in reasons(captured)["VLAN 20"]
     changes_nothing(run_module, captured["host_vars"])
+
+
+def test_a_vlan_that_carries_no_network_is_noted_where_nested_networks_leave_it_out(fake_api, run_module):
+    """Issue #590: the nested form writes the VLANs the tenants' networks do not make, but not one of no network, which
+    a run of the capture then removes; declaring it in frontend_vlans keeps it."""
+    document = wire_document(wire_static(1, "Default", 1, ["192.0.2.11-14"]), vlans=[{"vlan_id": 40, "mtu": 1500}])
+    tenancy_cluster(fake_api, [listed_tenant(1, "Default", networks=[1])], document)
+
+    captured = capture_tenancy(run_module, "network", "tenants")
+
+    hv = captured["host_vars"]
+    assert hv["qumulo_network"]["managed_interfaces"]["frontend_vlans"] == []
+    assert reasons(captured)["VLAN 40"] == (
+        "it carries no network, and where the tenants' networks are written under their tenants the capture writes only the "
+        "frontend VLANs they do not make, so a run of this inventory removes it; add it to "
+        "qumulo_network.managed_interfaces.frontend_vlans to keep it"
+    )
+    hv["qumulo_network"]["managed_interfaces"]["frontend_vlans"] = [{"vlan_id": 40, "mtu": 1500}]
+    changes_nothing(run_module, hv)
 
 
 def test_a_cloud_cluster_s_tenant_is_written_without_its_switches_noted_once(fake_api, run_module):

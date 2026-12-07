@@ -13,21 +13,21 @@
   ansible.builtin.set_fact:
     edge_rebuild_replication_wanted: >-
       {%- set found = namespace(entries=[]) -%}
-      {%- for entry in qumulo_replication_relationships | default([])
-            if entry.state | default('present') == 'present' and entry.target | default('') in hostvars -%}
+      {%- for entry in qumulo_replication_relationships | default([], true)
+            if entry.state | default('present', true) == 'present' and entry.target | default('', true) in hostvars -%}
         {%- set found.entries = found.entries + [{'side': 'source', 'peer_host': entry.target,
-              'peer_cluster_uuid': hostvars[entry.target].qumulo_cluster_uuid | default('') | string,
-              'peer_previous_cluster_uuids': hostvars[entry.target].qumulo_previous_cluster_uuids | default([]) | map('string') | list,
+              'peer_cluster_uuid': hostvars[entry.target].qumulo_cluster_uuid | default('', true) | string,
+              'peer_previous_cluster_uuids': hostvars[entry.target].qumulo_previous_cluster_uuids | default([], true) | map('string') | list,
               'peer_replication_address': hostvars[entry.target].qumulo_replication_address | default(none),
               'peer_in_edges': entry.target in groups['qumulo_edges'] | default([]),
               'source_path': entry.source_path, 'target_path': entry.target_path}] -%}
       {%- endfor -%}
       {%- for name in groups['all'] if name != inventory_hostname -%}
-        {%- for entry in hostvars[name].qumulo_replication_relationships | default([])
-              if entry.target | default('') == inventory_hostname and entry.state | default('present') == 'present' -%}
+        {%- for entry in hostvars[name].qumulo_replication_relationships | default([], true)
+              if entry.target | default('', true) == inventory_hostname and entry.state | default('present', true) == 'present' -%}
           {%- set found.entries = found.entries + [{'side': 'target', 'peer_host': name,
-                'peer_cluster_uuid': hostvars[name].qumulo_cluster_uuid | default('') | string,
-                'peer_previous_cluster_uuids': hostvars[name].qumulo_previous_cluster_uuids | default([]) | map('string') | list,
+                'peer_cluster_uuid': hostvars[name].qumulo_cluster_uuid | default('', true) | string,
+                'peer_previous_cluster_uuids': hostvars[name].qumulo_previous_cluster_uuids | default([], true) | map('string') | list,
                 'peer_replication_address': hostvars[name].qumulo_replication_address | default(none),
                 'peer_in_edges': name in groups['qumulo_edges'] | default([]),
                 'source_path': entry.source_path, 'target_path': entry.target_path}] -%}
@@ -36,17 +36,30 @@
       {{ found.entries }}
     edge_rebuild_replication_peers: {}
 
-- name: Record how to connect to each peer
-  ansible.builtin.include_role:
-    name: qumulo.cluster.cluster_baseline
-    tasks_from: connections.yml
+# A read that cannot connect would reach the preflight as a peer that does not answer.
+- name: Refuse a replication peer without qumulo_api_host, before any read of it
+  ansible.builtin.assert:
+    that: edge_rebuild_unaddressed_peers | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: the replication {{ 'peer' if edge_rebuild_one_peer else 'peers' }}
+      {{ edge_rebuild_unaddressed_peers | join(', ') }} {{ 'has' if edge_rebuild_one_peer else 'have' }} no qumulo_api_host,
+      so the predestroy phase cannot read {{ 'its' if edge_rebuild_one_peer else 'their' }} relationships with this edge:
+      set {{ 'it' if edge_rebuild_one_peer else 'each' }} to the address of
+      {{ "the cluster's" if edge_rebuild_one_peer else "its cluster's" }} REST API
+    quiet: true
   vars:
-    cluster_baseline_connection_hosts: "{{ edge_rebuild_replication_wanted | map(attribute='peer_host') | unique | list }}"
-  when: edge_rebuild_replication_wanted != []
+    edge_rebuild_unaddressed_peers: >-
+      {%- set found = namespace(hosts=[]) -%}
+      {%- for host in edge_rebuild_replication_wanted | map(attribute='peer_host') | unique(case_sensitive=true)
+            if hostvars[host].qumulo_api_host | default('', true) | length == 0 -%}
+        {%- set found.hosts = found.hosts + [host] -%}
+      {%- endfor -%}
+      {{ found.hosts }}
+    edge_rebuild_one_peer: "{{ edge_rebuild_unaddressed_peers | length == 1 }}"
 
 - name: Read each peer's relationships
   ansible.builtin.include_tasks: replication_peer.yml
-  loop: "{{ edge_rebuild_replication_wanted | map(attribute='peer_host') | unique | list }}"
+  loop: "{{ edge_rebuild_replication_wanted | map(attribute='peer_host') | unique(case_sensitive=true) | list }}"
   loop_control:
     loop_var: edge_rebuild_replication_peer
 

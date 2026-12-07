@@ -15,16 +15,14 @@
 
 - name: Read the spoke's version
   qumulo.cluster.cluster_info:
+    cluster: "{{ portal_pair_spoke }}"
     gather_subset: [version]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_spoke }}"
   register: portal_pair_spoke_version
 
 - name: Read the hub's version
   qumulo.cluster.cluster_info:
+    cluster: "{{ portal_pair_hub }}"
     gather_subset: [version]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_hub }}"
   register: portal_pair_hub_version
 
 - name: Require one Qumulo Core version on both sides, as portals do
@@ -35,54 +33,75 @@
       {{ portal_pair_hub_version.cluster.version }}; a portal needs both on the same version
     quiet: true
 
+- name: Refuse paused and suspended on a hub below 7.11.0
+  ansible.builtin.include_tasks: type_gate.yml
+  vars:
+    portal_pair_hub_release: "{{ portal_pair_hub_version.cluster.version }}"
+
 - name: Propose the portal and its roots on the spoke
   qumulo.cluster.portal_spoke:
+    cluster: "{{ portal_pair_spoke }}"
     hub_cluster_uuid: "{{ portal_pair_hub_uuid }}"
     hub_hosts: "{{ portal_pair_hub_hosts }}"
-    type: "{{ portal_pair_type }}"
+    # A spoke proposes only read_write or read_only; portal_hub sets paused or suspended once it accepts.
+    type: "{{ portal_pair_type if portal_pair_type in ['read_write', 'read_only'] else omit }}"
     roots: "{{ portal_pair_roots }}"
     wait_timeout: "{{ portal_pair_wait_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_spoke }}"
   register: portal_pair_proposed
 
 - name: Accept the portal and authorize its roots on the hub
   qumulo.cluster.portal_hub:
+    cluster: "{{ portal_pair_hub }}"
     spoke_cluster_uuid: "{{ portal_pair_spoke_uuid }}"
     spoke_hosts: "{{ portal_pair_spoke_hosts }}"
     type: "{{ portal_pair_type }}"
     authorized_roots: "{{ portal_pair_roots | map(attribute='hub_root') | list }}"
     wait_timeout: "{{ portal_pair_wait_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_hub }}"
   # Hub portals carry no ETag, so pairings that share a hub take turns (G-PORTAL-ETAG).
   throttle: 1
   register: portal_pair_accepted
 
 - name: Wait until the spoke serves requests after the accept
   qumulo.cluster.cluster_guard:
+    cluster: "{{ portal_pair_spoke }}"
     wait_timeout: "{{ portal_pair_wait_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_spoke }}"
   when: not ansible_check_mode
 
-- name: Wait until the spoke shows the portal ACCEPTED and ACTIVE with the role's roots authorized
+- name: Note when the wait for the spoke starts
+  ansible.builtin.set_fact:
+    portal_pair_wait_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+  when: not ansible_check_mode
+
+# A suspended portal reads INACTIVE while suspended; a paused one settles ACTIVE, as
+# read_write and read_only do, after a few seconds of DISCONNECTED on the spoke.
+- name: Wait until the spoke shows the portal ACCEPTED and settled with the role's roots authorized
   qumulo.cluster.portal_info:
+    cluster: "{{ portal_pair_spoke }}"
     gather_subset: [spokes]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ portal_pair_spoke }}"
+    retry_timeout: 0
   register: portal_pair_spoke_side
-  # Roots proposed outside portal_pair_roots are not the role's to wait for.
+  # A read that gets no answer, a cluster that is not ready and a server error are waited through, as while a node
+  # restarts; any other failed read ends the wait at once. Each read is sent once, with retry_timeout 0, and the wait
+  # ends once portal_pair_wait_timeout has passed since it started, within one delay and one poll past it. Roots
+  # proposed outside portal_pair_roots are not the role's to wait for.
   until: >-
-    portal_pair_spoke_side.portals.spokes
-    | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
-    | selectattr('state', 'equalto', 'ACCEPTED') | selectattr('status', 'equalto', 'ACTIVE')
-    | selectattr('type', 'equalto', portal_pair_type)
-    | map(attribute='roots') | map('selectattr', 'spoke_root', 'in', portal_pair_spoke_roots)
-    | map('rejectattr', 'authorized') | map('list') | select('equalto', []) | list | length == 1
+    portal_pair_settled | bool
+    or (portal_pair_spoke_side.portals is not defined and portal_pair_spoke_side is not qumulo.cluster.polled_past)
+    or portal_pair_wait_started | qumulo.cluster.seconds_since >= portal_pair_wait_timeout | int
   retries: "{{ (portal_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
   delay: 5
+  failed_when: portal_pair_spoke_side.failed | default(false) or not portal_pair_settled | bool
   when: not ansible_check_mode
+  vars:
+    portal_pair_statuses: "{{ ['INACTIVE'] if portal_pair_type == 'suspended' else ['ACTIVE'] }}"
+    portal_pair_settled: >-
+      {{ portal_pair_spoke_side.portals.spokes | default([])
+         | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
+         | selectattr('state', 'equalto', 'ACCEPTED')
+         | selectattr('status', 'in', portal_pair_statuses)
+         | selectattr('type', 'equalto', portal_pair_type)
+         | map(attribute='roots') | map('selectattr', 'spoke_root', 'in', portal_pair_spoke_roots)
+         | map('rejectattr', 'authorized') | map('list') | select('equalto', []) | list | length == 1 }}
 
 - name: Record the portal as each side reports it
   ansible.builtin.set_fact:

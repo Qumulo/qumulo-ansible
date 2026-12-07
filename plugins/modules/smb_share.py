@@ -182,22 +182,19 @@ attributes:
   idempotent:
     support: full
 notes:
-  - "API: GET and POST /v3/smb/shares/; GET, PATCH (If-Match) and DELETE /v3/smb/shares/{id}; POST /v1/identity/find;
-    GET /v1/multitenancy/tenants/ on every run, before the write in a run without O(tenant) or O(tenants). With
-    O(tenant) or O(tenants) that read needs PRIVILEGE_TENANT_READ and any failure of it fails the task; without them,
-    a cluster that does not offer the list and a user who may not read it (HTTP 403) get V(null) for C(tenant) in the
-    results. The PATCH never carries the tenant."
-  - Qumulo marks the C(/v3/smb/shares/) routes this module uses as preview in Qumulo Core 7.10.3 and 7.11.0; a later
-    Qumulo Core release may change them.
-  - O(tenant) and O(tenants) resolve through the multitenancy REST API, which Qumulo marks as preview; a later Qumulo
-    Core release may change it.
+  - "API: GET and POST /v3/smb/shares/; GET, PATCH (If-Match) and DELETE (If-Match) /v3/smb/shares/{id}; POST
+    /v1/identity/find; GET /v1/multitenancy/tenants/ on every run, before the write in a run without O(tenant) or
+    O(tenants). With O(tenant) or O(tenants) that read needs PRIVILEGE_TENANT_READ and any failure of it fails the task;
+    without them, a cluster that does not offer the list and a user who may not read it (HTTP 403) get V(null) for
+    C(tenant) in the results. The PATCH never carries the tenant."
   - Rights the cluster stores in a finer form than V(READ), V(WRITE) and V(CHANGE_PERMISSIONS), written by another
     tool, read back as those finer rights, and the module replaces them.
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Share the project tree, read-only for everyone and full access for the engineers
   qumulo.cluster.smb_share:
     share_name: projects
@@ -428,14 +425,14 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options the read-back after the write did not return as written.
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  description: The values the read-back had to show, for the options that did not converge.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 observed:
   description: The values the cluster returned on that read-back, for the options in RV(expected).
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 """
 

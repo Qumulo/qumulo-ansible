@@ -16,6 +16,7 @@
 # the capacity its formation gave it (G-EDGE-FLOOR): nothing is handed off,
 # and its clamp is written with no license, so that it limits a license that
 # arrives later.
+
 - name: Refuse license none beside a license document, before anything applies the document
   ansible.builtin.assert:
     that: >-
@@ -32,29 +33,30 @@
 # would have caused, had the clamp changed.
 - name: Read the license for the cluster's UUID
   qumulo.cluster.license:
-    check_waiting_cap: "{{ (qumulo_capacity | default({})).clamp is defined and inventory_hostname in groups['qumulo_edges'] | default([]) }}"
+    check_waiting_cap: "{{ (qumulo_capacity | default({})).clamp | default(none) is not none and inventory_hostname in groups['qumulo_edges'] | default([]) }}"
   register: cluster_baseline_license_read
 
 # A document for another UUID is the old edge's after a rebuild: it is not
-# applied, and the hand-off says so instead of failing the first pass.
+# applied, and the hand-off says so instead of failing the first pass. ""
+# when there is no document, and for a document without a UUID.
 - name: Keep the UUID the inventory's license document is for
   ansible.builtin.set_fact:
     cluster_baseline_license_document_for: >-
-      {{ none if cluster_baseline_document is none
+      {{ '' if cluster_baseline_document == ''
          else ((cluster_baseline_document if cluster_baseline_document is mapping else cluster_baseline_document | from_json)
                .cluster_uuid | default('') | string) }}
   vars:
-    cluster_baseline_document: "{{ ((qumulo_capacity | default({})).license_document | default(none)) or none }}"
+    cluster_baseline_document: "{{ (qumulo_capacity | default({})).license_document | default('', true) }}"
   no_log: true
 
 # A document without a UUID goes to the module, which says what it lacks.
 - name: Apply the inventory's license document for the cluster's UUID
   qumulo.cluster.license:
     document: "{{ qumulo_capacity.license_document }}"
-    check_waiting_cap: "{{ (qumulo_capacity | default({})).clamp is defined and inventory_hostname in groups['qumulo_edges'] | default([]) }}"
+    check_waiting_cap: "{{ (qumulo_capacity | default({})).clamp | default(none) is not none and inventory_hostname in groups['qumulo_edges'] | default([]) }}"
   register: cluster_baseline_license_applied
   when:
-    - cluster_baseline_license_document_for is not none
+    - (((qumulo_capacity | default({})).license_document | default(none)) or none) is not none
     - cluster_baseline_license_document_for | lower in ['', cluster_baseline_license_read.cluster_uuid | lower]
 
 - name: Record the license, whether it is pending, and whether the clamp waits for it
@@ -63,7 +65,7 @@
     cluster_baseline_license_pending: "{{ cluster_baseline_pending }}"
     cluster_baseline_license_missing: "{{ cluster_baseline_pending and cluster_baseline_capacity.license | default('pending') == 'required' }}"
     cluster_baseline_needs_quorum_bounce: "{{ cluster_baseline_result.needs_quorum_bounce }}"
-    cluster_baseline_clamp_deferred: "{{ cluster_baseline_capacity.clamp is defined and cluster_baseline_pending }}"
+    cluster_baseline_clamp_deferred: "{{ cluster_baseline_capacity.clamp | default(none) is not none and cluster_baseline_pending }}"
   vars:
     cluster_baseline_capacity: "{{ qumulo_capacity | default({}) }}"
     cluster_baseline_result: >-
@@ -82,7 +84,7 @@
   register: cluster_baseline_clamp_plan
   failed_when: cluster_baseline_clamp_plan.failed | default(false) and not cluster_baseline_clamp_deferred | bool
   changed_when: cluster_baseline_clamp_plan.changed | default(false) and not cluster_baseline_clamp_deferred | bool
-  when: (qumulo_capacity | default({})).clamp is defined
+  when: (qumulo_capacity | default({})).clamp | default(none) is not none
 
 # A stored clamp that the declared one would not raise is never written
 # again, so the license's cap applies at whatever quorum formation comes next.
@@ -100,12 +102,12 @@
           ~ ('Replace it with the license document issued for ' ~ cluster_baseline_uuid if cluster_baseline_stale | bool
              else 'Put the license document issued for ' ~ cluster_baseline_uuid ~ ' in qumulo_capacity.license_document for '
                   ~ inventory_hostname)
-          ~ ', encrypted with ansible-vault, then run ansible-playbook '
+          ~ ', encrypted with ansible-vault in a vault_ variable that it refers to, then run ansible-playbook '
           ~ ('qumulo.cluster.edge_license_complete' if inventory_hostname in groups['qumulo_edges'] | default([])
              else 'qumulo.cluster.baseline')
           ~ ' -i <inventory> -l ' ~ inventory_hostname ~ ', which applies it'
           ~ (", then sets the capacity clamp, whose write applies the license's cap"
-             if (qumulo_capacity | default({})).clamp is defined and not cluster_baseline_already_set | bool else '')
+             if (qumulo_capacity | default({})).clamp | default(none) is not none and not cluster_baseline_already_set | bool else '')
           ~ '. Once the cluster holds the license, that run needs no document (G-LICENSE).'
           ~ (" Its clamp is already set, so the license's cap applies at the next quorum formation after the license arrives."
              if cluster_baseline_already_set | bool else '')) }}
@@ -184,7 +186,7 @@
 - name: Record that the clamp's write applied the license's cap
   ansible.builtin.set_fact:
     cluster_baseline_needs_quorum_bounce: false
-  when: cluster_baseline_clamp is changed and not cluster_baseline_check_mode | bool
+  when: cluster_baseline_clamp is changed and not cluster_baseline_in_check_mode | bool
 
 - name: Say when a raised cap still waits for a quorum formation
   ansible.builtin.debug:

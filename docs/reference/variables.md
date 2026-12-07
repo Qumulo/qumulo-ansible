@@ -46,32 +46,355 @@ The hosts are REST endpoints, so the modules run on the controller:
 | `ansible_connection` | `local` |
 | `ansible_python_interpreter` | `"{{ ansible_playbook_python }}"` |
 
-Every playbook passes the connection variables to every module through `module_defaults` for
-`group/qumulo.cluster.qumulo`, with the header in [`playbooks/baseline.yml`](../../playbooks/baseline.yml).
+A task that names no `cluster` takes the connection from these variables on the play host, so a play needs no
+`module_defaults` header to hand them to the modules ([below](#a-task-that-names-no-cluster) says when).
+None of the collection's playbooks has a header. Nine of them (`admin_password_rotate.yml`, `baseline.yml`,
+`capture.yml`, `edge_cache_resize.yml`, `edge_predestroy.yml`, `edge_rebuild.yml`, `edge_license_complete.yml`,
+`replication_restore.yml` and `upgrade.yml`) refuse a host whose `qumulo_api_host` is missing, null or `""` before any
+task connects to it:
+`<host> has no qumulo_api_host: set it to the address of the cluster's REST API`. The check is a task, so
+`--start-at-task` skips it in each of them, and `--skip-tags always` skips it in the seven that tag it `always`: every
+one but `edge_cache_resize.yml` and `edge_license_complete.yml`. A task of the playbook's role is then refused when it
+first connects ([below](#a-task-that-names-no-cluster)). The module tasks that `capture.yml`, `edge_cache_resize.yml`
+and `edge_license_complete.yml` run outside a role name the play host with `cluster`, which refuses a host without an
+address, and `upgrade.yml` defines `qumulo_api_host` as a play variable, so the plugin refuses every module task of its
+play on such a host. None of them takes the address from `QUMULO_API_HOST`.
+`edge_license_complete.yml` makes the check in its license play, with the tasks it guards, so a run with
+`--tags restore` does not make it. `upgrade.yml`
+connects to the host's `qumulo_upgrade_api_host` when that is set and to its `qumulo_api_host` otherwise, so it refuses
+only a host that has neither as it reads them ([Connections](upgrade.md#connections)).
+[`clone_edge.yml`](../../playbooks/clone_edge.yml) makes the check in its target play only (its first play runs on
+`localhost` and checks the run's `clone_edge_*` variables). Its source reads name the source with `cluster`, and its
+first read of the target names the target the same way.
 
-| Variable | Module option | Default | Set by |
+For a host that the plugin fills the connection from, a setting the host leaves unset comes from its `QUMULO_*`
+environment variable when the inventory holds one cluster, and otherwise from the module's default ([One cluster or
+several](#one-cluster-or-several)). The address never does: such a host needs `qumulo_api_host`.
+
+| Variable | Module option | When unset | Set by |
 |---|---|---|---|
 | `qumulo_api_host` | `api_host` | none; required | you, or the Terraform plugin |
-| `qumulo_api_port` | `api_port` | `8000` | you |
-| `qumulo_api_username` | `api_username` | `admin` | you |
-| `qumulo_api_password` | `api_password` | none | you, usually from a vault or a lookup |
-| `qumulo_api_token` | `api_token` | none | you; set exactly one of the password and the token |
-| `qumulo_validate_certs` | `validate_certs` | `true` | you |
-| `qumulo_ca_path` | `ca_path` | the system's trust store | you |
-| `qumulo_cluster_uuid` | `expected_cluster_uuid` | none | you, the Terraform plugin, or `capture.yml` on adoption |
+| `qumulo_api_port` | `api_port` | `QUMULO_API_PORT` with one cluster, else `8000` | you |
+| `qumulo_api_username` | `api_username` | `QUMULO_API_USERNAME` with one cluster, else `admin` | you |
+| `qumulo_api_password` | `api_password` | `QUMULO_API_PASSWORD` with one cluster, unless the host sets `qumulo_api_token` | you, usually from a vault or a lookup |
+| `qumulo_api_token` | `api_token` | `QUMULO_API_TOKEN` with one cluster, unless the host sets `qumulo_api_password` | you; set exactly one of the password and the token |
+| `qumulo_validate_certs` | `validate_certs` | `QUMULO_VALIDATE_CERTS` with one cluster, else `true` | you |
+| `qumulo_ca_path` | `ca_path` | `QUMULO_CA_PATH`, else the system's trust store, in any inventory | you |
+| `qumulo_cluster_uuid` | `expected_cluster_uuid` | `QUMULO_EXPECTED_CLUSTER_UUID` with one cluster, else none | you, the Terraform plugin, or `capture.yml` on adoption |
 | `qumulo_api_password_after` | none | none | you, encrypted, in the host's `host_vars`; read by `admin_password_rotate.yml` only, which logs in with it for the rest of its run |
 
 - A module reads the cluster's UUID, which needs no login, before it sends credentials, and fails when it is not
-  `qumulo_cluster_uuid`. An empty UUID turns the check off, and a module that logs in warns.
+  the expected UUID: `qumulo_cluster_uuid`, or for a host without one `QUMULO_EXPECTED_CLUSTER_UUID` in an inventory of
+  one cluster. With neither the check is off, and a module that logs in warns. The portal, replication, failover and rebuild roles match clusters by
+  `qumulo_cluster_uuid` in the inventory, whatever the environment holds.
 - An access token is bound to one cluster and does not survive a rebuild (G-TOKEN).
 - A rebuilt edge has a new UUID. The rebuild report gives the `host_vars` patch.
 - `request_timeout` and `retry_timeout` have no inventory variable. The collection's playbooks leave them unset, so
   `QUMULO_REQUEST_TIMEOUT` and `QUMULO_RETRY_TIMEOUT` set them; a play of your own can also set them in
   `module_defaults`.
 - Each module option falls back to a `QUMULO_*` environment variable when it is not given
-  ([`plugins/doc_fragments/connection.py`](../../plugins/doc_fragments/connection.py) names them). The collection's
-  playbooks give every connection option except `ca_path`, `request_timeout` and `retry_timeout`, so under them only
-  `QUMULO_CA_PATH` (while `qumulo_ca_path` is unset), `QUMULO_REQUEST_TIMEOUT` and `QUMULO_RETRY_TIMEOUT` take effect.
+  ([`plugins/doc_fragments/connection.py`](../../plugins/doc_fragments/connection.py) names them). A task that takes its
+  connection from a host's variables is given each setting the host sets, and falls back for the rest, apart from the
+  address ([below](#what-the-hosts-variables-give)).
+- In a `module_defaults` header such as those of the plays in [Set up an
+  inventory](../how-to/set-up-inventory.md#check-the-connection), a null does not always read as unset. A null
+  `qumulo_api_port` or `qumulo_validate_certs` fails the module's argument check with a type error; a null
+  `qumulo_api_username` is sent as an empty string, so a password login fails; and a null `qumulo_api_password`,
+  `qumulo_api_token`, `qumulo_cluster_uuid` or `qumulo_ca_path` reads as unset. That header leaves a null
+  `qumulo_ca_path` out, so `QUMULO_CA_PATH` applies, and gives an empty string or a path to the module as given. A
+  null or `""` `qumulo_api_host` gives the task an empty `api_host`, which the plugin refuses
+  ([below](#a-task-that-names-no-cluster)).
+- A task that names a host with [`cluster`](#the-cluster-option) reads each null or `""` connection variable of that
+  host other than `qumulo_api_host` as unset, so the module takes that setting from its `QUMULO_*` variable, or else its
+  default: certificates verified, port `8000`, user `admin`. Any other value goes to the module as given, so the module's argument check
+  refuses what it refuses for any task: a `qumulo_validate_certs` that is not a boolean, such as `ture`, and a port that
+  is not a number. `false`, `no`, `n`, `off`, `f` and `0` read as false, and `true`, `yes`, `y`, `on`, `t` and `1` as
+  true, in any letter case. A null or `""` `qumulo_api_host` reads as unset too, so the plugin refuses the host with
+  `<host> has no qumulo_api_host, so qumulo.cluster cannot connect to it`.
+
+### The `cluster` option
+
+Every module that talks to a cluster, the modules of the `qumulo` action group, takes `cluster`: the name of an
+inventory host. Before the module runs, the collection's action plugin fills the connection options from that host's
+variables on the controller, removes `cluster`, and runs the module. A task that gives no `cluster` takes the play
+host's variables the same way in the cases [that section](#a-task-that-names-no-cluster) lists.
+
+```yaml
+- name: Read the cluster's version
+  qumulo.cluster.cluster_info:
+    cluster: edge01.example.test
+    gather_subset: [version]
+```
+
+Check mode, diff mode, `async`, `loop` (`cluster` may differ for each item), `delegate_to` (the play's host is still
+`inventory_hostname`) and `run_once` work as for any module.
+
+#### What the host's variables give
+
+| Variable | Option | When the variable is missing, null, `""` or renders to `omit` |
+|---|---|---|
+| `qumulo_api_host` | `api_host` | the task fails; `QUMULO_API_HOST` never stands in |
+| `qumulo_api_port` | `api_port` | left out: `QUMULO_API_PORT` with one cluster, else `8000` |
+| `qumulo_api_username` | `api_username` | left out: `QUMULO_API_USERNAME` with one cluster, else `admin` |
+| `qumulo_api_password` | `api_password` | left out, so `QUMULO_API_PASSWORD` applies with one cluster; `""`, which keeps it out, when the host sets `qumulo_api_token` |
+| `qumulo_api_token` | `api_token` | left out, so `QUMULO_API_TOKEN` applies with one cluster; `""`, which keeps it out, when the host sets `qumulo_api_password` |
+| `qumulo_validate_certs` | `validate_certs` | left out: `QUMULO_VALIDATE_CERTS` with one cluster, else `true` |
+| `qumulo_ca_path` | `ca_path` | left out: `QUMULO_CA_PATH`, else the system's trust store, in any inventory |
+| `qumulo_cluster_uuid` | `expected_cluster_uuid` | left out: `QUMULO_EXPECTED_CLUSTER_UUID` with one cluster, else none, which turns the identity guard off, and a module that logs in warns |
+
+With several clusters, a host that leaves one of these settings unset while its `QUMULO_*` variable is exported is
+refused instead ([One cluster or several](#one-cluster-or-several)).
+
+The plugin reads the environment only to decide whether to refuse a host, or to give the module a default in its place,
+and never writes its values into the task's options; the module reads them.
+Where a result holds the module's invocation, it holds each setting the module read from the environment as it holds a
+given one, and what holds it depends on the ansible-core version:
+
+- On 2.16 to 2.20, a registered result holds the invocation, with the password and the token masked, and the output
+  shows it from `-vvv`.
+- From 2.21, the module returns no invocation unless `ANSIBLE_INJECT_INVOCATION` or the `ansible_inject_invocation`
+  variable is true.
+- From 2.22, an invocation the module returns holds the password and the token as they are. Ansible masks them in the
+  output it displays, not in a registered result.
+
+The module still needs exactly one of a non-empty
+password and a non-empty token, as for any task. A host that sets one keeps the environment's other out. A host that
+sets neither takes both from the environment, and the module refuses them when both `QUMULO_API_PASSWORD` and
+`QUMULO_API_TOKEN` are set.
+
+#### One cluster or several
+
+The `QUMULO_*` environment variables describe one cluster. The plugin lets them fill a host's unset port, user,
+password, token, certificate setting and expected UUID only when the run can reach one cluster. It counts as a
+cluster:
+
+- each host of the inventory whose `qumulo_api_host` or `qumulo_upgrade_api_host` is set, and not null, `""` or
+  `omit`, as the host's inventory and group variables, facts, `include_vars` and extra variables give it, whatever the
+  play's hosts and `--limit`;
+- each host of the play, when the address in use for the host being filled is not one of those, as one that a play,
+  role, block or task variable gives over the inventory's or in its place: such a variable can give every host of the
+  play an address.
+
+Each host counts once. A host added with `add_host` counts once it is added, as the source `clone_edge.yml` adds for a
+source outside the inventory does. Two hosts count as two clusters, even when their addresses are the same, and a host
+whose address does not render counts too. So `upgrade.yml`, which connects to `qumulo_upgrade_api_host` where a host
+sets it, counts each host that sets either address, and a play of your own that gives `qumulo_api_host` in its `vars`
+to two hosts counts two clusters, where one host with such an address alone counts one.
+
+One case is not caught. A play variable that gives one host exactly the address its inventory already sets, while it
+gives other hosts of the play, which have no address in the inventory, theirs, leaves that first host's address one
+the inventory shows. Filling that host counts the inventory alone, so it can take an exported value while the play
+reaches other clusters too. Set each host's address in the inventory, not in a play variable.
+
+With one cluster, the module reads each setting the host leaves unset from its variable. An inventory whose one cluster
+gives only its address, with the password exported:
+
+```yaml
+# host_vars/edge01.yml
+qumulo_api_host: edge01.example.test
+```
+
+```console
+$ read -rs QUMULO_API_PASSWORD && export QUMULO_API_PASSWORD
+$ ansible-playbook -i inventory playbooks/baseline.yml
+```
+
+With more than one, each host carries its own settings, from a vault or from an environment variable of its own:
+
+```yaml
+# host_vars/hub01.yml
+qumulo_api_host: hub01.example.test
+qumulo_api_password: "{{ vault_hub01_password }}"
+```
+
+```yaml
+# host_vars/edge01.yml
+qumulo_api_host: edge01.example.test
+qumulo_api_password: "{{ lookup('ansible.builtin.env', 'EDGE01_PASSWORD') }}"
+```
+
+A host that leaves one of the six settings unset while its variable is exported, and not empty, is refused before the
+module runs, as `hub01` would be if it left out its password. A host that logs in with a token is not refused for the
+user, which a token login never sends, and is given the default user instead. The variable the message names is only
+an example: one `_` stands for each run of characters a variable name cannot hold, and a name that would start with a
+digit or be a `QUMULO_*` variable takes `HOST_` before it, as `HOST_10_0_2_15_API_PASSWORD` for a host named
+`10.0.2.15`. When both the password and the token are exported, it asks for one of them.
+
+```text
+hub01 leaves qumulo_api_password unset and QUMULO_API_PASSWORD is exported, but the run can reach 2 clusters, and the
+QUMULO_* variables fill a host's connection only when it can reach one: set qumulo_api_password for hub01, from a
+vault or an environment variable of its own, such as qumulo_api_password: "{{ lookup('env', 'HUB01_API_PASSWORD') }}"
+```
+
+In an inventory of several, a setting whose variable is not exported, or is exported empty, takes the module's default:
+port `8000`, user `admin`, certificates verified, no password or token, and no expected UUID. A host that sets the password keeps
+`QUMULO_API_TOKEN` out, and one that sets the token keeps `QUMULO_API_PASSWORD` out, in any inventory, so neither is
+refused for the other. To give several clusters one exported value on purpose, write it into the inventory, as
+`qumulo_api_password: "{{ lookup('ansible.builtin.env', 'QUMULO_API_PASSWORD') }}"` in `group_vars/all` does; each
+host then sets the password itself.
+
+`QUMULO_CA_PATH`, `QUMULO_REQUEST_TIMEOUT` and `QUMULO_RETRY_TIMEOUT` apply to every host that leaves them unset, in any
+inventory: one CA bundle can hold the CAs of every cluster, and a timeout sends nothing to a cluster. Two connections
+keep more out. `clone_edge.yml`'s source outside the inventory takes no CA path from `QUMULO_CA_PATH` either, only its
+timeouts. Being a second cluster, it keeps the six settings from the target too for the rest of that run, so such a
+clone needs the target's own settings in its variables; the target still takes `QUMULO_CA_PATH` and the timeouts. `edge_rebuild`'s replay never takes the new edge's admin
+password from `QUMULO_API_PASSWORD`.
+
+The rule covers the hosts the plugin fills. A task that gives `api_host`, and a task of a play of your own on a host
+with none of the connection variables, still take the `QUMULO_*` variables for every option they leave out. The
+plugin reads the controller's environment. It does not see a play's or task's `environment` keyword, which reaches the
+module's process only: in an inventory of several clusters, a covered variable set that way is not refused, and the
+module reads it. Give the host's variable instead.
+
+A few steps work out a connection setting themselves, with the
+[`connection_setting`](../../plugins/filter/connection_setting.yml) filter: `cluster_baseline`'s step 2 plan (the
+port), its check of the user the play connects as, its step 13 switch to the new password of that user (whether a token
+is in use), `edge_rebuild`'s rescue read of whether the edge formed (the port, certificate setting and CA path),
+`admin_password_rotate.yml`'s two logins with the new password (the port, certificate setting and UUID), and its
+carry-over of the new password (the user, and whether a token is in use). They read the host's variables and the controller's `QUMULO_*` variables only, under the
+same rule, and fail with the plugin's refusal where the plugin would refuse the host. A port,
+certificate setting or CA path given through a play's `module_defaults` for `group/qumulo.cluster.qumulo`, or any
+connection setting given through a play's or task's `environment` keyword, reaches the modules but not these steps:
+
+- The plan then judges REST continuity on another port than the modules use: it can refuse a safe run, or pass one
+  that a tenant or network write then refuses part-way.
+- The user check then compares another user: a delete of the user the play connects as is refused only at step 13, by
+  `local_user`, after the earlier steps have written, or a safe delete is refused at step 2.
+- The rescue read can miss an edge that formed and report that it did not, leaving its new UUID out of the report.
+- The carry-over can give later tasks admin's new password when they connect as another user or with a token, or
+  leave them the old one when they connect as admin with a password.
+- The step 13 switch, which sees no token set through an `environment` keyword, gives later tasks the new password in
+  its place: they then log in with a password, as `qumulo_api_username` or `admin`, and fail when the token was another
+  user's.
+- The rotation's logins give their port, certificate setting and UUID themselves, so a port or certificate setting from
+  `module_defaults` does not reach them: they connect with the host's, else with what the filter gives.
+
+Give these settings in the host's variables, or export them, when you run these steps.
+
+#### Where the variables are read
+
+| `cluster` names | Variables read | Not seen |
+|---|---|---|
+| the play's own host (`inventory_hostname`), whether `cluster` names it or [the task names no cluster](#a-task-that-names-no-cluster) | the task's own: inventory, group, play, `vars_files`, role, block and include variables, facts set earlier with `set_fact`, and extra variables (`-e`) | |
+| any other inventory host | that host's inventory and group variables, its facts (set with `set_fact` or gathered), variables from `include_vars`, and the extra variables, rendered in that host's own variables, so `{{ inventory_hostname }}` in them is that host's name | that host's play variables, `vars_files`, role variables and role defaults, and the magic variables `hostvars` and `vars` |
+
+The same name can therefore give different values from different play hosts. A host added with `add_host` is an
+inventory host. A `qumulo_*` variable of another host that reads `hostvars` or `vars`, as in
+`{{ hostvars['hub01.example.test'].qumulo_api_host }}`, is refused as naming an undefined variable, where the same
+variable works when `cluster` names the play's own host. A name that is not in the inventory is refused, `localhost`,
+`127.0.0.1` and `::1` included unless it is the play's own host (`inventory_hostname`), though ansible-core makes up an
+implicit `localhost`.
+
+A cluster that is not in the inventory is added with `ansible.builtin.add_host` before a task names it in `cluster`.
+`add_host` shows the variables it is given in its task result, so give it `no_log: true` whenever it gives a password, a
+token or another secret:
+
+```yaml
+- name: Add the standby cluster, which is not in the inventory
+  ansible.builtin.add_host:
+    name: standby.example.test
+    groups: [qumulo_clusters]
+    qumulo_api_host: 192.0.2.40
+    qumulo_api_username: admin
+    qumulo_api_password: "{{ vault_standby_password }}"
+  no_log: true
+
+- name: Read the standby cluster's version
+  qumulo.cluster.cluster_info:
+    cluster: standby.example.test
+    gather_subset: [version]
+```
+
+#### What a task may give beside `cluster`
+
+| Option | Beside `cluster` |
+|---|---|
+| `request_timeout`, `retry_timeout` | allowed, whichever host `cluster` names |
+| every other connection option: `api_host`, `api_port`, `api_username`, `api_password`, `api_token`, `validate_certs`, `ca_path`, `expected_cluster_uuid` | refused, even when `cluster` names the play's own host |
+
+Where and how to reach the host, and the credentials, come from the host's variables, which [the table
+above](#where-the-variables-are-read) says where the plugin reads, and each setting the host leaves unset from its
+`QUMULO_*` variable as [One cluster or several](#one-cluster-or-several) allows.
+
+- An option that `module_defaults` for `group/qumulo.cluster.qumulo` merges into the task counts as given by the task,
+  so a task in a play whose header sets `api_host` or any other connection option cannot give `cluster`.
+- A connection option given as null or `""` beside `cluster` counts as not given.
+- With `cluster`, the module never takes `api_host` from `QUMULO_API_HOST`. It takes each other setting the host leaves
+  unset from its `QUMULO_*` variable as [One cluster or several](#one-cluster-or-several) allows, and
+  `QUMULO_REQUEST_TIMEOUT` and `QUMULO_RETRY_TIMEOUT` when the task leaves the timeouts out. No environment variable
+  sets `cluster`.
+
+#### A task that names no cluster
+
+For a task that gives no `cluster`, the plugin takes the first of these that applies. In the last two, a connection
+option given as null or `""` counts as not given. In the second and third, the module gets each option exactly as the
+task gives it, and a `""` there still keeps that option's `QUMULO_*` variable out.
+
+1. The task gives `api_host` as null or `""`, directly or through a `module_defaults` merged into it, as a header does
+   for a host whose `qumulo_api_host` is null or `""`. The task is refused, whatever the play host has, because the
+   address came out empty: `api_host is empty: give the cluster's address, or leave api_host out to connect to the play
+   host`. An `api_host` that renders to `omit` is removed, so the task does not give it.
+2. The task gives `api_host` with a value, directly or through the play's own `module_defaults` header, as the logins
+   of `admin_password_rotate.yml` do. The module runs with the options the task gives, and the `QUMULO_*` environment variables apply
+   to the rest. Nothing is filled from the play host.
+3. The play host defines none of the eight connection variables in [the table above](#what-the-hosts-variables-give); a
+   variable that is defined counts, even when it is null or `""`. The module runs with the options the task gives, and
+   the `QUMULO_*` environment variables apply to the rest. A task of one of the collection's own roles is refused
+   instead: `<host> has no qumulo_api_host: set it to the address of the cluster's REST API; the <role> role never
+   connects to the cluster that the QUMULO_* environment variables name`, where `<role>` is the role's full name, such
+   as `qumulo.cluster.cluster_baseline`. Every task the role runs counts, whether the play runs the role from `roles`,
+   `include_role` or `import_role` or as a dependency of a role of its own, and whether the task is in a file that an
+   `include_tasks` or `import_tasks` inside the role runs. A role of the same name from another collection, or from a
+   roles path, does not count. The plugin makes this check, so `--start-at-task` and `--skip-tags always` do not skip
+   it. Set `qumulo_api_host` for the host; the settings it leaves out still come from the `QUMULO_*` variables as in
+   5.
+4. The task gives `api_username`, `api_password` or `api_token` with a value, and no `api_host`. The task is refused,
+   naming the options that it gives: `the task gives <options> without api_host; give api_host with them and the rest
+   of the connection`. They could be another cluster's, and the play host's address
+   would receive them. Give `api_host` with them.
+5. Otherwise the module gets the connection that the play host's variables give. The plugin reads them exactly as for
+   `cluster: <inventory_hostname>`: the same variables, from [the task's own](#where-the-variables-are-read), the same
+   `QUMULO_*` variables, under the [same rule](#one-cluster-or-several), and defaults for what they leave unset, and the
+   same [refusals](#refusals). A play host with some of the variables but no usable `qumulo_api_host`
+   is refused by name; the module does not fall back to `QUMULO_API_HOST`. An `api_port`, `validate_certs`, `ca_path`,
+   `expected_cluster_uuid`, `request_timeout` or `retry_timeout` that the task gives, or that a `module_defaults`
+   merges into it, wins over the host's variable. These change only how the play host's own address is reached and
+   checked.
+
+To log in to the play host in another way for one task, such as with a password where the host has a token, give
+`api_host` with the credentials and the host's settings, as the logins of
+[`playbooks/admin_password_rotate.yml`](../../playbooks/admin_password_rotate.yml) do. A task that gives `api_host`
+keeps its options, so no variable can replace them. The play host's variables set in the task's `vars` are not
+dependable for this: a fact set earlier in the run with `set_fact`, and an extra variable (`-e`), win over them.
+
+```yaml
+- name: Log in as admin with the new password
+  qumulo.cluster.cluster_guard:
+    api_host: "{{ qumulo_api_host }}"
+    api_username: admin
+    api_password: "{{ qumulo_api_password_after }}"
+    api_token: ""
+    api_port: "{{ qumulo_api_port | default(none) | qumulo.cluster.connection_setting('api_port') }}"
+    validate_certs: "{{ qumulo_validate_certs | default(none) | qumulo.cluster.connection_setting('validate_certs') }}"
+    ca_path: "{{ qumulo_ca_path | default(omit, true) }}"
+    expected_cluster_uuid: "{{ qumulo_cluster_uuid | default(none) | qumulo.cluster.connection_setting('expected_cluster_uuid') | default('', true) }}"
+```
+
+The `api_token: ""` keeps `QUMULO_API_TOKEN` out. The
+[`connection_setting`](../../plugins/filter/connection_setting.yml) filter gives the port, certificate setting and
+UUID as the plugin's own connection would, from the `QUMULO_*` variables only in an inventory of one cluster, and
+fails with the plugin's refusal where the plugin would refuse the host; a CA path the host leaves unset is left out,
+for `QUMULO_CA_PATH`.
+
+Where the module runs with the task's own options, it reads the `QUMULO_*` environment variable of each option the task
+leaves out. Where the plugin fills the connection from the play host, it reads the `QUMULO_*` variable of each setting
+the host and the task leave unset, apart from `QUMULO_API_HOST`, as [One cluster or several](#one-cluster-or-several)
+allows.
+
+#### Refusals
+
+A refusal fails the task before the module runs, and its message names hosts, variables and options, never a value.
+[Connecting](troubleshooting.md#connecting) lists each message with its cause and fix.
 
 ### Variables the baseline replaces during a run
 
@@ -100,16 +423,153 @@ replaces none of them for a change it only predicts.
 
 ## Areas
 
-`cluster_baseline` applies the areas in this order. An area whose variable is unset is left alone. The step numbers are
-those of the role's documentation.
+`cluster_baseline` applies the areas in this order. The step numbers are those of the role's documentation. An area
+whose variable is unset, or set to null of any type, is left alone. Any other variable set to null, apart from a
+[connection variable](#connection) in a `module_defaults` header such as those of the plays in [Set up an
+inventory](../how-to/set-up-inventory.md#check-the-connection), reads as unset too: the step it
+gates is skipped, a list reads as empty, a scalar is left out of the module call, and a setting whose default the role
+computes, such as `cluster_baseline_artifact_dir` or `cluster_baseline_check_mode`, takes that default. A null is not an empty
+list: `qumulo_user_defined_mappings: []` removes every mapping, and an empty list declares its area to the ownership
+check, where null declares nothing and skips the step. The exception is a variable whose argument specification gives it
+a default. Ansible's role argument check refuses null for it with `Validation of arguments failed` before any task runs.
+In `cluster_baseline` those are `cluster_baseline_guard`, `cluster_baseline_replication_on_held`,
+`qumulo_managed_by`, `qumulo_replication_port` and `qumulo_take_over_from_terraform`.
+`qumulo_allow_management_disruption` and `qumulo_allow_deferred_policy_lock_keys` have a default too, but the role's vars
+set them, so a null in the inventory never reaches the check.
 
-Step 1 is `cluster_guard`, unless `cluster_baseline_guard` is `false`. Step 2 holds five checks that fail before
-anything is written: the ownership check, no quota, snapshot policy or S3 bucket under a spoke root (G-SPOKE-PATHS),
-no path with both a mode and an ACL (G-FS-ACL-MODE), every `lock_key` in `qumulo_snapshot_policies` held by the file
-system key store unless `-e qumulo_allow_deferred_policy_lock_keys=true` is given, and no keytab to install beside a
-domain join (G-KRB-AD). Whenever the inventory declares `qumulo_tenants`, `qumulo_network`, `qumulo_smb_shares`,
-`qumulo_nfs_exports`, `qumulo_nfs_settings` or `qumulo_factory_defaults`, step 2 also reads the cluster's tenants and plans steps 3a to 20a ([Tenants](#tenants)). Step 8 is the license Qumulo
-issues outside the role (G-LICENSE), and step 12, the encryption key store, is not in this release.
+A key of a dict variable set to null, such as `qumulo_capacity: {free_threshold: ~}`, reads as left out too. So
+`qumulo_time.use_ad_for_primary: ~` does not turn the Active Directory time source off, `qumulo_ssl.ca_path_after: ~`
+does not switch the run's certificate verification or waive the certificate step's refusal, and `qumulo_portal.roots: ~`
+reads as no roots. There are two exceptions.
+
+- The role argument check refuses null, with `Validation of arguments failed` before any task runs, for a key whose
+  argument specification lists choices, as it does for a top-level variable with a default. In
+  `cluster_baseline` those keys are `qumulo_capacity.license`, `qumulo_factory_defaults.nfs_root_export`,
+  `qumulo_factory_defaults.smb_files_share`, `qumulo_filesystem_settings.permissions_mode`,
+  `qumulo_filesystem_settings.atime_granularity`, `qumulo_filesystem_settings.notify_recursive_mode`,
+  `qumulo_kerberos.keytab_state`, `qumulo_portal.type`, `qumulo_smb_settings.session_encryption`,
+  `qumulo_smb_settings.snapshot_directory_mode`, `qumulo_smb_settings.supported_dialects` and `qumulo_time.source`. In
+  `edge_cache_resize` it is `qumulo_capacity.license`.
+- A required key set to null passes that check, since the key is present and a `raw` option takes null. The
+  role refuses it before it writes anything, with `<host>: qumulo_ad.domain is set to null. Each is required: set it,
+  or leave its variable unset`. `cluster_baseline` does this for `qumulo_ad.domain`, `qumulo_portal.hub`,
+  `qumulo_ssl.certificate` and `qumulo_ssl.private_key`, and so do the predestroy phase and the preconditions of
+  `edge_rebuild`, before the drain and before the replay forms the edge, where a null `qumulo_portal.hub` meets the
+  rebuild's own hub check first, which asks for a host in the `qumulo_hubs` group. `edge_cache_resize` refuses a null
+  `qumulo_capacity.clamp` with `<host>: qumulo_capacity.clamp is set to null; set it to the target clamp, such as 4TB`,
+  before it reads the edge.
+
+A key of an entry of a list variable set to null reads as left out too, as for a dict key, apart from the keys the
+argument check refuses, below, the keys it requires, and the four nested keys of an export's `restrictions` or a
+share's `network_permissions` that step 2 refuses, in the table. A required `raw` key passes the check set to null, as a dict's
+required key does: step 2 refuses a null `name` of a `qumulo_local_users` or `qumulo_local_groups` entry, and step 21 a
+null `source_path` or `target_path`, as the table says. A required key of another type fails the check with `Validation
+of arguments failed`: `qumulo_role_members[].members`, a list. A `qumulo_directories` entry's `mode: ~` reads as no
+mode, and these keys read as follows.
+
+| Key set to null | Reads as |
+|---|---|
+| `purge` of a `qumulo_local_groups` or `qumulo_role_members` entry, `allow_admin_password_change` of a `qumulo_local_users` entry | `false` |
+| `allow_data_loss` of a `qumulo_file_acls` or `qumulo_s3_buckets` entry, `create_fs_path` of a `qumulo_smb_shares`, `qumulo_nfs_exports` or `qumulo_s3_buckets` entry, `allow_remove_self` of a `qumulo_s3_bucket_policies` entry, `recreate` of a `qumulo_snapshot_policies` entry | left out of the module call, so the module's own default applies |
+| `host_restrictions`, `read_only` or `require_privileged_port` of a `restrictions` entry of a `qumulo_nfs_exports` entry, `address_ranges` of a `network_permissions` entry of a `qumulo_smb_shares` entry, and the same in `qumulo_tenants[].nfs_exports[]` and `.smb_shares[]` | refused: left out, each would take the module's default, which matches every host or address or is false, so step 2 refuses the null before anything is written, naming each, as `<host>: these nested keys are set to null: qumulo_nfs_exports[0] /exports/a restrictions[0].host_restrictions` |
+| `secret_destination` of a `qumulo_s3_access_keys` entry, null or an empty string | unset, so a new key's secret goes where [S3](#s3) says |
+| `source_path` or `target_path` of a `qumulo_replication_relationships` entry | missing: step 21's declarations check refuses the entry with `<host>: <source host>:<source path> to <target host>:<target path> needs source_path and target_path`, a null source path shown as `?` and a null target path as `/`; the steps before 21 have applied by then |
+| `path` of a `qumulo_directories` entry of the target of a present relationship | missing: step 21's declarations check refuses the relationship with `<host>: <source host>:<source path> to <target host>:<target path>: <target host>'s qumulo_directories[<n>] has no path`, one problem for each such entry and each present relationship into that target, `<n>` being its index in the list; the steps before 21 have applied by then |
+
+The role argument check refuses null, with `Validation of arguments failed` before any task runs, for a key whose
+argument specification lists choices or gives a default, as it does for a top-level variable with a default. In
+`cluster_baseline` those keys are the `state` of an entry of each list variable that has one, and:
+
+- `qumulo_local_users[].update_password`;
+- `qumulo_audit_destinations[].type` and `log_format`;
+- `qumulo_file_acls[].control` and `posix_special_permissions`;
+- `qumulo_nfs_exports[].fields_to_present_as_32_bit`;
+- `qumulo_s3_buckets[].versioning`;
+- `qumulo_smb_shares[].offline_files_caching_mode`;
+- `qumulo_replication_relationships[].allow_non_empty_target`, `recreate`, `strict_capacity` and `target_gone`.
+
+The check refuses null the same way for such a key of a list or a dict nested in an entry, or of a list in a dict:
+
+- `qumulo_smb_shares[]` and `qumulo_tenants[].smb_shares[]`: `permissions[].rights` and `.type`, and
+  `network_permissions[].rights` and `.type`;
+- `qumulo_tenants[].smb_shares[].state` and `.offline_files_caching_mode`;
+- `qumulo_tenants[].nfs_exports[].state` and `.fields_to_present_as_32_bit`;
+- `qumulo_nfs_exports[]` and `qumulo_tenants[].nfs_exports[]`: `restrictions[].required_authentication_mode` and
+  `.user_mapping`;
+- `qumulo_tenants[].networks[].type` and `qumulo_network.frontend_networks[].type`;
+- `qumulo_file_acls[].aces[].flags`, `.rights` and `.type`;
+- `qumulo_replication_relationships[].blackout_windows[].on_days`;
+- `qumulo_snapshot_policies[].schedule.fire_every_interval`, `.frequency` and `.on_days`;
+- `qumulo_s3_buckets[].default_retention.units`.
+
+A `state` of a `qumulo_replication_relationships` or `qumulo_directories` entry that is set but is neither `present`
+nor `absent`, null included, is refused by the argument check of the host that declares it. Each run that reads such
+entries without the declaring host's argument check refuses it the same way, with the name of the host the check runs
+on first (in `upgrade.yml`, the play's first host) and these messages, joined by
+`; ` when more than one applies. A baseline run refuses them at step 2, before anything is written; every other run,
+`edge_rebuild` included, refuses them before its first call to a cluster:
+
+- `qumulo_replication_relationships entries into this cluster with a state other than present or absent: <source host>:<source path> (<state>)`;
+- `qumulo_replication_relationships entries with a state other than present or absent: <host>:<source path> to <target> (<state>)`;
+- `qumulo_directories entries with a state other than present or absent: <host>:<path> (<state>)`.
+
+Each message is followed by `; set state to present or absent on that host's entry; its own baseline refuses it too`.
+The state prints as JSON, such as `null`, `""` or `"presnt"`. Fix it on the host that owns the entry.
+
+A play of your own that calls the `cluster_upgrade` role, `upgrade_plan` or `replication_restore_step` gets these
+refusals from them too. The role checks the relationships of the play's hosts before its first call to a cluster, with
+the play's first host named first. `upgrade_plan` checks every host's `relationships` before it plans, and
+`replication_restore_step` checks its `relationships` and `directories` before it decides anything; neither module
+names a host first. None of the three gives the first message. The role and `upgrade_plan` refuse an entry that is not a
+mapping with the messages below. `replication_restore_step`'s argument check refuses such an entry first, with Ansible's
+`Elements value for option ...` error, except that it reads a `key=value` or JSON string as the mapping it spells and
+then checks that mapping's `state`.
+
+The check asks whether a run reads an entry before it reads the entry's state, so another host's entries that a run
+never reads are left to that host's own baseline, whatever they hold. Below, a target is the target of one of the host's
+relationships that is not `absent`. Each run reads:
+
+- step 21 on a source: the `qumulo_directories` of each target and every relationship into each target;
+- step 21's second entry point, on the target: every relationship into the cluster and, when it pairs one, the
+  cluster's own `qumulo_directories`;
+- the rebuild (`predestroy.yml` and `preconditions.yml`): every relationship into the edge, the `qumulo_directories` of
+  each target and every relationship into each target;
+- the license play of `edge_license_complete.yml`: the edge's own relationships, every relationship into the edge, and
+  the `qumulo_directories` of the edge and of each target;
+- the restore: the edge's own relationships and the `qumulo_directories` of the edge and of each target;
+- `replication_failover`: the source host's own relationships;
+- `upgrade.yml`: the relationships of every host in `qumulo_clusters`, checked once for the fleet.
+
+An entry a run reads that is not a mapping is refused, with one of these messages and `<n>` the entry's index in the
+list:
+
+- `<host>'s qumulo_replication_relationships[<n>] is not a mapping`;
+- `<host>'s qumulo_directories[<n>] is not a mapping`.
+
+[Playbooks and roles](playbooks-and-roles.md#roles) lists the runs that make this check under `replication_states.yml`.
+A null `allow_non_empty_target`, `recreate`, `strict_capacity`, `target_gone` or `blackout_windows[].on_days` of a
+relationship another host declares fails `replication_pair`'s own argument check.
+
+Step 1 is `cluster_guard`, unless `cluster_baseline_guard` is `false`. Step 2 holds seventeen checks that fail before
+anything is written, the first two of them before the guard reads the cluster: first, no
+`qumulo_allow_management_disruption`, `qumulo_allow_deferred_policy_lock_keys` or `qumulo_replication_release` in the
+inventory ([Run-level variables](#run-level-variables)); then `qumulo_replication_release`, when the run gives one, a
+list of well-formed entries, which also needs no cluster; then no `qumulo_ad.domain`, `qumulo_portal.hub`,
+`qumulo_ssl.certificate` or `qumulo_ssl.private_key` set to null, no directory `mode` or share
+`default_file_create_mode` or `default_directory_create_mode` that is not a string, such as an unquoted `0644`, which
+YAML reads as a number (while `qumulo_portal` declares type `paused` or `suspended`, step 17 checks it, on the entries a
+run applies), the ownership check, no quota, snapshot policy or S3 bucket under a spoke root (G-SPOKE-PATHS), no path
+with both a mode and an ACL (G-FS-ACL-MODE), no null `host_restrictions`, `read_only`, `require_privileged_port` or
+`address_ranges` in an export's or a share's nested entries, every `lock_key` in `qumulo_snapshot_policies` held by the
+file system key store unless `-e qumulo_allow_deferred_policy_lock_keys=true` is given, no keytab to install beside a
+domain join (G-KRB-AD), no `state` other than `present` or `absent`, null included, on an entry of the `qumulo_directories` of the target of a relationship that is not `absent` or on a relationship into such a target (step 21's check, which names the host and the entry), then no target host that declares the relationship's target path with a key other than `path` and `state`, or with `state: absent`, for a present relationship (step 21's check of the target path, which names the relationship), then the hub's `qumulo_portal_hosts`, and the `qumulo_directories` of each relationship's target with an edge target's `qumulo_capacity`, taking only what the baseline's argument specification takes (steps 16 and 21 hand the hub's `qumulo_portal_hosts` to `portal_pair` and each target's `qumulo_directories` to `replication_pair`, and `replication_pair` checks an edge target's `qumulo_capacity`, which it reads from that host's own variables, against the same options; each of those checks would refuse a bad key only at its step, after earlier steps have written), no `qumulo_local_users` or `qumulo_local_groups` entry with a null or empty `name`, no built-in
+`admin`, `guest`, `Users` or `Guests` declared `absent`, no `qumulo_local_users` entry declared `absent` that names
+the user the play connects as (`qumulo_api_username`, else `QUMULO_API_USERNAME` in an inventory of one cluster, else `admin`; with several clusters an exported `QUMULO_API_USERNAME` is refused) when the play connects
+with a password, and no two entries of `qumulo_local_users` and
+`qumulo_local_groups` together whose names match in any letter case. Whenever the inventory declares `qumulo_tenants`,
+`qumulo_network`, `qumulo_smb_shares`, `qumulo_nfs_exports`, `qumulo_nfs_settings` or `qumulo_factory_defaults`, step 2
+also reads the cluster's tenants and plans steps 3a to 20a ([Tenants](#tenants)). Step 8 is the license Qumulo issues
+outside the role (G-LICENSE), and step 12, the encryption key store, is not in this release.
 
 | Step | Variable | Module | Area name |
 |---|---|---|---|
@@ -151,7 +611,7 @@ The reasons for the order are in [Architecture](../explanation/architecture.md#t
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `cluster_baseline_guard` | `true` | Run `cluster_guard` first, checking the UUID and waiting until the cluster is ready. |
+| `cluster_baseline_guard` | `true` | Run `cluster_guard` after the check of the inventory's consents, checking the UUID and waiting until the cluster is ready. |
 | `cluster_baseline_check_mode` | `ansible_check_mode` | Whether the role's tasks run in check mode. Defaults to `ansible_check_mode`, which is true only under `--check` and stays false under the `check_mode` keyword; `clone_edge.yml` sets this variable from `clone_edge_check_only`. |
 | `cluster_baseline_replication_on_held` | `fail` | What step 21 does with a held relationship: `fail` fails the step after its other relationships, `report` keeps the relationship as a result with status `held` and writes nothing. |
 | `cluster_baseline_artifact_dir` | an `artifacts` directory beside the inventory source that defines the host | Where a new S3 key's secret is written. |
@@ -163,8 +623,13 @@ The reasons for the order are in [Architecture](../explanation/architecture.md#t
 Variable: `qumulo_network`. Step 3.
 
 - `frontend_networks` is the whole set: a network the cluster has and the list leaves out is removed.
-- A change that drops `qumulo_api_host` from the cluster's addresses fails unless
-  `qumulo_allow_management_disruption` is `true` and `qumulo_api_host_after` names the address to use afterwards.
+- A change that drops `qumulo_api_host`, where that is an IP address, from the cluster's addresses fails unless
+  `-e qumulo_allow_management_disruption=true` is given on a run limited to the cluster and `qumulo_api_host_after` names
+  the address to use afterwards.
+  Where `qumulo_api_host` is a name, a change that drops one of its addresses fails while `qumulo_api_host_after` is
+  unset, whatever the flag says, also where the document keeps other addresses of the name, since the play may try the
+  dropped one first and wait out `request_timeout` there; `qumulo_api_host_after` set to an address the document keeps
+  lets it through.
 - On a cluster whose network the host manages, such as a host-managed cloud cluster, every network has type `HOST`,
   and only its name, tenant, netmask and floating ranges can change.
 - A flat network names its tenant with `tenant`, a tenant's name. `tenant_id` is deprecated: the role accepts it for one
@@ -177,9 +642,6 @@ Variable: `qumulo_network`. Step 3.
   gives a gateway of that version warn and pass.
 
 ### Tenants
-
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
 
 Variables: `qumulo_tenants`, `qumulo_management_network`, `qumulo_cluster_port`, `qumulo_cluster_kind`. Steps 2, 3a, 3, 3b
 and 20a, and the tenant keys of steps 18 and 19.
@@ -197,9 +659,13 @@ it is. `ansible-doc -t role qumulo.cluster.cluster_baseline` lists the keys.
   and its shares and exports are in `smb` or `nfs` as well, and the tenants are in `tenants` ([Ownership](#ownership)).
 - `qumulo_management_network` is the id of the network the play reaches the cluster on, or a list of ids, such as two
   for a name with an IPv4 and an IPv6 network. It is used when two or more tenants remain after a write. Declare it for a
-  play behind NAT or a load balancer, or when the cluster's network status is unavailable. `0` is a network id.
+  play behind NAT or a load balancer, or when the cluster's network status is unavailable. `0` is a network id. It names
+  the network of `qumulo_api_host`, so it applies to `qumulo_api_host_after` only when that resolves to the same
+  addresses ([Where the play connects from step 3](../explanation/multitenancy.md#where-the-play-connects-from-step-3)).
+  Null and `""` read as unset.
 - `qumulo_cluster_port` is the port the cluster listens on for the play, when a load balancer or tunnel maps the port the
-  play connects to onto another. Unset, the rule takes `qumulo_api_port`, and at port 443 it needs both
+  play connects to onto another. Unset, the rule takes the port the play connects to: `qumulo_api_port`, else
+  `QUMULO_API_PORT` in an inventory of one cluster, else `8000`, an exported one being refused with several, and at port 443 it needs both
   `rest_api_enabled` and `web_ui_enabled` on the tenant that holds the play's network. Declare `443` when your port is
   mapped onto 443.
 - `qumulo_cluster_kind` is `cnq`, `edge` or `baremetal`. Step 2 refuses every tenant write to a cloud cluster: `cnq`,
@@ -247,6 +713,10 @@ Variable: `qumulo_authoritative_dns`. Step 4.
 - Once a name is set, the cluster cannot clear it (G-DNS-FQDN-CLEAR). `enabled: false` stops the answers.
 - When `qumulo_terraform_owned_areas` lists `dns.fqdn`, declaring `enabled` or `fqdn` fails at the ownership check
   ([Ownership](#ownership)). `host_restrictions` and `record_ttl_seconds` still apply.
+- A `record_ttl_seconds` other than `0` needs Qumulo Core 7.10.3 or later. On an older release, such as 7.10.0.3, step 4
+  refuses it at the authoritative DNS task, after the earlier steps and step 4's `qumulo_dns` have written their areas.
+  A check run refuses it at the same task and writes nothing. A capture of such a release holds `record_ttl_seconds` as
+  null, which the role leaves unset.
 
 ### Time
 
@@ -363,10 +833,37 @@ Variables: `qumulo_local_groups`, `qumulo_local_users`. Step 13.
 
 - The role creates the groups without members, then the users, then sets the groups' members. A primary group must
   exist before its users.
+- Each entry needs a `name`. The argument specification takes a null or empty one, so step 2 refuses an entry whose
+  `name` is null or empty, before it writes anything and in a check run too. In YAML, a `name:` with nothing after it
+  is null.
+- The cluster never deletes the built-in users `admin` and `guest` or the built-in groups `Users` and `Guests`. Step 2
+  refuses an entry of one of them with `state: absent`, in any letter case, before it writes anything and in a check
+  run too; `local_user` and `local_group` refuse it from any connection, but only at step 13.
+- The cluster keeps local user and group names unique together, without regard to letter case: on Qumulo Core 7.10.3 it
+  refused a group named like an existing user, a user named like an existing group, and `Straße` against `STRASSE`.
+  Step 2 therefore refuses two entries of `qumulo_local_users` and `qumulo_local_groups` together whose names match in
+  any letter case, such as two users (`IT-User` and `it-user`), two groups, or a user and a group (`svc-backup`), before
+  it writes anything and in a check run too, whatever each entry's `state`. Without the check, two entries of one
+  list would both apply to one user or group, the later one last, and a user and a group both declared present would
+  fail at step 13 on the cluster's refusal, after the earlier steps had written. The role never changes the letter case
+  of an existing user or group: a change of letter case takes the old name declared `absent`, and dropped from every
+  group's `members`, in one run, and the new one `present` in the next, and the user or group gets a new id.
 - A local password cannot be read back (G-PASSWORD). `update_password: on_create`, the default, sends it only when the
   user is created. `always` sends it on every run and reports a change each time.
 - Changing the password of `admin` needs `allow_admin_password_change`, because the server applies it to every node's
   console and SSH password too (G-ADMIN-OS).
+- A change to the password of the user the play connects as needs `qumulo_allow_management_disruption`. The delete of
+  that user (`state: absent`) is refused whatever the run sets, because the cluster removes the user's access tokens
+  with it and every later request of the run would fail, starting with the rest of step 13, and so would every later
+  run until the inventory connects as another user. The refusal comes in a check run too: with a password connection
+  whose user (`qumulo_api_username`, else `QUMULO_API_USERNAME` in an inventory of one cluster, else `admin`; with several clusters an exported `QUMULO_API_USERNAME` is refused) names the entry in any letter case, the
+  baseline refuses it before it writes anything;
+  with an access token, or a login name that comparison misses, such as one qualified with the cluster's own name
+  (`CLUSTER\svc`), or with any domain on a cluster joined to none, step 13 refuses it through `local_user`.
+  The role does not pass `qumulo_allow_management_disruption` to `local_user` for a delete, so the baseline words that
+  refusal as `delete it from a run that connects as another user. qumulo_allow_management_disruption does not lift this`,
+  in place of the module's advice to set `allow_management_disruption`. [Respond to a
+  refusal](../how-to/respond-to-a-refusal.md#change-the-connection) says how to delete such a user.
 - `qumulo_api_password_after` is not a key of these variables ([Connection](#connection)); [Rotate the admin
   password](../how-to/rotate-admin-password.md) has the procedure.
 
@@ -374,9 +871,9 @@ Variables: `qumulo_local_groups`, `qumulo_local_users`. Step 13.
 
 Variable: `qumulo_ad`. Step 14.
 
-On an edge, `join_user` and `join_password` are what let the rebuild's predestroy phase delete the computer account and
-record that the old edge left the domain. A replay with `qumulo_ad` refuses to join under the old name without that
-record, unless `edge_rebuild_old_edge_destroyed` is `true`.
+On an edge, `join_user` and `join_password`, neither empty nor null, are what let the rebuild's predestroy phase
+delete the computer account and record that the old edge left the domain. A replay with `qumulo_ad` refuses to join
+under the old name without that record, unless `-e edge_rebuild_old_edge_destroyed=true` is given.
 
 ### Kerberos
 
@@ -387,9 +884,9 @@ The keys, their types and which are `no_log` are in `ansible-doc -t role qumulo.
 
 - `keytab` is base64, and whitespace in it is ignored. `keytab_state: absent` deletes the cluster's keytab, and the role
   then ignores `keytab` and `keytab_path`.
-- The keytab step runs when `keytab`, `keytab_path` or `keytab_state` is defined, with `kerberos_keytab`. The settings
-  step runs when `use_alt_security_identities_mapping` is defined, with `kerberos_settings`. Each receives the keys of
-  `qumulo_kerberos`, never the variable whole.
+- The keytab step runs when `keytab`, `keytab_path` or `keytab_state` is set and not null, with `kerberos_keytab`. The
+  settings step runs when `use_alt_security_identities_mapping` is set and not null, with `kerberos_settings`. Each
+  receives the keys of `qumulo_kerberos`, never the variable whole.
 - A keytab to install, with `keytab` or `keytab_path` and no `keytab_state: absent`, fails the role before its first
   write when `qumulo_ad` is also declared (G-KRB-AD). `keytab_state: absent` beside `qumulo_ad` deletes the keytab, then
   joins.
@@ -431,8 +928,41 @@ Variables: `qumulo_portal`, `qumulo_portal_hosts`. Step 16.
 - `qumulo_portal` is declared on the spoke. `hub` names an inventory host with a `qumulo_cluster_uuid`; the edge
   rebuild also requires it to be in `qumulo_hubs`.
 - Step 16 checks that both clusters run one Qumulo Core version, proposes the spoke portal and its roots, accepts and
-  authorizes them on the hub, and waits until the portal is ACTIVE.
+  authorizes them on the hub, sets the declared `type`, and waits until the portal is ACCEPTED with that type and ACTIVE
+  (INACTIVE for `suspended`).
 - A `spoke_root` must not exist on the spoke yet, and its parent directory must. A `hub_root` must exist on the hub.
+- Changing `type` of an accepted portal from `read_write` to `read_only` needs Qumulo Core 7.10.3 or later on the hub;
+  below it, step 16 fails at the hub's task before it writes, in check mode too.
+- `qumulo_portal.type` is `read_write` by default, `read_only`, `paused` or `suspended`; the `portal_pair` role's
+  `portal_pair_type` takes the same values. The role sets it on every run, like any declared value, so a portal that
+  someone paused by hand while the inventory says `read_write` is set back to `read_write` by the next run, and `--check`
+  and `--diff` show that first. `paused` and `suspended` need Qumulo Core 7.11.0 or later on the hub; below it step 16
+  fails before the spoke proposes anything, naming the hub's release. A spoke proposes a portal only `read_write` or
+  `read_only`, so with no accepted portal and a declared `paused` or `suspended`, step 16 proposes it `read_write`, and
+  the hub step accepts it and sets the declared type in the same run. `capture_info` declares the type it reads,
+  `paused` and `suspended` included, so a captured inventory replays, and a rebuilt edge comes back in its declared
+  type.
+- Step 16 fails, before it sends the change, when `type` is `paused` or `suspended` and the hub reads the accepted
+  portal of another type DISCONNECTED, after the hub's task has waited up to 60 seconds for the status to clear, or with
+  a timeout in its place if `portal_pair_wait_timeout` runs out first. It also fails when the portal already reads
+  PAUSING or SUSPENDING and DISCONNECTED, as a change sent while the link was down leaves it: after 60 seconds, or with
+  a timeout in its place if `portal_pair_wait_timeout` runs out first, and at once in a check run. That refusal says to
+  restore the link and run again once the change has completed. With `type: paused` it also fails when a pause that
+  finished during step 16 (one it sent, or one it read PAUSING) has read DISCONNECTED, and not ACTIVE since, for 60
+  seconds, saying that the pause drained the edge into the hub; a portal already paused when step 16 starts gets no such
+  refusal and is waited for until `portal_pair_wait_timeout`, as the `type` option of
+  [portal_hub](../../plugins/modules/portal_hub.py) says.
+- While `type` is `paused` or `suspended`, steps 17 to 19 skip each `qumulo_directories` and `qumulo_file_acls` entry
+  whose `path` is a spoke root or lies under one, and each SMB share and NFS export whose declared `fs_path`, or without
+  one (or with `fs_path: null`) the `fs_path` the cluster gives it, lies in one. The roots are those of
+  `qumulo_portal.roots` and the ones on the spoke's record that step 16 reads, so a root the portal still authorizes but
+  the inventory no longer declares is held too. In a check run the skip applies while the spoke reads either type or
+  PAUSING or SUSPENDING. One warning names each skipped entry (G-PAUSED-SPOKE-ROOTS), a
+  share or an export with its tenant or tenants, and the run after `type` is set back applies them; a portal resumed
+  with `portal_hub` or the UI needs that baseline run too. `cluster_baseline_paused_hand_offs` holds the warning's line,
+  `[]` when nothing is skipped, and the rebuild's report hands it off. A directory declared `state: absent` there is
+  skipped too; the removal of a share or an export is not. The [spoke_root](../../plugins/filter/spoke_root.yml) filter
+  tests whether a path is in a spoke root.
 
 [Pair an edge with its hub](../how-to/pair-edge-with-hub.md) has the procedure.
 
@@ -461,7 +991,9 @@ The step makes these checks once, before it touches any relationship, and fails 
 
 - The target is an inventory host with a `qumulo_cluster_uuid` and a `qumulo_replication_address`.
 - The target host declares the target path in its `qumulo_directories`, path only, with no entry inside it. The
-  source host's run creates the directory when the play does not include the target.
+  source host's run creates the directory when the play does not include the target. Step 2 makes the check of the
+  target path's own entry too, for a `present` relationship, so that a key other than `path` and `state`, or `state: absent`, is
+  refused before anything is written, with the same message.
 - No target path is `/`, declared twice or nested on one target host, or inside a portal root on it.
 - No two hosts declare one replication address and port.
 - No host's `qumulo_previous_cluster_uuids` holds its own UUID.
@@ -604,6 +1136,14 @@ Two variables say who owns what:
   `cnq` or unset, since the provider applies its floating addresses again on CNQ, and nothing when it is `edge` or
   `baremetal`. The Terraform plugin always passes the output's list, and for a `cnq` entry with `terraform_provider`
   refuses a list that does not name `network.floating_ips`; the role refuses such a list in a hand-written inventory.
+- Each name in `qumulo_terraform_owned_areas` may be any string. The role ignores a name that is none of its areas, and warns of it
+  once a run on each host, naming each such name. `capture.yml` and `clone_edge.yml` ignore it and warn the same way. A
+  misspelt name therefore leaves that area to the role.
+- A `qumulo_terraform_owned_areas` given as a string, such as `smb,nfs` from an INI inventory or `-e`, is read as a list
+  split on commas, as `capture.yml` and `clone_edge.yml` read it. Spaces around a name are dropped, so `smb, nfs`
+  names `smb` and `nfs`. Empty names are dropped too, so an empty string names no area. A list written as JSON text
+  with `-e key=value` is a string as well, split at its commas, so give a list on the command line as JSON, as in
+  `-e '{"qumulo_terraform_owned_areas": ["smb", "nfs"]}'`.
 - With `network.floating_ips` owned, `qumulo_network` may still declare the networks, and the role keeps the cluster's
   floating addresses. Declaring `floating_ip_ranges` in `qumulo_network` is refused before any write, and the message
   names where each range is declared and the owner; a tenant's `networks` with `floating_ip_ranges` are refused by the
@@ -617,8 +1157,9 @@ Two variables say who owns what:
 
 ### Area map
 
-`cluster_baseline_area_variables` in `roles/cluster_baseline/vars/main.yml` is the map. An area declared by several
-variables is declared by any of them. A dotted name is one key of the variable before the dot.
+`cluster_baseline_area_variables` in `roles/cluster_baseline/vars/main/ownership.yml` is the map. An area declared by several
+variables is declared by any of them. A dotted name is one key of the variable before the dot. A variable set to null,
+of any type, declares nothing, and nor does a dotted key set to null.
 
 | Area | Variables it guards |
 |---|---|
@@ -679,61 +1220,114 @@ The reasons are in [Terraform ownership](../explanation/terraform-ownership.md).
 
 ## Run-level variables
 
-Variables given with `-e` for one run. Ansible cannot tell a variable given with `-e` from one the inventory defines, so
-a value in the inventory is read too, and `-e` outranks it ([Precedence](#precedence)). `qumulo_rebuild`,
-`qumulo_new_cluster_uuid` and `qumulo_replication_release` belong on the command line only: in the inventory they apply
-to every later run, and a release that lifts nothing fails the run.
+Variables given with `-e` for one run. Some of the variables on this page are not read from the inventory.
+`edge_rebuild` sets the consents `edge_rebuild_allow_data_loss`, `edge_rebuild_ignore_drift`,
+`edge_rebuild_acknowledge`, `edge_rebuild_old_edge_destroyed`, `qumulo_allow_deferred_policy_lock_keys` and
+`qumulo_allow_management_disruption`, and the declaration `qumulo_rebuild`, in its own vars. `cluster_baseline` sets
+`qumulo_allow_deferred_policy_lock_keys` and `qumulo_allow_management_disruption`, and holds
+`qumulo_replication_release` null. `edge_cache_resize` sets `edge_cache_resize_allow_rebuild`, `portal_pair` sets
+`portal_pair_allow_data_loss`, `replication_pair` sets `replication_pair_release`, and `replication_failover` sets its
+three consents. Role vars outrank `group_vars`, `host_vars`, a play's `vars` and `vars_files`, so a value there has no
+effect. Anything a playbook sets closer to the role or during the run outranks role vars, such as `-e`, the include's
+or import's `vars`, a block's `vars`, role parameters, `set_fact` and `include_vars`.
+
+`edge_rebuild`, `edge_cache_resize` and `replication_failover` also refuse, at their start, before they change anything,
+a run whose inventory gives one of theirs, naming the variable and the `-e` that gives it, so that a value the role
+ignores does not pass unnoticed. `cluster_baseline` refuses at its start, before its guard reads the cluster and before
+it writes anything, a run whose inventory gives `qumulo_allow_management_disruption`,
+`qumulo_allow_deferred_policy_lock_keys` or `qumulo_replication_release`; the second pass,
+`playbooks/edge_license_complete.yml`, runs the same check first in each edge's license play. Three playbooks hold a
+flag of one run in their play's vars, and refuse a value the inventory gives at the start of the play: `qumulo_adopt` in
+`capture.yml`, `clone_edge_allow_configured_target` in `clone_edge.yml` and `qumulo_replication_release`, which
+`replication_restore.yml` holds null, since the restore takes no release. An `import_playbook`'s `vars` lift a
+playbook's flag, as an include's `vars` lift a role's: Ansible merges the import's vars over each play's vars, and the
+start check passes it, since it is not in the inventory. `qumulo_upgrade_allow_limited_release` is not one: it is a
+standing setting of the host, which the inventory keeps ([Upgrade variables](#upgrade-variables)). One task file,
+`roles/cluster_baseline/tasks/stored_consents.yml`, makes every one of these checks. A playbook of your own that
+includes `cluster_baseline` with `tasks_from` a later task file, such as `license.yml` or `replication.yml`, without
+`consents.yml` first as the second pass runs it, makes no start check: the role's vars hold each consent at the value
+that lifts nothing, so nothing stored is used, but a stored value goes unrefused. The baseline's vars and the vars of
+the second pass's license, restore and report plays hold `qumulo_replication_release` null, so of those and `-e`, only
+`-e` gives a release: a value in a play's `vars` or `vars_files`, or in the inventory, has no effect on what the run
+reads, and the start check refuses one the inventory gives, so the run does not ignore it without a word ([A
+consent](../explanation/refusals-and-guards.md#a-consent) says why).
+
+Each of these checks refuses an inventory value whatever the run gives: `-e` alone passes, but an inventory value is
+refused even when `-e` gives the same name with the same value or another. A value that lifts nothing passes: a null,
+`false`, `0`, an empty list for a consent that is a list, or a string that, ignoring case and surrounding spaces, is
+one of `''`, `false`, `f`, `no`, `n`, `off`, `0` or `0.0` (and `[]` for a list): the words a module's boolean option
+reads as false, and `''` and `0.0`. Any other string gives the consent, `y` and `t` among them. A list-valued consent
+with no fixed areas, `qumulo_replication_release` and `replication_failover_allow_newer_writes`, given as a string has
+its `-e` offered as the JSON list, as `-e '{"qumulo_replication_release": ["<entry>"]}'`.
+`replication_failover_allow_newer_writes` is split at every comma, and `qumulo_replication_release` only at a comma that
+starts a new entry (`<host>:/`), since an entry joins its rows with commas too: `hub01:/replicas/edge01@4f0e:O2,O3` is
+one entry. An empty
+`qumulo_replication_release`, given as `-e '{"qumulo_replication_release": []}'` or `-e qumulo_replication_release=`, is no release: the baseline, the second pass and
+`replication_pair`'s restore read it so. `portal_pair` and `replication_pair` do not refuse, because the baseline
+includes both, and a rebuild's drain `portal_pair`, partway through their runs, after they have written. A value in
+the inventory has no effect on them: `portal_pair_allow_data_loss` makes a decommission refuse as if it were unset,
+and `replication_pair_release` is refused as if no release were given. Give `replication_pair_release` as a role
+parameter or in the include's `vars`; `cluster_baseline`'s step 21 passes it there from `-e
+qumulo_replication_release`. [A consent](../explanation/refusals-and-guards.md#a-consent) says why. The filter
+[`stored_vars`](../../plugins/filter/stored_vars.yml) is how the checks read what the inventory holds.
+
+For the other variables, the roles read the value as the run sees it, so a value in the inventory is read too, and `-e`
+outranks it ([Precedence](#precedence)). `qumulo_new_cluster_uuid`
+belongs on the command line only: in the inventory it applies to every later run.
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `qumulo_allow_management_disruption` | `cluster_baseline`: the network, certificate, local-user and role-member steps, and the continuity rule of the tenant and network steps | Allow a step that moves the connection. For tenants it skips the continuity rule for the whole run. Default `false`. |
-| `qumulo_allow_deferred_policy_lock_keys` | `cluster_baseline`: steps 2 and 20; `edge_rebuild`: its predestroy phase and the checks before the replay | Apply a snapshot policy whose `lock_key` is not in the file system key store without the key, and list it in `cluster_baseline_policy_lock_key_hand_offs`, in place of refusing the run at step 2. The policy's snapshots are not locked until a run after the key is registered sets it. It also lets an edge rebuild go on whose inventory declares a lock key. The roles set it `false` in their vars, which outrank group_vars and host_vars, so a value in the inventory has no effect; give it with `-e`. Default `false` ([A consent](../explanation/refusals-and-guards.md#a-consent)). |
-| `qumulo_api_host_after` | `cluster_baseline`: the network step | The address to connect to after a change that drops `qumulo_api_host`. |
-| `qumulo_rebuild` | `edge_rebuild` replay; `edge_cache_resize` on its rebuild route | `true` declares that this edge is being rebuilt. The replay refuses without it. |
+| `qumulo_allow_management_disruption` | `cluster_baseline`: the network, certificate, local-user and role-member steps, and the continuity rule of the tenant and network steps; `edge_rebuild`: its predestroy phase | Allow a step that moves the connection. For tenants it skips the continuity rule for the whole run. A rebuild's preflight does not let a cut through in the predestroy phase, on an edge that forms host-managed again ([Step 2 on the edge the pass leaves](../explanation/rebuilds.md#step-2-on-the-edge-the-pass-leaves)); on managed networking, or in a replay run on its own, the flag skips the continuity rule as in the baseline. `cluster_baseline` and `edge_rebuild` set it `false` in their vars, which outrank group_vars, host_vars and a play's vars, so a value there has no effect; give it with `-e`, on a run limited to the cluster (`-l`). Both refuse a run whose inventory gives it, when they start. Default `false` ([A consent](../explanation/refusals-and-guards.md#a-consent)). |
+| `qumulo_allow_deferred_policy_lock_keys` | `cluster_baseline`: steps 2 and 20; `edge_rebuild`: its predestroy phase and the checks before the replay | Apply a snapshot policy whose `lock_key` is not in the file system key store without the key, and list it in `cluster_baseline_policy_lock_key_hand_offs`, in place of refusing the run at step 2. The policy's snapshots are not locked until a run after the key is registered sets it. It also lets an edge rebuild go on whose inventory declares a lock key. `cluster_baseline` and `edge_rebuild` set it `false` in their vars, which outrank group_vars and host_vars, so a value in the inventory has no effect; give it with `-e`. Both refuse a run whose inventory gives it, when they start. Default `false` ([A consent](../explanation/refusals-and-guards.md#a-consent)). |
+| `qumulo_api_host_after` | `cluster_baseline`: the network and tenant steps; `edge_rebuild`: its predestroy phase | The address the play connects to once the network step has changed the network document, whether or not the change drops `qumulo_api_host`; [`network_config`](../../plugins/modules/network_config.py) says when it moves there. Step 2 judges the tenant and network writes from step 3 on at this address, and refuses a step 3 that drops it or removes the network that the network status shows it on. Step 2 reads the network status when the cluster has two or more tenants, the run creates one, or `qumulo_api_host_after` is another address than `qumulo_api_host`, so it reads it on every run while this variable stays set to another address; leave it out of the inventory once the move is done. Where the status is unavailable it does not judge the removed network. Where the run then leaves `qumulo_api_host`'s network without REST, set `qumulo_api_host` to this address in the inventory before the next run ([Where the play connects from step 3](../explanation/multitenancy.md#where-the-play-connects-from-step-3)). In an edge rebuild the tenant 1 pass leaves it unset, whether it is set in the inventory or given with `-e`, so the replay connects to it only after the baseline's step 3 writes a change. |
+| `qumulo_rebuild` | `edge_rebuild` replay; `edge_cache_resize` on its rebuild route | `true` declares that this edge is being rebuilt. The replay refuses without it. Give it with `-e`; `edge_rebuild` refuses a run whose inventory gives it, when it starts. |
 | `qumulo_new_cluster_uuid` | `edge_rebuild` replay | The new UUID of an edge formed by hand. |
 | `edge_rebuild_phase` | `edge_rebuild` | `predestroy`, `replay` or `all`. `edge_predestroy.yml` and `edge_rebuild.yml` set the first two; `-e edge_rebuild_phase=all` runs both with the reinstall tasks between. |
-| `edge_rebuild_allow_data_loss` | `edge_rebuild` | When the drain fails, force the deletion of the portal on both sides, losing the edge's writes the hub has not received. Default `false`. |
-| `qumulo_replication_release` | `cluster_baseline` step 21; `edge_license_complete.yml`; `replication_pair` | Entries that lift a replication refusal for this run ([Replication](#replication)). The edge rebuild's replay refuses it. |
+| `edge_rebuild_allow_data_loss` | `edge_rebuild` | When the drain fails, or the hub runs a Qumulo Core release below 7.10.3, where the collection does not drain an accepted read-write portal, force the deletion of the portal on both sides, losing the edge's writes the hub has not received, though a paused or suspended portal loses none; in the replay, delete the hub's DISCONNECTED record of an old edge that was not drained, or its DEGRADED record on a hub below Qumulo Core 7.10.3, though an ACCEPTED paused or suspended record needs no consent; on Qumulo Core 7.10.0.3 DEGRADED is also the status of an old edge that is up and in trouble. Default `false`. |
+| `qumulo_replication_release` | `cluster_baseline` step 21; `edge_license_complete.yml`; `replication_pair` | Entries that lift a replication refusal for this run ([Replication](#replication)). Give it with `-e`, which outranks every other source: `cluster_baseline` and the second pass's license, restore and report plays hold it null in their vars, so a value in a play's `vars` or `vars_files`, or in the inventory, has no effect. `cluster_baseline` refuses a run whose inventory gives it, when it starts, as does the second pass in each edge's license play and `replication_restore.yml`, whose play holds it null too and which takes no release; the baseline refuses, right after that check, before its guard reads the cluster and before any write, a release given that is not a list of well-formed entries, such as `-e qumulo_replication_release=<entry>`, or that holds a malformed entry, with the message of `replication_pair_plan`, and the second pass does too, in each edge's license play, before its license and clamp writes; an empty list or an empty string passes and is not read as a release. `replication_pair` takes it as `replication_pair_release`, which its vars set empty, so a value in the inventory or a play's `vars` has no effect there; the baseline passes the entries that name the relationship in the include's `vars`. The edge rebuild's replay refuses it. |
 | `qumulo_replication_restore` | `replication_restore.yml`; `edge_license_complete.yml`; `replication_pair` | The relationships a restore run restores, each `<target host>:<target path>`. Without it the run restores every one it can. The edge rebuild's replay refuses it. |
-| `qumulo_adopt` | `capture.yml` | `true` also writes `host_vars/<host>.yml` beside the inventory source that defines the host. Default `false`. |
+| `qumulo_adopt` | `capture.yml` | `true` also writes `host_vars/<host>.yml` beside the inventory source that defines the host. For the run that adopts the host: the play holds it `false`, and refuses a value the inventory gives, since it would adopt each new host of every later capture. Give it with `-e`, on a run limited to the cluster (`-l`). Default `false`. |
 | `qumulo_capture_dir` | `capture.yml` | Where the capture goes, `<qumulo_capture_dir>/<host>/host_vars.captured.yml`. Default a `captures` directory beside the inventory source that defines the host. |
 | `clone_edge_source`, `clone_edge_target`, `clone_edge_name` | `clone_edge.yml` | Required. The cluster to clone, the fresh cluster's inventory host, and the clone's new name, which is also its computer account in the domain. |
 | `clone_edge_supply` | `clone_edge.yml` | The secrets the first pass cannot do without. Default `{}`. |
 | `clone_edge_check_only` | `clone_edge.yml` | Write the file, then run the baseline in check mode. Default `false`. |
-| `clone_edge_allow_configured_target` | `clone_edge.yml` | Clone onto a target that holds configuration. Default `false`. |
+| `clone_edge_allow_configured_target` | `clone_edge.yml` | Clone onto a target that holds configuration. A consent for one run: the play holds it `false`, and refuses a value the inventory gives for the target. Give it with `-e`. Default `false`. |
 | `clone_edge_host_vars_dir` | `clone_edge.yml` | The absolute path to write `<target>.yml` in. Default `host_vars/` beside the inventory source that defines the target. |
-| `clone_edge_source_api_host`, `clone_edge_source_api_port`, `clone_edge_source_api_username`, `clone_edge_source_api_password`, `clone_edge_source_api_token`, `clone_edge_source_validate_certs`, `clone_edge_source_ca_path`, `clone_edge_source_cluster_uuid` | `clone_edge.yml` | A source outside the inventory, read as the `qumulo_*` connection variables are. |
+| `clone_edge_source_api_host`, `clone_edge_source_api_port`, `clone_edge_source_api_username`, `clone_edge_source_api_password`, `clone_edge_source_api_token`, `clone_edge_source_validate_certs`, `clone_edge_source_ca_path`, `clone_edge_source_cluster_uuid` | `clone_edge.yml` | A source outside the inventory, read with these variables alone: an unset or null one takes its fixed default (port `8000`, user `admin`, certificates verified, no CA path, no UUID), a password or a token is required, and none comes from the `QUMULO_*` environment variables, which set only its timeouts. |
 
 [What capture and clone read and write](capture-and-clone.md) describes `capture.yml` and `clone_edge.yml`. [Adopt a cluster](../how-to/adopt-a-cluster.md) and [Clone an edge](../how-to/clone-edge.md) use them.
 
 ## Replication failover variables
 
 The `replication_failover` role and `playbooks/replication_failover.yml` read these, besides the inventory's
-`qumulo_cluster_uuid`, `qumulo_replication_address`, `qumulo_replication_port` and `qumulo_replication_relationships`
-of the source host and its targets, and the source host's `qumulo_previous_cluster_uuids`. The role sets the three
+`qumulo_api_host`, `qumulo_cluster_uuid`, `qumulo_replication_address`, `qumulo_replication_port` and
+`qumulo_replication_relationships` of the source host and its targets, and the source host's
+`qumulo_previous_cluster_uuids`. The role connects to each of those hosts with [the `cluster`
+option](#the-cluster-option), from its `qumulo_*` connection variables. The role sets the three
 consents in its own `vars/main.yml`, so a value in `group_vars`, `host_vars`, a play's `vars` or `vars_files` is
-ignored. Anything a playbook sets closer to the role or during the run lifts them: `-e`, the include's `vars`, a block's
-`vars`, role parameters, `set_fact` and `include_vars`.
-`ansible-doc -t role qumulo.cluster.replication_failover` lists the same variables.
-[Fail over to a replica, and fail back](../how-to/fail-over-replication.md) uses them.
+ignored, and the role refuses, at its start, a run whose inventory gives one ([Run-level
+variables](#run-level-variables)). Anything a playbook sets closer to the role or during the run lifts them: `-e`, the
+include's `vars`, a block's `vars`, role parameters, `set_fact` and `include_vars`. `ansible-doc -t role
+qumulo.cluster.replication_failover` lists the same variables. [Fail over to a replica, and fail
+back](../how-to/fail-over-replication.md) uses them.
 
 | Variable | Default | What it does |
 |---|---|---|
 | `replication_failover_action` | none, required | `failover`, `resync` or `failback`. |
 | `replication_failover_relationships` | none, required | The relationships to act on, each `<target host>:<target path>` of a `present` entry of the source host's `qumulo_replication_relationships`, compared without a trailing slash. |
 | `replication_failover_allow_data_loss` | `false` | The run's consent. Every real run with a step left needs it. For `failover` it accepts that the target's copy starts from the recovery point, that writes on the source after it stay behind, and that a job the source was running when it stopped answering is discarded. For `resync` it accepts that the source's directory becomes read-only under its clients. For `failback` it accepts that the target's directory becomes read-only under its clients and that the source's copy starts from the last recovery point. A check run needs no consent. |
-| `replication_failover_allow_newer_writes` | `[]` | Inventory hosts whose directory a reconnect may send back to the recovery point although the comparison found writes there after it. A reconnect is sent to the source host in a resync and to the target host in a failback. A reconnect to a host not named compares first, and fails, naming the writes, only when it finds any. A string, as `-e replication_failover_allow_newer_writes=edge01` gives it, is split at commas into host names, and a name matches a whole host name only. |
+| `replication_failover_allow_newer_writes` | `[]` | Inventory hosts whose directory a reconnect may send back to the recovery point although the comparison found writes there after it. A reconnect is sent to the source host in a resync and to the target host in a failback. A reconnect to a host not named compares first, and fails, naming the writes, only when it finds any. A string, as `-e replication_failover_allow_newer_writes=edge01` gives it, is split at commas into host names, and a name matches a whole host name only; the refusal of a stored value gives the JSON list, `-e '{"replication_failover_allow_newer_writes": ["<host>"]}'`. |
 | `replication_failover_allow_partial_job` | `false` | Let a failover discard the changes of a job that the source, which answers, is running. |
-| `replication_failover_wait_timeout` | `1800` | Seconds each wait for a record's state may take. |
-| `replication_failover_sync_timeout` | `86400` | Seconds a failback's wait for a current recovery point may take, for every named relationship together. |
+| `replication_failover_wait_timeout` | `1800` | Seconds each wait for a record's state is given ([How long a role's wait takes](../explanation/authentication.md#how-long-a-roles-wait-takes)). |
+| `replication_failover_sync_timeout` | `86400` | Seconds a failback's wait for a current recovery point is given, for every named relationship together, as the row above. |
 | `replication_failover_source_timeout` | `30` | Seconds a failover's read of the source waits, as `retry_timeout` and `request_timeout`, before it goes on without the source. In any action, a source that did not answer is not read again in the run. |
-| `replication_failover_artifact_dir` | `edge_rebuild_artifact_dir`, else the `edge_rebuild` role's default | Where a rebuilt source's restore keeps its records, `<dir>/<source host>/restore/`. A resync or failback of a relationship whose restore record is there is refused, naming `playbooks/replication_restore.yml`; a failover notes the record and goes on. |
-| `replication_failover_connections` | none, required | The connection options of the source host and of each target host, by inventory host, as `cluster_baseline_connections` holds them. The playbook fills it. |
+| `replication_failover_artifact_dir` | none | One more directory to look in for a restore record, `<dir>/<source host>/restore/`, such as a directory a restore used under an earlier setting. The role also looks in `replication_pair_artifact_dir`, `edge_rebuild_artifact_dir` and `artifacts` beside the inventory, and skips one that is null or empty. A resync or failback of a relationship whose restore record is in any of them is refused, naming `playbooks/replication_restore.yml` and each directory that holds a record; a failover notes the record and goes on. |
 | `replication_failover_hosts` | `qumulo_clusters` | The playbook's hosts. The play refuses a run that names more than one. |
 
 ## Other roles' variables
 
-The `edge_rebuild` and `edge_cache_resize` roles read the same `qumulo_*` variables and some of their own.
+The `edge_rebuild` and `edge_cache_resize` roles read the same `qumulo_*` variables and some of their own, and the table
+includes the one consent of `portal_pair` and the one of `replication_pair`.
 `ansible-doc -t role qumulo.cluster.edge_rebuild` and `qumulo.cluster.edge_cache_resize` list every variable.
 [Rebuild an edge](../how-to/edge-rebuild.md) uses them.
 
@@ -741,18 +1335,24 @@ The `edge_rebuild` and `edge_cache_resize` roles read the same `qumulo_*` variab
 |---|---|---|---|
 | `edge_rebuild_eula_accepted` | `edge_rebuild` | none | Accepts the end user license agreement a new formation needs. Required for the replay. |
 | `edge_rebuild_validate_factory_certs` | `edge_rebuild` | `true` | `false` connects to the new edge without verifying its factory certificate until the certificate step. Read from the edge's `host_vars`. |
-| `edge_rebuild_admin_password` | `edge_rebuild` | `qumulo_api_password` | The new edge's `admin` password. |
-| `edge_rebuild_acknowledge` | `edge_rebuild` | `[]` | Areas of state the replay cannot create again to rebuild without, such as `local_data`. The report lists what each needs by hand. |
-| `edge_rebuild_old_edge_destroyed` | `edge_rebuild` | `false` | Declares that the old edge is gone, for a replay with `qumulo_ad` that finds no predestroy record of a domain leave. |
-| `edge_rebuild_ignore_drift` | `edge_rebuild` | `false` | Rebuild although the edge holds state the inventory does not declare, tenant networks among it; it is lost. It also accepts a tenant 1 the rebuilt edge gains, and a network the old edge holds in no tenant that the rebuilt edge puts in tenant 1. |
+| `edge_rebuild_admin_password` | `edge_rebuild` | `qumulo_api_password` | The new edge's `admin` password. Unset or null takes the default; `""` is refused. The replay never takes it from `QUMULO_API_PASSWORD`: set this or `qumulo_api_password` for the host. |
+| `edge_rebuild_acknowledge` | `edge_rebuild` | `[]` | Areas of state the replay cannot create again to rebuild without, such as `local_data`. The report lists what each needs by hand. A run-level consent, given with `-e` and the areas comma-separated, as `-e edge_rebuild_acknowledge=local_data,kmip`. |
+| `edge_rebuild_old_edge_destroyed` | `edge_rebuild` | `false` | Declares that the old edge is gone, for a replay with `qumulo_ad` that finds no predestroy record of a domain leave. A run-level consent, given with `-e`. |
+| `edge_rebuild_ignore_drift` | `edge_rebuild` | `false` | Rebuild although the edge holds state the inventory does not declare, tenant networks and unbound networks among it; it is lost. A network the old edge holds in no tenant is state the inventory does not declare when it lists networks but not that network's id. It also accepts a tenant 1 the rebuilt edge gains, and a network the old edge holds in no tenant that the rebuilt edge puts in tenant 1. A run-level consent, given with `-e`. |
 | `edge_rebuild_reinstall_tasks` | `edge_rebuild`, `edge_cache_resize` | none | The absolute path of a tasks file that reinstalls the edge, for a rebuild in one run. |
 | `edge_cache_resize_margin_bytes` | `edge_cache_resize` | 10% of the target clamp | How close the cache must be to the clamp to count as that size. |
-| `edge_cache_resize_allow_rebuild` | `edge_cache_resize` | `false` | Rebuild the edge when a smaller cache needs it, instead of failing with the plan. |
+| `edge_cache_resize_allow_rebuild` | `edge_cache_resize` | `false` | Rebuild the edge when a smaller cache needs it, instead of failing with the plan. A run-level consent, given with `-e`. |
+| `portal_pair_allow_data_loss` | `portal_pair` | `false` | Delete a portal without a drain, losing the spoke writes the hub has not received: a DISCONNECTED portal, or an accepted read-write portal on a hub below Qumulo Core 7.10.3, where the role does not drain. A run-level consent, given as a role parameter, in the include's `vars` or with `-e`, on a direct run of the role: a rebuild refuses it. The decommission refuses as if an inventory value were unset. |
+| `replication_pair_release` | `replication_pair` | `[]` | The `qumulo_replication_release` entries that name this relationship. A run-level consent, given as a role parameter or in the include's `vars`, which `cluster_baseline`'s step 21 does from `-e qumulo_replication_release`. A value in `group_vars`, `host_vars` or a play's `vars` has no effect, and a release it would have lifted is refused as without it. |
 
-The `portal_pair` role reads no `qumulo_*` variable: `cluster_baseline` and `edge_rebuild` build its arguments from
-`qumulo_portal` and `qumulo_portal_hosts`. `cluster_baseline` builds the arguments of the `replication_pair` role from
-`qumulo_replication_relationships` and the target host's variables. [Playbooks and roles](playbooks-and-roles.md)
-lists the roles and the playbooks that run them.
+The `portal_pair` role takes the inventory hosts of its two clusters and reads their connection variables and
+`qumulo_cluster_uuid`: `cluster_baseline` and `edge_rebuild` build its other arguments from `qumulo_portal` and
+`qumulo_portal_hosts`. `cluster_baseline` builds the arguments of the `replication_pair` role from
+`qumulo_replication_relationships` and the target host's variables. A rebuild's drain passes `portal_pair` the state
+`absent` in its include's `vars`, and its replay's step 16 the state `present`, which only `-e` outranks, so
+`edge_rebuild`, and `edge_cache_resize` when the run allows a rebuild, refuse any `portal_pair_state` given with
+`-e`. An inventory value or a `set_fact` reaches neither step, and passes. [Playbooks and roles](playbooks-and-roles.md) lists
+the roles and the playbooks that run them.
 
 ## Upgrade variables
 

@@ -3,41 +3,71 @@
 # SPDX-License-Identifier: MIT
 # A poll action of restore_action.yml: each of its polls reads one record by id, every 5 seconds, until it is in one of
 # the poll's states, and all of them together take at most the action's timeout. A read-only poll sends no verb, so a
-# timeout leaves the relationship where it is, stopped with the action's timeout message.
+# timeout leaves the relationship where it is, stopped with the action's timeout message. A read that gets no answer, a
+# cluster that is not ready and a server error are polled past, as while a node restarts; any other failed read ends
+# its poll at once and fails the relationship with the read's message. Each read is sent once, with retry_timeout 0,
+# since the poll owns the timing. The polls also end by the clock, once every poll the action's timeout allows has had
+# its delay and replication_pair_poll_allowance more since they started: a poll whose connection hangs cannot stretch
+# them past that, and none whose polls take under 10 seconds on average, as an answering cluster's do, ends sooner than
+# its retries would. Past the clock, each later record of the loop still makes its one read.
 - name: Note when the poll starts
   ansible.builtin.set_fact:
     replication_pair_restore_poll_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
 
 - name: Poll each record by id until it reads one of its states
   qumulo.cluster.replication_info:
+    cluster: "{{ inventory_hostname if replication_pair_restore_poll.cluster == 'edge' else replication_pair_restore_target_host }}"
     relationship_id: "{{ replication_pair_restore_poll.relationship_id }}"
     side: "{{ replication_pair_restore_poll.side }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: >-
-      {{ replication_pair_connections[inventory_hostname if replication_pair_restore_poll.cluster == 'edge' else replication_pair_restore_target_host] }}
+    retry_timeout: 0
   loop: "{{ replication_pair_restore_action.polls }}"
   loop_control:
     loop_var: replication_pair_restore_poll
     label: "{{ replication_pair_restore_poll.cluster }} {{ replication_pair_restore_poll.side }} {{ replication_pair_restore_poll.relationship_id }}"
   register: replication_pair_restore_polled
   until: >-
-    ((replication_pair_restore_polled.replication | default({})).relationship | default(none, true) or {}).state | default('')
+    (replication_pair_restore_polled.replication is not defined and replication_pair_restore_polled is not qumulo.cluster.polled_past)
+    or ((replication_pair_restore_polled.replication | default({})).relationship | default(none, true) or {}).state | default('')
     in replication_pair_restore_poll.until
+    or replication_pair_restore_poll_started | qumulo.cluster.seconds_since
+       >= (replication_pair_restore_action.timeout | int / 5) | round(0, 'ceil') * (5 + replication_pair_poll_allowance | int)
   retries: >-
-    {{ [((replication_pair_restore_action.timeout | int
-          - (now(utc=true) - (replication_pair_restore_poll_started | to_datetime('%Y-%m-%dT%H:%M:%SZ'))).total_seconds()) / 5)
+    {{ [((replication_pair_restore_action.timeout | int - replication_pair_restore_poll_started | qumulo.cluster.seconds_since) / 5)
         | round(0, 'ceil') | int, 0] | max }}
   delay: 5
   failed_when: false
+
+- name: Fail the relationship when a read failed in a way that polling cannot clear
+  ansible.builtin.fail:
+    msg: >-
+      R {{ replication_pair_restore_refused.replication_pair_restore_poll.relationship_id }}'s poll in step
+      {{ replication_pair_restore_answer.step }} ended on a read of
+      {{ inventory_hostname if replication_pair_restore_refused.replication_pair_restore_poll.cluster == 'edge' else replication_pair_restore_target_host }}
+      that failed: {{ replication_pair_restore_refused.msg | default('no message') }}
+  when: replication_pair_restore_unreadable | length > 0
+  vars:
+    replication_pair_restore_refused: "{{ replication_pair_restore_unreadable | first | default({}) }}"
+    replication_pair_restore_unreadable: >-
+      {{ replication_pair_restore_polled.results | rejectattr('replication', 'defined') | reject('qumulo.cluster.polled_past') | list }}
 
 - name: Stop when a record did not reach its state in time
   ansible.builtin.set_fact:
     replication_pair_restore_halt:
       outcome: stopped
       fails: true
-      message: "{{ replication_pair_restore_action.timeout_message }}"
+      message: >-
+        {{ ([replication_pair_restore_action.timeout_message] + replication_pair_restore_failed_reads) | join(' ') }}
   when: replication_pair_restore_missed | bool
   vars:
+    # A poll whose last read failed ran to the timeout on reads it polled past; each such read is quoted.
+    replication_pair_restore_failed_reads: >-
+      {%- set found = namespace(lines=[]) -%}
+      {%- for result in replication_pair_restore_polled.results if result.replication is not defined -%}
+        {%- set poll = result.replication_pair_restore_poll -%}
+        {%- set found.lines = found.lines + ['The last read of R ' ~ poll.relationship_id ~ ' on '
+              ~ (inventory_hostname if poll.cluster == 'edge' else replication_pair_restore_target_host) ~ ' failed: ' ~ result.msg | default('no message')] -%}
+      {%- endfor -%}
+      {{ found.lines }}
     replication_pair_restore_missed: >-
       {%- set missed = namespace(any=false) -%}
       {%- for result in replication_pair_restore_polled.results -%}

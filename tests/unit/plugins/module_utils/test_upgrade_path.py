@@ -121,6 +121,34 @@ def test_a_version_given_as_a_number_is_refused_naming_the_quotes(number):
         images({"version": number, "kind": "on-prem", "image": "/upgrades/core.qimg"})
 
 
+@pytest.mark.parametrize(
+    ("extra", "named"),
+    [
+        ({"buid": "366930.1.377"}, "/upgrades/core.qimg sets buid (did you mean build?), which a mapping does not take"),
+        ({"colour": "blue"}, "/upgrades/core.qimg sets colour, which a mapping does not take"),
+        ({"buid": "1", "colour": "blue"}, "/upgrades/core.qimg sets buid (did you mean build?) and colour, which a mapping does not take"),
+    ],
+)
+def test_a_mapping_with_a_key_it_does_not_take_is_refused_naming_each_key(extra, named):
+    with pytest.raises(upgrade_path.Refusal) as raised:
+        images({"version": "7.10.0.3", "kind": "on-prem", "image": "/upgrades/core.qimg", **extra})
+
+    assert raised.value.code == "images"
+    assert str(raised.value) == f"the qumulo_upgrade_images entry {named}; it takes version, image, kind and build."
+
+
+def test_a_misspelt_image_is_refused_as_a_key_the_mapping_does_not_take_naming_its_version():
+    with pytest.raises(upgrade_path.Refusal, match=r"entry for version 7\.10\.0\.3 sets imgae \(did you mean image\?\)"):
+        images({"version": "7.10.0.3", "kind": "on-prem", "imgae": "/upgrades/core.qimg"})
+
+
+def test_a_mapping_s_unknown_key_is_refused_with_the_image_redacted():
+    with pytest.raises(upgrade_path.Refusal) as raised:
+        images({"version": "7.10.0.3", "kind": "on-prem", "image": "https://user:secret@mirror.example.com/core.qimg?sig=secret", "buid": "1"})
+
+    assert "secret" not in str(raised.value)
+
+
 def test_a_name_with_no_release_is_refused_naming_the_mapping_form():
     with pytest.raises(upgrade_path.Refusal, match=r"qinstall.qimg names no release.*\{version, image, kind, build\}"):
         images(f"{MIRROR}/qinstall.qimg")

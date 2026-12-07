@@ -1,0 +1,27 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# Nothing loads this file with include_vars, which outranks a block's or a task's vars for the rest of the run and so
+# would hold these consents false over one given there, as network.yml and ownership.yml are loaded.
+
+# The run-level consents, each given on the command line for the run that needs it, as
+# -e qumulo_allow_management_disruption=true: role vars outrank group_vars, host_vars and a play's vars, so a value
+# there, which would carry it over to every later run, has no effect, and tasks/consents.yml refuses one the inventory
+# gives (#353; spec 026, Decision 4). They keep the inventory's names, so they are waived from the role prefix.
+qumulo_allow_deferred_policy_lock_keys: false  # noqa: var-naming[no-role-prefix]
+qumulo_allow_management_disruption: false  # noqa: var-naming[no-role-prefix]
+# playbooks/edge_license_complete.yml also reads the release at play level, where this role's vars do not reach, so its
+# plays' vars hold it null too, and the play's reads and the role's agree.
+qumulo_replication_release: null  # noqa: var-naming[no-role-prefix]
+
+# What tasks/consents.yml refuses when the inventory gives it.
+cluster_baseline_consents:
+  - qumulo_allow_management_disruption
+  - qumulo_allow_deferred_policy_lock_keys
+  - qumulo_replication_release
+
+# Set true only by tasks/main.yml around its import of opening_checks.yml, whose task vars outrank these.
+cluster_baseline_consents_checked: false
+# Those of cluster_baseline_consents a caller's run never reads, whose refusal offers no -e. Set only by an include's
+# vars, as edge_rebuild's predestroy.yml sets it, which outrank these.
+cluster_baseline_consents_unread: []

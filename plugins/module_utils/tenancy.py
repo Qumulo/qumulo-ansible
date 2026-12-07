@@ -11,12 +11,12 @@ from typing import ClassVar, NamedTuple
 
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.qumulo.cluster.plugins.module_utils import continuity, identity, nfs, smb
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloDeleted, QumuloError, Route
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import PROTECTION, SubsetUnavailable, get_offered
 from ansible_collections.qumulo.cluster.plugins.module_utils.continuity import listed
 from ansible_collections.qumulo.cluster.plugins.module_utils.network import NETWORK, canonical_document, named_network, read_status
 from ansible_collections.qumulo.cluster.plugins.module_utils.nfs import EXPORTS
-from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Current, Resource
+from ansible_collections.qumulo.cluster.plugins.module_utils.resource import ALREADY_GONE, Current, Resource
 from ansible_collections.qumulo.cluster.plugins.module_utils.smb import SHARES
 from ansible_collections.qumulo.cluster.plugins.module_utils.upgrade_path import CLOUD, host_kind
 
@@ -178,8 +178,9 @@ class Tenant(Resource):
         self.name = self.params["name"]
         self.previous_name = None if self.params["state"] == "absent" else self.params.get("previous_name")
         self.entries = []
+        self.tenant_count = 0  # the tenants on the list check_delete last ran on: outside check mode, the one read just before the DELETE
         self.removed_overrides = []
-        self.document = None  # the network document, read at most once per run
+        self.document = None  # the network document, read once, and again on a retried delete
 
     def describe(self):
         return f"tenant '{self.name}'"
@@ -209,6 +210,9 @@ class Tenant(Resource):
         after["networks"] = before.get("networks", [])
         return after
 
+    def declared(self, after):
+        return {"name": after["name"], **{switch: after[switch] for switch in SWITCHES if self.params.get(switch) is not None}}
+
     def run(self):
         check = self.module.check_mode
         current = self.fetch()
@@ -216,13 +220,15 @@ class Tenant(Resource):
         if self.params["state"] == "absent":
             if current is None:
                 return self.result(False, {}, {}, [])
-            self.check_delete(current)
+            if self._check_delete(current) is ALREADY_GONE:
+                return self.already_gone_result()
             self._judge(current, before, None, f"deleting tenant {self.name}")
-            count = len(self.entries)
-            if not check:
-                self._delete(current)
-            self._warn(f"deleting tenant {self.name}", count, count - 1)  # after the write, so a refused one warns of nothing
-            return self.result(True, before, {}, [])
+            if not check and self._delete(current) is ALREADY_GONE:
+                self.removed_overrides = []  # the cascade was another client's delete
+                return self.already_gone_result()
+            # Not self.entries, which the read back after a lost DELETE replaces with the list after it.
+            self._warn(f"deleting tenant {self.name}", self.tenant_count, self.tenant_count - 1)  # after the write, so a refused one warns of nothing
+            return self.result(True, self.before_for_diff(before), {}, [])
         after = self.desired(before)
         creating = current is None
         keys = self.changes(before, after, creating)
@@ -241,9 +247,7 @@ class Tenant(Resource):
             after = self._write(current, after, keys, creating, [])
         if creating:
             self._warn(f"creating tenant {self.name}", count, count + 1)  # after the write, so a refused one warns of nothing
-        if not self.wrote:
-            before = self.reread
-        return self.result((bool(keys) or creating) and self.wrote, before, after, keys)
+        return self.result((bool(keys) or creating) and self.wrote, self.before_for_diff(before), after, keys)
 
     def _warn(self, write, before, after):
         """Spec FR-008: the first create of a second tenant and the delete that leaves one rebind every listener.
@@ -334,8 +338,13 @@ class Tenant(Resource):
         return result
 
     def check_delete(self, current):
-        if len(self.entries) == 1:
+        self.tenant_count = len(self.entries)
+        if self.tenant_count == 1:
             raise QumuloError(continuity.no_tenant_left(False, self.name, ()))
+        # The overrides first, then the shares, then the exports, so that just before a first DELETE the window for an
+        # export, which the cascade can leave as a stale export-tree entry, is the DELETE alone; after a 412 the
+        # continuity rule's checks come between.
+        overrides = [kind for kind, route in (("smb", SMB_OVERRIDES), ("nfs", NFS_OVERRIDES)) if _has_override(self.client, route, current.id)]
         held = [] if self.module.check_mode and self.params["content_removed"] else self._content(current)
         if held:
             raise QumuloError(
@@ -343,7 +352,7 @@ class Tenant(Resource):
                 "overrides with it (G-TENANT-CASCADE), so the module deletes only a tenant that holds none: remove its shares "
                 "and exports, and move its networks to another tenant with network_config, first"
             )
-        self.removed_overrides = [kind for kind, route in (("smb", SMB_OVERRIDES), ("nfs", NFS_OVERRIDES)) if _has_override(self.client, route, current.id)]
+        self.removed_overrides = overrides
 
     def _content(self, current):
         held = []
@@ -355,24 +364,48 @@ class Tenant(Resource):
         return held
 
     def delete(self, current):
+        def check(data, retry):
+            """Refuse a read of the tenant that is no longer the task's, or that holds content; after a 412, every check
+            of run() runs again on it."""
+            if data["name"] != self.name:
+                raise self.moved_by_another_client(f"was renamed to '{data['name']}'", "delete")
+            again = Current(current.id, data)
+            # The tenant list is read again before each DELETE, so that the checks, and the listener-rebind warning after
+            # the DELETE, count the tenants as they are then, not as the run's first read listed them.
+            forget_tenants(self.client)
+            self.entries = self.client.get(TENANTS).data["entries"]
+            if all(entry["id"] != current.id for entry in self.entries):
+                raise QumuloDeleted(f"tenant {current.id} is no longer listed")  # deleted since its read by id
+            if retry:
+                self.document = None  # the continuity rule judges the new bindings on the network as it is now
+            self.check_delete(again)
+            if retry:
+                self._judge(again, self.normalize(again), None, f"deleting tenant {self.name}")
+                self.reread = self.normalize(again)
+
         item = self.client.get(TENANT, params={"tenant_id": current.id})
-        self._send(lambda: self.client.delete(TENANT, params={"tenant_id": current.id}, if_match=item.etag))
+        # A share, export or override another client creates in the tenant does not move the tenant's ETag, so the
+        # content check runs again on this read, just before the DELETE, and its overrides are read again.
+        check(item.data, retry=False)
+        self._send(lambda: self.client.delete_if_match(TENANT, lambda data: check(data, retry=True), params={"tenant_id": current.id}, first=item))
 
     def create(self, after):
         body = {**{key: after[key] for key in ("name", *SWITCHES)}, "networks": [], "identity_config_id": create_identity_config(self.entries)}
         self._send(lambda: self.client.post(TENANTS, body=body))
 
     def update(self, current, after, keys):
-        seen = {}
-
         def build(data):
-            seen["tenant"] = data
-            return {key: after[key] for key in keys if data.get(key) != after[key]} or None
+            # A read by id that shows another name than the list did, other than the one the task renames to, is another
+            # client's rename, which a PATCH of the task's name would undo.
+            if data["name"] not in (current.data["name"], self.name):
+                raise self.moved_by_another_client(f"was renamed to '{data['name']}'")
+            # A later read may show another client changed rest_api_enabled or web_ui_enabled, which the task sets but
+            # which matched at the first read, so run() never judged it. Writing it back restores the value the first
+            # read showed, and the play reached the cluster with that value, so it cannot cut the play off.
+            return {key: after[key] for key in self.left_to_write(tenant_options(data), after)} or None
 
         # A re-read after a 412, or the item read itself, may already hold the change; then nothing is written.
-        if self._send(lambda: self.client.read_modify_write(TENANT, build, method="PATCH", params={"tenant_id": current.id})) is None:
-            self.wrote = False
-            self.reread = tenant_options(seen["tenant"])
+        self.wrote = self._send(lambda: self.client.read_modify_write(TENANT, build, method="PATCH", params={"tenant_id": current.id})) is not None
 
     def _send(self, send):
         try:

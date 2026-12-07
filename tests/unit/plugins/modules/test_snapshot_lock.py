@@ -542,3 +542,27 @@ def test_a_name_no_snapshot_has_fails_naming_it(fake_api, run_module):
 
     assert result["failed"] is True
     assert "no snapshot named 12_before-upgrade" in result["msg"]
+
+
+@pytest.mark.parametrize("state", ["locked", "unlocked"])
+def test_a_lost_lock_or_unlock_whose_read_back_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module, keys, state):
+    fake = fake_api()
+    if state == "locked":
+        fake.expect("GET", "/v3/snapshots/status/12", response=status())
+        fake.expect("GET", "/v1/file-system/security/keys/legal-hold", response=stored_key(keys["legal"]))
+        fake.expect("POST", "/v3/snapshots/12/lock", raises=ConnectionResetError())
+        args = {"lock_key": "legal-hold"}
+    else:
+        fake.expect("GET", "/v3/snapshots/status/12", response=status(lock_key="1"))
+        fake.expect("GET", "/v1/file-system/security/keys/1", response=stored_key(keys["legal"]))
+        fake.expect("GET", "/v3/snapshots/12/unlock-challenge", response={"challenge": CHALLENGE})
+        fake.expect("POST", "/v3/snapshots/12/unlock", raises=ConnectionResetError())
+        args = {"state": "unlocked", "private_key": keys["legal"].pem}
+    fake.expect("GET", "/v3/snapshots/status/12", status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, **args)
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading back failed: GET" in result["msg"]
+    assert len(writes(fake)) == 1

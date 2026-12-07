@@ -86,7 +86,8 @@ The collection does not read them from the cluster's network status, and it does
    ```
 
    - `hub` names an inventory host, and that host needs a `qumulo_cluster_uuid`.
-   - `type` is `read_write` (the default) or `read_only`.
+   - `type` is `read_write` (the default), `read_only`, `paused` or `suspended`, and the role sets it on every run.
+     [Pause or suspend a portal](#pause-or-suspend-a-portal) shows the last two.
    - Each item of `roots` pairs one `spoke_root` on the edge with one `hub_root` on the hub.
 
 3. Bring the hub to its baseline first, so that every `hub_root` exists on it before the edge pairs.
@@ -110,8 +111,9 @@ The collection does not read them from the cluster's network status, and it does
 
    Step 16 runs the [portal_pair](../../roles/portal_pair/) role from the edge.
    It checks that both clusters run the same Qumulo Core version, proposes the portal and its roots on the edge with
-   `portal_spoke`, accepts it and authorizes the roots on the hub with `portal_hub`, and waits until the edge shows the
-   portal ACCEPTED and ACTIVE with its roots authorized.
+   `portal_spoke`, accepts it and authorizes the roots on the hub with `portal_hub`, which also sets the declared
+   `type`, and waits until the edge shows the portal ACCEPTED with that type and ACTIVE (INACTIVE for `suspended`) with
+   its roots authorized.
    The check run predicts each side's change and waits for nothing.
    Accepting the portal makes both clusters unavailable briefly, and the run waits until they serve requests again.
 
@@ -147,7 +149,7 @@ To read each cluster's own record, run [portal_info](../../plugins/modules/porta
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Read this cluster's spoke and hub portals
@@ -162,7 +164,7 @@ To read each cluster's own record, run [portal_info](../../plugins/modules/porta
 
 Run it with `ansible-playbook -i inventory read_portals.yml`.
 The edge lists the portal under `spokes`, and the hub lists it under `hubs`.
-Both entries show `state: ACCEPTED` and `status: ACTIVE`, with every root `authorized: true`.
+Both entries show `state: ACCEPTED` and `status: ACTIVE` (`INACTIVE` for a `suspended` portal), with every root `authorized: true`.
 
 ## Variants
 
@@ -172,33 +174,123 @@ Set `type: read_only` in the edge's `qumulo_portal`.
 The edge then reads the hub's data and writes none through the portal.
 A later change of `type` is applied on the hub, and changing `read_write` to `read_only` drains the edge first.
 The change makes both clusters unavailable briefly.
+On a hub that runs Qumulo Core below 7.10.3, such as 7.10.0.3, that change fails at the baseline's portal step, before the hub's task writes.
+The failure is the `portal_hub` message `a change of type to read_only requires Qumulo Core 7.10.3 or later; <host> runs <version>`.
+
+### Pause or suspend a portal
+
+[Paused and suspended portals](../explanation/edges-and-portals.md#paused-and-suspended-portals) says what each type
+does.
+Both need Qumulo Core 7.11.0 or later on the hub.
+Below it, the baseline run fails at step 16 before the `portal_pair` role writes, before the edge proposes a portal:
+`portal_pair_type is paused, which needs Qumulo Core 7.11.0 or later on the hub, and the hub runs <version>: Qumulo Core 7.10.3 refuses both paused and suspended portals; declare read_write or read_only`.
+
+1. Set `type: paused` or `type: suspended` in the edge's `qumulo_portal`.
+   [Paused and suspended portals](../explanation/edges-and-portals.md#paused-and-suspended-portals) says which to
+   choose for which maintenance.
+   Set it before the edge or the link goes down: step 16 (`portal_hub`) refuses to pause or suspend a portal the hub reads DISCONNECTED.
+
+2. Check and apply the edge:
+
+   ```sh
+   ansible-playbook qumulo.cluster.baseline -i inventory -l qumulo_edges --check --diff
+   ansible-playbook qumulo.cluster.baseline -i inventory -l qumulo_edges
+   ```
+
+   The change makes both clusters unavailable briefly.
+   The change drains the edge into the hub first, as a change to `read_only` does, and the run waits until the portal
+   is ACCEPTED and ACTIVE as `paused`, or ACCEPTED and INACTIVE as `suspended`.
+   For a paused portal that includes the few seconds that each side reads it INACTIVE or DISCONNECTED as the pause
+   settles.
+   If the edge is lost once the pause has finished, the run fails after 60 seconds, unless `portal_pair_wait_timeout` runs out first, with `is ACCEPTED, paused and still DISCONNECTED after <N>s`; [Respond to a refusal](respond-to-a-refusal.md#a-portal-that-cannot-take-its-type-yet) says what to do.
+
+3. To resume, set `type` back to `read_write` or `read_only` and run step 2 again.
+   The change takes effect at once.
+   A change back is not refused when the hub reads a settled portal DISCONNECTED, but with the link down the run waits for the portal to read ACTIVE and fails at `portal_pair_wait_timeout` until the link is back.
+   A portal that still reads PAUSING or SUSPENDING and DISCONNECTED is refused as the next paragraphs say, whatever type the run names.
+
+If the hub reads the accepted portal DISCONNECTED, because the hub cannot reach the edge, as when the link between them is down, step 16 fails before it sends the change, after it has waited up to 60 seconds for the status to clear:
+`the hub portal for spoke <uuid> is still DISCONNECTED after <N>s, so the hub cannot reach the spoke: the hub takes a pause then, but the portal stays PAUSING and drains nothing until the spoke is back; restore the link and run again once both sides read the portal ACTIVE; if the spoke is gone for good, delete the portal instead (state=absent with allow_data_loss=true, or the edge_rebuild role)`.
+A `--check` run fails at once with `is DISCONNECTED` in place of `is still DISCONNECTED after <N>s`.
+For a suspension the message says `a suspension` and `SUSPENDING`.
+A `portal_pair_wait_timeout` of 60 seconds or less always ends the wait with a timeout in place of this refusal, as the `type` option of [portal_hub](../../plugins/modules/portal_hub.py) says.
+With the link down, Qumulo Core 7.11.0 takes the pause or the suspension, but the hub's record stays PAUSING or SUSPENDING and DISCONNECTED and drains nothing until the spoke is back.
+Restore the link and run step 2 again once both sides read the portal ACTIVE.
+If the edge is gone for good, remove its portal with `portal_hub` and `state: absent` and `allow_data_loss: true` ([how](#remove-only-the-hubs-record-of-an-edge-that-no-longer-exists)), or rebuild the edge with the `edge_rebuild` role.
+
+A portal that already reads PAUSING or SUSPENDING and DISCONNECTED, because another tool or the UI sent the change while the link was down, or the link went down while it was under way, fails the same way instead of waiting for `portal_pair_wait_timeout`, after the same 60 seconds, or with a timeout in its place if `portal_pair_wait_timeout` runs out first, or at once in a `--check` run:
+`the hub portal for spoke <uuid> is PAUSING and still DISCONNECTED after <N>s, so the hub cannot reach the spoke: the pause it took is pending, drains nothing until the spoke is back, and completes once the link returns; restore the link and run again once the change has completed; if the spoke is gone for good, delete the portal instead (state=absent with allow_data_loss=true, or the edge_rebuild role)`.
+It says `SUSPENDING` and `the suspension` for a suspension.
+Outside a `--check` run, the decommission of such a portal waits for it through the same module and fails the same way after 60 seconds, or with a timeout in its place if `portal_pair_wait_timeout` runs out first, unless the run gives `portal_pair_allow_data_loss`, which skips the wait and deletes the portal without a drain, losing the edge's writes the hub has not received; no pair tried a forced delete of a record still PAUSING or SUSPENDING, so the delete may leave the hub's record ([below](#the-portal-is-paused-or-suspended)).
+
+While the portal is paused or suspended, the spoke refuses every read and write at or under its roots, and the create or any change of an SMB share or an NFS export there.
+The baseline therefore skips, in steps 17 to 19, each `qumulo_directories` and `qumulo_file_acls` entry whose path is a spoke root or lies under one, and each share and export whose `fs_path` is in one.
+For a share or an export that declares no `fs_path`, or `fs_path: null`, it uses the `fs_path` the cluster gives it.
+One warning names each skipped entry:
+
+```text
+<host>: not applied while the portal is paused, since the spoke refuses them under its roots (G-PAUSED-SPOKE-ROOTS): qumulo_directories /p, qumulo_smb_shares s (tenant t), .... Set qumulo_portal.type back to read_write or read_only and run ansible-playbook qumulo.cluster.baseline -i <inventory> -l <host>, which applies them; a portal resumed with qumulo.cluster.portal_hub or the UI needs that baseline run too
+```
+
+A share or an export is named with the tenant it is declared under, or the tenants a flat entry names, as `(tenant X)` for one and `(tenants X, Y)` for several, with `tenants: all` expanded to the names, and with none when the entry names no tenant.
+Every run until the type is set back skips the same entries, so the run passes with the warning.
+A `--check` run does too while the spoke reads the portal paused, suspended, PAUSING or SUSPENDING, even when the inventory already says `read_write`.
+Entries outside the roots are applied, a share or an export moved out of a root is applied, and the removal of a share or an export (`state: absent`) is not skipped, since the cluster deletes those.
+A directory declared `state: absent` under a root is skipped like any other directory entry.
+The run that sets the type back applies every skipped entry.
+A portal resumed with `portal_hub` or in the UI needs that baseline run too, since nothing else applies them.
+The baseline sets the line as `cluster_baseline_paused_hand_offs`, `[]` when it skips nothing, and the rebuild's report hands it off.
+
+An edge with no accepted portal that declares `paused` or `suspended` is paired first: the edge proposes the portal
+`read_write`, since a spoke cannot propose either type, and the hub accepts it and sets the declared type in the same run.
+
+The role applies `type` on every run, like any other declared value.
+A portal that someone paused by hand while the inventory says `read_write` is returned to `read_write` by the next run,
+and the check run shows that change first
+([why](../explanation/state-management.md#a-declared-portal-type-is-applied-on-every-run)).
+To keep a portal paused, declare it paused.
+
+Removing a paused or suspended portal needs no drain of its own and no `portal_pair_allow_data_loss`;
+[Remove a portal](#remove-a-portal) has the steps.
 
 ### Pair clusters that are not in the inventory
 
-The `portal_pair` role takes no inventory variables.
-To pair two clusters outside the inventory, run it from a playbook of your own, once per pairing.
-It takes each cluster's connection options, with `expected_cluster_uuid` set on each, both address lists and the roots:
+The `portal_pair` role names each cluster by an inventory host, so the simplest way to pair two clusters that the baseline does not pair is to list both in the inventory, each with `qumulo_api_host`, its credentials and `qumulo_cluster_uuid`, and name them.
+For a cluster outside the inventory, add it with `ansible.builtin.add_host` first, then name it.
+Run the role from a playbook of your own, once per pairing, with both address lists and the roots.
+The `add_host` task carries the password, so give it `no_log: true`:
 
 ```yaml
 - name: Pair the edge with the hub
   hosts: localhost
   gather_facts: false
-  roles:
-    - role: qumulo.cluster.portal_pair
+  tasks:
+    - name: Add the edge and the hub to the play
+      ansible.builtin.add_host:
+        name: "{{ item.name }}"
+        qumulo_api_host: "{{ item.address }}"
+        qumulo_api_password: "{{ item.password }}"
+        qumulo_cluster_uuid: "{{ item.uuid }}"
+      loop:
+        - {name: edge01, address: edge01.example.com, password: "{{ edge01_password }}", uuid: "{{ edge01_cluster_uuid }}"}
+        - {name: hub01, address: hub01.example.com, password: "{{ hub01_password }}", uuid: "{{ hub01_cluster_uuid }}"}
+      no_log: true
+
+    - name: Pair the edge with the hub
+      ansible.builtin.include_role:
+        name: qumulo.cluster.portal_pair
       vars:
-        portal_pair_spoke:
-          api_host: edge01.example.com
-          api_password: "{{ edge01_password }}"
-          expected_cluster_uuid: "{{ edge01_cluster_uuid }}"
-        portal_pair_hub:
-          api_host: hub01.example.com
-          api_password: "{{ hub01_password }}"
-          expected_cluster_uuid: "{{ hub01_cluster_uuid }}"
+        portal_pair_spoke: edge01
+        portal_pair_hub: hub01
         portal_pair_hub_hosts: [{address: 10.0.0.10}]
         portal_pair_spoke_hosts: [{address: 10.20.0.5}]
         portal_pair_roots:
           - {spoke_root: /projects, hub_root: /projects}
 ```
+
+The role refuses, before any module call, a name that no inventory host has, a host with no `qumulo_cluster_uuid`, two names with the same UUID, and a host with no `qumulo_api_host`.
+Give the play no `module_defaults` for `group/qumulo.cluster.qumulo` that set a connection option other than `request_timeout` and `retry_timeout`: the role's first module task refuses them, naming the host.
+[The `cluster` option](../reference/variables.md#the-cluster-option) says which `qumulo_*` variables a named host supplies.
 
 `ansible-doc -t role qumulo.cluster.portal_pair` lists every variable.
 
@@ -209,12 +301,16 @@ The role sets the portal read-only on the hub, waits until both sides show it, d
 until the hub's record is gone too.
 The drain hands the edge's outstanding writes to the hub first
 ([why](../explanation/edges-and-portals.md#removing-a-portal-drain-then-delete)).
+The collection drains a portal only on a hub that runs Qumulo Core 7.10.3 or later, and the role refuses an accepted read-write portal on a hub below it before any change.
+Upgrading lifts that, and so does passing `-e portal_pair_allow_data_loss=true` ([below](#the-hub-runs-a-release-the-collection-does-not-drain)).
+Give `portal_pair_allow_data_loss` to the run that needs it, as a role parameter or with `-e`, never in `group_vars` or `host_vars`: the role ignores an inventory value, and the decommission refuses as if it were unset ([why](../explanation/refusals-and-guards.md#a-consent)).
+A rebuild refuses `portal_pair_allow_data_loss` given with `-e` or in the inventory; its flag is `edge_rebuild_allow_data_loss` ([Rebuild an unprotected edge](edge-rebuild.md#if-the-drain-fails)).
 
 1. Remove `qumulo_portal` from the edge's `host_vars`.
    While it stays, the next baseline run pairs the edge again.
    Leave `qumulo_portal_hosts` on the hub if another edge pairs with it.
 
-2. Run the role with the same connection options and `portal_pair_state: absent`:
+2. Run the role with the edge as `portal_pair_spoke`, the hub as `portal_pair_hub`, and `portal_pair_state: absent`:
 
    ```yaml
    # remove_portal.yml
@@ -225,24 +321,8 @@ The drain hands the edge's outstanding writes to the hub first
        - role: qumulo.cluster.portal_pair
          vars:
            portal_pair_state: absent
-           portal_pair_spoke:
-             api_host: "{{ hostvars['edge01'].qumulo_api_host }}"
-             api_port: "{{ hostvars['edge01'].qumulo_api_port | default(8000) }}"
-             api_username: "{{ hostvars['edge01'].qumulo_api_username | default('admin') }}"
-             api_password: "{{ hostvars['edge01'].qumulo_api_password | default('') }}"
-             api_token: "{{ hostvars['edge01'].qumulo_api_token | default('') }}"
-             validate_certs: "{{ hostvars['edge01'].qumulo_validate_certs | default(true) }}"
-             ca_path: "{{ hostvars['edge01'].qumulo_ca_path | default(omit) }}"
-             expected_cluster_uuid: "{{ hostvars['edge01'].qumulo_cluster_uuid }}"
-           portal_pair_hub:
-             api_host: "{{ hostvars['hub01'].qumulo_api_host }}"
-             api_port: "{{ hostvars['hub01'].qumulo_api_port | default(8000) }}"
-             api_username: "{{ hostvars['hub01'].qumulo_api_username | default('admin') }}"
-             api_password: "{{ hostvars['hub01'].qumulo_api_password | default('') }}"
-             api_token: "{{ hostvars['hub01'].qumulo_api_token | default('') }}"
-             validate_certs: "{{ hostvars['hub01'].qumulo_validate_certs | default(true) }}"
-             ca_path: "{{ hostvars['hub01'].qumulo_ca_path | default(omit) }}"
-             expected_cluster_uuid: "{{ hostvars['hub01'].qumulo_cluster_uuid }}"
+           portal_pair_spoke: edge01
+           portal_pair_hub: hub01
    ```
 
    Run it with `ansible-playbook -i inventory remove_portal.yml --check` first, and then the same command without
@@ -254,6 +334,7 @@ The drain hands the edge's outstanding writes to the hub first
 ### The hub sees the edge DISCONNECTED
 
 A portal whose edge the hub sees DISCONNECTED cannot be drained.
+On a hub below Qumulo Core 7.10.3 the same holds for a portal it reads DEGRADED, since Qumulo Core 7.10.0.3 has no DISCONNECTED status and reads an edge it cannot reach DEGRADED, as it reads one in trouble that it reaches; the message then names the release.
 The role fails before any change, and the message says so.
 If the edge is up, the status may be brief: run the role again later.
 If the hub reaches the edge at a wrong address, correct the edge's `qumulo_portal_hosts`, put `qumulo_portal` back, and
@@ -262,15 +343,58 @@ Step 16 changes the hub's addresses for the edge in place ([portal_hub](../../pl
 documents `spoke_hosts` as "Changed in place when they differ"), though this has not been run against a DISCONNECTED
 portal.
 Then remove the portal again.
-To delete the portal anyway, set `portal_pair_allow_data_loss: true`.
-That loses the edge's writes that the hub has not received.
+To delete the portal anyway, pass `-e portal_pair_allow_data_loss=true`.
+That loses the edge's writes that the hub has not received, and the role deletes the portal without a drain, a read-only one included.
 
 A PENDING portal holds no writes, and the role deletes it without a drain.
+A paused or suspended portal is not refused at once for reading DISCONNECTED, except in a `--check` run; [the next section](#the-portal-is-paused-or-suspended) says how long the modules wait.
+
+### The portal is paused or suspended
+
+The role deletes a paused or suspended portal without a drain of its own and without `portal_pair_allow_data_loss`.
+The pause or the suspension drained the edge before it settled, so no edge write is left to lose.
+A portal that is still PAUSING or SUSPENDING has not finished its drain, so the role waits for it, up to `portal_pair_wait_timeout`, and then acts on what it settled as, unless the hub reads it PAUSING or SUSPENDING and DISCONNECTED, and not ACTIVE since, for 60 seconds, when the decommission is refused as [above](#pause-or-suspend-a-portal) says. A pause that finishes during `portal_hub`'s wait, with the edge lost afterwards, so that the hub reads the portal ACCEPTED, paused and DISCONNECTED, ends the wait after the same 60 seconds, unless `portal_pair_wait_timeout` runs out first, and `portal_hub` returns `drained: true` with it.
+The role does not fail on that: it takes the portal as paused and goes on to the deletes, as the [portal_pair](../../roles/portal_pair/) role says.
+The wait for a paused portal ends once it reads ACTIVE, after the few seconds each side reads it DISCONNECTED.
+Settled paused or suspended, it is deleted without a drain.
+Settled as anything else, because someone changed the type back, it is drained as any read-write portal before the delete.
+Any other failure of the wait fails before any delete.
+
+Each side reads a pause or a suspension DISCONNECTED for a few seconds as it starts and as it settles.
+The role does not refuse a paused or suspended portal for reading DISCONNECTED; it waits for one under way to settle, as above, unless the hub reads it PAUSING or SUSPENDING and DISCONNECTED, and not ACTIVE since, for 60 seconds, when the decommission is refused as [above](#pause-or-suspend-a-portal) says.
+`portal_spoke` and `portal_hub` then wait while a portal that reads paused or suspended also reads DISCONNECTED, for 60 seconds at most (`portal_pair_wait_timeout` if that is shorter), before they delete it.
+The hub's record that reads DELETING after the edge's portal is deleted is waited for up to `portal_pair_wait_timeout`, not 60 seconds.
+In check mode they do not wait, so a `--check` run in those few seconds is refused at once, as `is paused and DISCONNECTED` without the wait; run it again.
+If it still does after the wait, the delete is refused with a message like this, where `N` is the seconds the module waited:
+
+```text
+the spoke portal to hub <uuid> is paused and still DISCONNECTED after <N>s, so the hub may be lost; the pause drained the spoke into the hub, so a forced delete loses no spoke writes; set allow_data_loss=true to force the delete
+```
+
+(`suspension` and `suspended` read likewise, and the message from the hub reads `the hub portal for spoke <uuid>` and `the spoke may be lost`.
+A settled suspended hub record reads INACTIVE, not DISCONNECTED, whether or not its spoke is up, so the hub's `suspended` message does not come from a settled suspended hub record.)
+If the other side is up, run the removal again; if it is gone for good, pass `-e portal_pair_allow_data_loss=true`, which loses none of the edge's writes for such a portal.
+With `portal_pair_allow_data_loss`, a portal that is still PAUSING or SUSPENDING and that the hub reads DISCONNECTED is deleted without the wait and without a drain, losing the edge's writes the hub has not received; that differs from the settled portal above, whose pause drained the edge. No pair tried a forced delete of a hub record still PAUSING or SUSPENDING, so the hub's delete may fail; the role's task for it then fails with the module's message, after the spoke portal is already deleted.
+
+### The hub runs a release the collection does not drain
+
+The collection drains a portal only on a hub that runs Qumulo Core 7.10.3 or later, and Qumulo Core 7.10.0.3 refuses making a portal read-only.
+The role reads the hub's release and, below 7.10.3, fails before any change when it would drain an accepted read-write portal.
+The message names the hub's release.
+Upgrade the hub and the edge to 7.10.3 or later and remove the portal again.
+Or, to delete the portal without the drain, pass `-e portal_pair_allow_data_loss=true`.
+That loses the edge's writes that the hub has not received.
+A portal that is PENDING, DELETING, DISCONNECTED, DEGRADED on a hub below 7.10.3, or already read-only is not refused for the release.
+On Qumulo Core 7.10.0.3, which has no DISCONNECTED status, an edge that is gone reads DEGRADED and gets [the refusal for a lost edge](#the-hub-sees-the-edge-disconnected) instead.
+If the edge is gone, delete only the hub's record, as [below](#remove-only-the-hubs-record-of-an-edge-that-no-longer-exists) shows.
 
 ### Remove only the hub's record of an edge that no longer exists
 
 When an edge was rebuilt with a new UUID or destroyed, the role cannot reach it.
-Delete the hub's record of the old UUID with `portal_hub`, run against the hub:
+Delete the hub's record of the old UUID with `portal_hub`, run against the hub.
+Check that the edge is gone first: below Qumulo Core 7.10.3 the collection takes DEGRADED as an edge the hub cannot reach, and Qumulo Core 7.10.0.3 reads an edge that is up and in trouble DEGRADED too.
+A suspended record reads ACCEPTED, suspended and INACTIVE whether its edge is up or down, so no read of it shows that the edge is gone, and the check is yours; a rebuild's replay deletes it whatever its status.
+The same task deletes it, without force.
 
 ```yaml
 # delete_edge_record.yml
@@ -285,7 +409,7 @@ Delete the hub's record of the old UUID with `portal_hub`, run against the hub:
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Delete the hub's record of the old edge

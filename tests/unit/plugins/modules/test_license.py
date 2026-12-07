@@ -13,10 +13,10 @@ import pytest
 import yaml
 from ansible.module_utils.basic import AnsibleModule
 from ansible.module_utils.common import parameters
-from ansible.module_utils.testing import patch_module_args
 from ansible_collections.qumulo.cluster.plugins.module_utils.capacity import FLOOR_MARGIN
 from ansible_collections.qumulo.cluster.plugins.module_utils.licensing import limits_above
 from ansible_collections.qumulo.cluster.plugins.modules import license as license_module
+from ansible_collections.qumulo.cluster.tests.unit.compat import patch_module_args
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_nexus import NEXUS_TOKEN
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
 
@@ -270,6 +270,7 @@ def test_a_document_the_cluster_refuses_fails_before_activation(fake_api, run_mo
     assert "the cluster refused the license document" in result["msg"]
     assert "license parameters do not match those used to generate the license key" in result["msg"]
     assert cluster_writes(fake) == [f"POST {VALIDATE}"]
+    assert (result["status"], result["error_class"]) == (400, "api_license_signature_mismatch_error")
 
 
 def test_activation_without_the_debug_privilege_fails_naming_it(fake_api, run_module):
@@ -281,6 +282,7 @@ def test_activation_without_the_debug_privilege_fails_naming_it(fake_api, run_mo
 
     assert (result["failed"], result["changed"]) == (True, False)
     assert "PRIVILEGE_DEBUG" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
 
 
 def test_a_version_without_the_license_routes_fails_naming_the_gap(fake_api, run_module):
@@ -294,6 +296,7 @@ def test_a_version_without_the_license_routes_fails_naming_the_gap(fake_api, run
     assert "offers no route to apply a license document" in result["msg"]
     assert "G-LICENSE" in result["msg"]
     assert "wait" not in result["msg"]
+    assert (result["status"], result["error_class"]) == (404, "http_not_found_error")
 
 
 def test_a_lost_validate_answer_is_asked_again(fake_api, run_module, fake_clock):
@@ -625,3 +628,37 @@ def test_the_rename_left_no_redirect_from_nexus_license():
     """No release shipped nexus_license, so the collection has one name for the module and routes nothing to it."""
     runtime = yaml.safe_load((Path(license_module.__file__).parents[2] / "meta" / "runtime.yml").read_text(encoding="utf-8"))
     assert "nexus_license" not in (runtime.get("plugin_routing") or {}).get("modules", {})
+
+
+DENIED = {"error_class": "permission_denied_error", "description": "denied"}
+
+
+def test_a_lost_activation_whose_license_read_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    expect_status(fake, NONE)
+    fake.expect("POST", VALIDATE, body=DOCUMENT, response=None)
+    fake.expect("POST", ACTIVATE, body=DOCUMENT, raises=LOST)
+    fake.expect("GET", STATUS, status=403, response=DENIED)
+
+    result = run_module(license_module, {**CONNECTION, "document": DOCUMENT})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading back failed: GET" in result["msg"]
+    assert cluster_writes(fake) == [f"POST {VALIDATE}", f"POST {ACTIVATE}"]
+    assert KEY not in json.dumps(result)
+
+
+def test_an_answered_activation_whose_license_read_is_refused_fails_as_a_change_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    expect_status(fake, NONE)
+    expect_activation(fake)
+    fake.expect("GET", STATUS, status=403, response=DENIED)
+
+    result = run_module(license_module, {**CONNECTION, "document": DOCUMENT})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "maybe_applied" not in result
+    assert "this task had already activated the license document" in result["msg"]
+    assert KEY not in json.dumps(result)

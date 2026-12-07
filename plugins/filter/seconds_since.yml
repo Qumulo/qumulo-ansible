@@ -1,0 +1,67 @@
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+---
+DOCUMENTATION:
+  name: seconds_since
+  short_description: The whole seconds from a timestamp to now
+  version_added: 0.2.0
+  author: Qumulo, Inc. (@Qumulo)
+  description:
+    - Gives the seconds from a timestamp to now as an integer, rounded down. Compared with C(>=) or C(<) against a whole
+      number of seconds, such as a wait's timeout, the result agrees with the unrounded time.
+    - Reads the timestamp with Python's C(datetime.strptime) in the format O(fmt). The timestamp is read as UTC unless
+      O(fmt) reads an offset with C(%z). A timestamp in the future gives a negative number.
+  options:
+    _input:
+      description:
+        - The timestamp, as text in the format O(fmt).
+        - A value that is not text, or text in another format, fails the filter, naming the value.
+      type: str
+      required: true
+    fmt:
+      description:
+        - The format of the timestamp, in the codes of Python's C(datetime.strptime).
+        - A timestamp that C(now(utc=true, fmt=F)) wrote reads back as the same second with O(fmt=F) when F writes the date
+          and a 24-hour time to the second, as the default does, and holds none of C(%z), C(%Z), C(%s) or a platform flag
+          such as C(%-d). C(now(utc=true)) writes nothing for C(%z) and C(%Z), C(datetime.strptime) does not read C(%s),
+          and on some Pythons it does not read the flags. C(%z) reads the offset of a timestamp written elsewhere.
+        - A format with C(%Z) fails the filter. C(datetime.strptime) reads a zone name but no offset.
+        - A value that is not text, or a code C(datetime.strptime) does not read, fails the filter, naming the format.
+      type: str
+      default: "%Y-%m-%dT%H:%M:%SZ"
+
+EXAMPLES: |
+  # The read carries no connection options. Set them once for the play with module_defaults for
+  # group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+  - name: Wait up to 300 seconds for the cluster's upgrade to read idle, timed from when the wait starts
+    block:
+      # Write the start with utc=true: now() without it writes local time, which the filter reads as UTC.
+      - name: Note when the wait starts
+        ansible.builtin.set_fact:
+          wait_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+
+      # Timing by the clock bounds the wait at 300 seconds, where retries times delay leaves out each read's own time,
+      # up to request_timeout. Compare with >=, so rounding down never ends the wait early. Once 300 seconds have
+      # passed, the task ends and passes whatever the state, unless its last read failed.
+      - name: Read the upgrade's state until it reads idle or 300 seconds have passed
+        qumulo.cluster.cluster_info:
+          gather_subset: [upgrade]
+          retry_timeout: 0
+        register: upgrade_read
+        until: >-
+          upgrade_read.cluster.upgrade.status.state | default('') == 'UPGRADE_STATE_IDLE'
+          or wait_started | qumulo.cluster.seconds_since >= 300
+        retries: 60
+        delay: 5
+
+  # A timestamp without an offset is read as UTC in the format given, so give the format that wrote it.
+  - name: Say how long ago a timestamp without the Z was
+    ansible.builtin.debug:
+      msg: "{{ '2026-11-20T10:00:00' | qumulo.cluster.seconds_since('%Y-%m-%dT%H:%M:%S') }} seconds ago"
+
+RETURN:
+  _value:
+    description: The whole seconds from the timestamp to now, rounded down.
+    returned: always
+    type: int
+    sample: 42

@@ -25,7 +25,7 @@ from __future__ import annotations
 import ipaddress
 from itertools import islice
 
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, after_writes, reading_back
 from ansible_collections.qumulo.cluster.plugins.module_utils.replication import (
     ESTABLISHED,
     SHAPE,
@@ -237,7 +237,9 @@ class ReplicationReverse(Resource):
         try:
             self.client.post(route, params=params, body=body)
         except QumuloMaybeApplied as lost:
-            if not applied():
+            with reading_back(lost, f"the {self.verb} is never resent; run again to read it and decide (G-REPL-ONESHOT)"):
+                took = applied()
+            if not took:
                 raise QumuloError(
                     f"{lost}; {self.describe()} shows no sign of the {self.verb}, which is never resent; run again to read it and decide (G-REPL-ONESHOT)",
                     changed=True,
@@ -246,7 +248,8 @@ class ReplicationReverse(Resource):
             self.notes.append(f"the {self.verb} was reconciled after a lost connection")
         except QumuloApiError as e:
             raise self._refusal(e) from None
-        after = read_by_id(self.client, "source" if self.verb == "reverse" else "target", self.id)
+        with after_writes([f"sent the {self.verb}"]):
+            after = read_by_id(self.client, "source" if self.verb == "reverse" else "target", self.id)
         if after is None:
             raise QumuloError(f"{self.describe()} is missing here after the {self.verb}", changed=True)
         return self._result(True, before, after)

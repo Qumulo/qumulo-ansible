@@ -4,11 +4,12 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import ClassVar
 from urllib.error import URLError
 
 import pytest
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError, Response, Route
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import SubsetUnavailable, qumulo_module, run, run_info, run_resource
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Action, Current, Field, Resource, Settings, digest
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID, NO_HEADER
@@ -220,6 +221,33 @@ def test_create_with_nothing_to_configure_still_creates(fake_api, run_module):
     assert result["changed"] is True
 
 
+def test_a_gateways_404_to_the_login_of_the_first_read_creates_nothing(fake_api, run_module):
+    # Issue #599: a gateway answers 404 while a node restarts; the login's 404 is not the object's.
+    fake = fake_api()  # the script holds no write, so a create fails the test
+    fake.expect("POST", "/v1/session/login", status=404, response=b"<html><body>404 Not Found</body></html>")
+
+    result = run_module(lambda: run_resource(qumulo_module({}), Flag), {**CONNECTION, "retry_timeout": 0})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("POST /v1/session/login failed: HTTP 404 ")
+    assert "cluster_unanswered" not in result and "status" not in result
+
+
+GATEWAY_PAGE = b"<html><body>404 Not Found</body></html>"
+
+
+def test_a_gateways_404_to_the_first_read_itself_creates_nothing(fake_api, run_module):
+    # Issue #623: a 404 without Qumulo Core's error class is not the object's, after a login that passed too.
+    fake = fake_api()  # the script holds no write, so a create fails the test
+    fake.expect("GET", "/v1/flag", status=404, response=GATEWAY_PAGE)
+
+    result = run_module(lambda: run_resource(qumulo_module({}), Flag), CONNECTION)
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("GET /v1/flag failed: HTTP 404 with no error class (")
+    assert "cluster_unanswered" not in result and "status" not in result
+
+
 def test_settle_reports_non_convergence(fake_api, run_module):
     fake = fake_api()
     fake.expect("GET", "/v1/widgets/", response=listing(stored()))
@@ -241,6 +269,75 @@ def test_state_absent_deletes_and_absent_missing_is_unchanged(fake_api, run_modu
 
     assert run_module(widget_main, {**CONNECTION, "name": "w", "state": "absent"})["changed"] is True
     assert run_module(widget_main, {**CONNECTION, "name": "w", "state": "absent"})["changed"] is False
+
+
+ALREADY_DELETED = "another client deleted widget after this task read it"
+WIDGET_MISSING = {"error_class": "widget_not_found_error", "description": "no such widget"}
+
+
+def test_a_delete_answered_404_whose_reread_finds_the_object_gone_is_already_absent(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("DELETE", "/v1/widgets/7", status=404, response=WIDGET_MISSING)
+    fake.expect("GET", "/v1/widgets/", response=listing())
+
+    result = run_module(widget_main, {**CONNECTION, "name": "w", "state": "absent"}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["widget"], result["notes"]) == (False, {}, [ALREADY_DELETED])
+    assert result["diff"] == {"before": {}, "after": {}}
+
+
+def test_a_delete_answered_404_whose_reread_finds_the_object_fails_with_the_404(fake_api, run_module):
+    """A 404 that a read finds the object through is about something else, such as a route the release lacks."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("DELETE", "/v1/widgets/7", status=404, response={"error_class": "http_not_found_error", "description": "no route"})
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+
+    result = run_module(widget_main, {**CONNECTION, "name": "w", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("DELETE /v1/widgets/7 failed: HTTP 404 http_not_found_error")
+    assert (result["status"], result["error_class"]) == (404, "http_not_found_error")
+
+
+def test_a_delete_answered_404_whose_reread_fails_otherwise_fails_with_the_404(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("DELETE", "/v1/widgets/7", status=404, response=WIDGET_MISSING)
+    fake.expect("GET", "/v1/widgets/", status=403, response={"error_class": "permission_denied_error", "description": "denied"})
+
+    result = run_module(widget_main, {**CONNECTION, "name": "w", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("DELETE /v1/widgets/7 failed: HTTP 404 widget_not_found_error")
+    assert (result["status"], result["error_class"]) == (404, "widget_not_found_error")
+
+
+def test_a_delete_answered_a_gateways_404_fails_with_no_reread(fake_api, run_module):
+    """Issue #623: a 404 without Qumulo Core's error class says nothing about the object, so nothing reads it again."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("DELETE", "/v1/widgets/7", status=404, response=GATEWAY_PAGE)
+
+    result = run_module(widget_main, {**CONNECTION, "name": "w", "state": "absent"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("DELETE /v1/widgets/7 failed: HTTP 404 with no error class (")
+    assert "status" not in result
+
+
+def test_a_delete_for_recreate_answered_404_still_fails(fake_api, run_module):
+    """The create after it would be built on the deleted widget's values, so the 404 is not taken as already absent."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("DELETE", "/v1/widgets/7", status=404, response=WIDGET_MISSING)
+
+    result = run_module(widget_main, {**CONNECTION, "name": "w", "kind": "b", "password": "pw", "recreate": True})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("DELETE /v1/widgets/7 failed: HTTP 404 widget_not_found_error")
 
 
 KNOBS = Route("/v1/knobs", ("GET", "PATCH", "PUT"))
@@ -320,6 +417,275 @@ def test_settings_put_sends_the_whole_document(fake_api, run_module):
     assert run_module(put_knobs_main, {**CONNECTION, "threshold": 0.15})["changed"] is False
 
 
+PRECONDITION_FAILED = {"error_class": "http_precondition_failed_error"}
+
+
+def test_settings_reread_after_412_keeps_another_writers_change_to_a_key_the_task_leaves_unset(fake_api, run_module):
+    """The 412 came from another writer's change of free_threshold; the retry sends mode alone, with the re-read's ETag."""
+    raced = {**KNOBS_DATA, "free_threshold": 0.2}
+    fake = fake_api()
+    fake.expect("GET", "/v1/knobs", response=KNOBS_DATA, etag='"1"')
+    fake.expect("PATCH", "/v1/knobs", body={"mode_wire": "FAST"}, if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", "/v1/knobs", response=raced, etag='"2"')
+    fake.expect("PATCH", "/v1/knobs", body={"mode_wire": "FAST"}, if_match='"2"')
+    fake.expect("GET", "/v1/knobs", response={**raced, "mode_wire": "FAST"}, etag='"3"')
+
+    result = run_module(knobs_main, {**CONNECTION, "mode": "fast"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["knobs"] == {"threshold": 0.2, "mode": "fast", "hosts": ["a", "b"]}
+
+
+def test_settings_diff_after_a_412_retry_that_writes_shows_the_reread_as_before(fake_api, run_module):
+    """Another writer's change of free_threshold is in the re-read the retry was built on, so the diff does not show it as the task's."""
+    raced = {**KNOBS_DATA, "free_threshold": 0.2}
+    fake = fake_api()
+    fake.expect("GET", "/v1/knobs", response=KNOBS_DATA, etag='"1"')
+    fake.expect("PATCH", "/v1/knobs", body={"mode_wire": "FAST"}, if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", "/v1/knobs", response=raced, etag='"2"')
+    fake.expect("PATCH", "/v1/knobs", body={"mode_wire": "FAST"}, if_match='"2"')
+    fake.expect("GET", "/v1/knobs", response={**raced, "mode_wire": "FAST"}, etag='"3"')
+
+    result = run_module(knobs_main, {**CONNECTION, "mode": "fast"}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"] == {
+        "before": {"threshold": 0.2, "mode": "slow", "hosts": ["a", "b"]},
+        "after": {"threshold": 0.2, "mode": "fast", "hosts": ["a", "b"]},
+    }
+
+
+def test_settings_put_after_412_sends_the_reread_document(fake_api, run_module):
+    raced = {**KNOBS_DATA, "mode_wire": "FAST", "other": 2}
+    fake = fake_api()
+    fake.expect("GET", "/v1/knobs", response=KNOBS_DATA, etag='"1"')
+    fake.expect("PUT", "/v1/knobs", body={**KNOBS_DATA, "free_threshold": 0.15}, if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", "/v1/knobs", response=raced, etag='"2"')
+    fake.expect("PUT", "/v1/knobs", body={**raced, "free_threshold": 0.15}, if_match='"2"')
+    fake.expect("GET", "/v1/knobs", response={**raced, "free_threshold": 0.15}, etag='"3"')
+
+    result = run_module(put_knobs_main, {**CONNECTION, "threshold": 0.15})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["knobs"]["mode"] == "fast"
+
+
+def test_settings_lost_write_is_reconciled_when_another_writer_changed_a_key_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/knobs", response=KNOBS_DATA, etag='"1"')
+    fake.expect("PATCH", "/v1/knobs", body={"mode_wire": "FAST"}, if_match='"1"', raises=LOST)
+    fake.expect("GET", "/v1/knobs", response={**KNOBS_DATA, "mode_wire": "FAST", "free_threshold": 0.2}, etag='"3"')
+
+    result = run_module(knobs_main, {**CONNECTION, "mode": "fast"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (True, ["write reconciled after a lost connection"])
+    assert result["knobs"]["threshold"] == 0.2
+    assert [e.method for e in fake.log if not e.background] == ["GET", "PATCH", "GET"]
+
+
+def test_settings_lost_write_that_did_not_take_names_only_the_tasks_keys(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/knobs", response=KNOBS_DATA, etag='"1"')
+    fake.expect("PATCH", "/v1/knobs", body={"mode_wire": "FAST"}, if_match='"1"', raises=LOST)
+    fake.expect("GET", "/v1/knobs", response={**KNOBS_DATA, "free_threshold": 0.2}, etag='"2"')
+
+    result = run_module(knobs_main, {**CONNECTION, "mode": "fast"})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith("reading back did not confirm it: knobs did not converge on mode")
+    assert (result["expected"], result["observed"]) == ({"mode": "fast"}, {"mode": "slow"})
+
+
+class RetryingWidget(Widget):
+    """A widget whose update is built again from the re-read after a 412, as directory and file_acl build theirs."""
+
+    def declared(self, after):
+        return {k: after[k] for k in ("size", "tags") if self.params[k] is not None}
+
+    def update(self, current, after, keys):
+        def build(data):
+            return {k: after[k] for k in self.left_to_write(self.normalize(Current(current.id, data)), after)} or None
+
+        first = Response(200, current.data, current.etag)
+        self.wrote = self.client.read_modify_write(WIDGET, build, method="PATCH", params={"id": current.id}, first=first) is not None
+
+
+def retrying_widget_main():
+    run_resource(qumulo_module(WIDGET_SPEC), RetryingWidget)
+
+
+def test_resource_diff_after_a_412_retry_that_writes_shows_the_reread_as_before(fake_api, run_module):
+    """Another writer's change of tags is in the re-read the retry was built on, so the diff does not show it as the task's."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("PATCH", "/v1/widgets/7", body={"size": 2}, if_match='"7"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", "/v1/widgets/7", response=stored(tags=["z"]), etag='"8"')
+    fake.expect("PATCH", "/v1/widgets/7", body={"size": 2}, if_match='"8"')
+    fake.expect("GET", "/v1/widgets/", response=listing(stored(size=2, tags=["z"])))
+
+    result = run_module(retrying_widget_main, {**CONNECTION, "name": "w", "size": 2}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    public = {"id": "7", "name": "w", "kind": "a", "tags": ["z"]}
+    assert result["diff"] == {"before": {**public, "size": 1}, "after": {**public, "size": 2}}
+
+
+WIDGET_GONE = {"error_class": "widget_not_found_error", "description": "no such widget"}
+DELETED = "widget was deleted by another client after this task read it, so the task's write to it was not applied; re-run the task"
+
+
+def test_a_412_whose_reread_finds_the_object_deleted_fails_as_deleted_with_the_reads_status(fake_api, run_module):
+    """Another client deleted the widget after the task's read, so the re-read after the 412 answers 404."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("PATCH", "/v1/widgets/7", body={"size": 2}, if_match='"7"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", "/v1/widgets/7", status=404, response=WIDGET_GONE)
+
+    result = run_module(retrying_widget_main, {**CONNECTION, "name": "w", "size": 2})
+
+    assert result["failed"] is True
+    assert result.get("changed", False) is False
+    assert result["msg"] == f"{DELETED} (HTTP 404 widget_not_found_error: no such widget)"
+    assert (result["status"], result["error_class"]) == (404, "widget_not_found_error")
+
+
+class RereadingWidget(RetryingWidget):
+    """A widget whose update reads the item itself before its first attempt, as role and tenant do."""
+
+    def update(self, current, after, keys):
+        def build(data):
+            return {k: after[k] for k in self.left_to_write(self.normalize(Current(current.id, data)), after)} or None
+
+        self.wrote = self.client.read_modify_write(WIDGET, build, method="PATCH", params={"id": current.id}) is not None
+
+
+def test_a_write_whose_own_read_finds_the_object_deleted_fails_as_deleted(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("GET", "/v1/widgets/7", status=404, response=WIDGET_GONE)
+
+    result = run_module(lambda: run_resource(qumulo_module(WIDGET_SPEC), RereadingWidget), {**CONNECTION, "name": "w", "size": 2})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(DELETED)
+    assert (result["status"], result["error_class"]) == (404, "widget_not_found_error")
+
+
+def test_a_write_answered_404_whose_reread_finds_the_object_deleted_fails_as_deleted(fake_api, run_module):
+    """Another client deleted the widget after the task's read, so the write itself answers 404; the re-read decides."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("PATCH", "/v1/widgets/7", body={"size": 2}, if_match='"7"', status=404, response=WIDGET_GONE)
+    fake.expect("GET", "/v1/widgets/7", status=404, response=WIDGET_GONE)
+
+    result = run_module(retrying_widget_main, {**CONNECTION, "name": "w", "size": 2})
+
+    assert result["failed"] is True
+    assert result.get("changed", False) is False
+    assert result["msg"] == f"{DELETED} (HTTP 404 widget_not_found_error: no such widget)"
+    assert (result["status"], result["error_class"]) == (404, "widget_not_found_error")
+
+
+def test_a_write_answered_404_whose_reread_finds_the_object_fails_with_the_write_s_404(fake_api, run_module):
+    """The 404 names another object the write refers to, such as a group that is gone, not the widget."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect(
+        "PATCH",
+        "/v1/widgets/7",
+        body={"size": 2},
+        if_match='"7"',
+        status=404,
+        response={"error_class": "group_not_found_error", "description": "no such group"},
+    )
+    fake.expect("GET", "/v1/widgets/7", response=stored(), etag='"7"')
+
+    result = run_module(retrying_widget_main, {**CONNECTION, "name": "w", "size": 2})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("PATCH /v1/widgets/7 failed: HTTP 404 group_not_found_error")
+    assert (result["status"], result["error_class"]) == (404, "group_not_found_error")
+
+
+def test_a_write_answered_404_whose_reread_fails_otherwise_fails_with_the_write_s_404(fake_api, run_module):
+    """Only a re-read that finds the widget gone replaces the write's 404, the cluster's answer to the write."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect(
+        "PATCH",
+        "/v1/widgets/7",
+        body={"size": 2},
+        if_match='"7"',
+        status=404,
+        response={"error_class": "group_not_found_error", "description": "no such group"},
+    )
+    fake.expect("GET", "/v1/widgets/7", status=403, response={"error_class": "permission_denied_error", "description": "denied"})
+
+    result = run_module(retrying_widget_main, {**CONNECTION, "name": "w", "size": 2})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("PATCH /v1/widgets/7 failed: HTTP 404 group_not_found_error")
+    assert (result["status"], result["error_class"]) == (404, "group_not_found_error")
+
+
+def test_a_write_answered_404_for_a_missing_route_fails_with_it_without_a_reread(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect(
+        "PATCH", "/v1/widgets/7", body={"size": 2}, if_match='"7"', status=404, response={"error_class": "http_not_found_error", "description": "no route"}
+    )
+
+    result = run_module(retrying_widget_main, {**CONNECTION, "name": "w", "size": 2})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("PATCH /v1/widgets/7 failed: HTTP 404 http_not_found_error")
+
+
+def test_a_412_whose_reread_finds_the_route_missing_fails_with_the_404_as_it_is(fake_api, run_module):
+    """http_not_found_error is a route this Qumulo Core version lacks, not a deleted object."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("PATCH", "/v1/widgets/7", body={"size": 2}, if_match='"7"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", "/v1/widgets/7", status=404, response={"error_class": "http_not_found_error", "description": "no route"})
+
+    result = run_module(retrying_widget_main, {**CONNECTION, "name": "w", "size": 2})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("GET /v1/widgets/7 failed: HTTP 404 http_not_found_error")
+
+
+def bare_widget(**params):
+    """A Widget outside a module run, for the helpers that run() and the areas' own run() share."""
+    return Widget(SimpleNamespace(params=params, check_mode=False, _diff=True), client=None)
+
+
+def test_before_for_diff_is_the_first_read_when_no_update_compared_a_read():
+    assert bare_widget().before_for_diff({"size": 1}) == {"size": 1}
+
+
+def test_before_for_diff_is_the_read_the_write_was_built_on():
+    widget = bare_widget(size=2)
+    widget.declared = lambda after: {"size": after["size"]}
+    widget.left_to_write({"size": 1, "tags": ["z"]}, {"size": 2, "tags": ["x"]})
+
+    assert widget.before_for_diff({"size": 1, "tags": ["x"]}) == {"size": 1, "tags": ["z"]}
+
+
+def test_before_for_diff_after_a_create_is_the_first_read():
+    """A create that sets its object through left_to_write compares the object it made; before is still what the task found."""
+    widget = bare_widget(size=2)
+    widget.declared = lambda after: {"size": after["size"]}
+    widget.created = True
+    widget.left_to_write({"size": 1}, {"size": 2})
+
+    assert widget.before_for_diff({}) == {}
+
+
 RESTART = Route("/v1/restart", ("POST",))
 
 
@@ -379,7 +745,11 @@ def test_run_forwards_client_warnings_on_success(fake_api, run_module):
 
     unguarded = run_module(unguarded_main, {**CONNECTION, "expected_cluster_uuid": ""})
 
-    assert unguarded == {"changed": False, "count": 0, "warnings": ["identity guard disabled: expected_cluster_uuid is empty"]}
+    assert unguarded == {
+        "changed": False,
+        "count": 0,
+        "warnings": ["identity guard disabled: expected_cluster_uuid is empty; credentials, and a login again after a 401, go to whatever cluster answers"],
+    }
 
 
 def test_run_forwards_client_warnings_on_failure(fake_api, run_module):
@@ -388,7 +758,9 @@ def test_run_forwards_client_warnings_on_failure(fake_api, run_module):
     failed = run_module(guarded_main, {**CONNECTION, "expected_cluster_uuid": ""})
 
     assert failed["failed"] is True
-    assert failed["warnings"] == ["identity guard disabled: expected_cluster_uuid is empty"]
+    assert failed["warnings"] == [
+        "identity guard disabled: expected_cluster_uuid is empty; credentials, and a login again after a 401, go to whatever cluster answers"
+    ]
 
 
 def test_run_lets_other_exceptions_propagate(fake_api, run_module):
@@ -497,7 +869,21 @@ def test_lost_connection_without_convergence_fails_without_writing_again(fake_ap
     assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
     assert result["msg"].startswith("PATCH /v1/widgets/7: the connection was lost after the request was sent")
     assert result["msg"].endswith("reading back did not confirm it: widget did not converge on size")
+    assert (result["expected"], result["observed"]) == ({"size": 2}, {"size": 1})
     assert [e.method for e in fake.log if not e.background] == ["GET", "PATCH", "GET"]
+
+
+def test_lost_update_whose_read_back_is_refused_returns_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("PATCH", "/v1/widgets/7", body={"size": 2}, raises=LOST)
+    fake.expect("GET", "/v1/widgets/", status=403, response={"error_class": "permission_denied_error", "description": "test"})
+
+    result = run_module(widget_main, {**CONNECTION, "name": "w", "size": 2})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back did not confirm it: GET /v1/widgets/ failed: HTTP 403" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
 
 
 def test_lost_connection_on_delete_is_reconciled_by_reading_back(fake_api, run_module):
@@ -523,6 +909,19 @@ def test_lost_connection_on_delete_of_a_survivor_fails(fake_api, run_module):
     assert result["msg"].endswith("reading back shows widget still exists")
 
 
+def test_lost_delete_whose_read_back_is_refused_returns_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("DELETE", "/v1/widgets/7", raises=LOST)
+    fake.expect("GET", "/v1/widgets/", status=403, response={"error_class": "permission_denied_error", "description": "test"})
+
+    result = run_module(widget_main, {**CONNECTION, "name": "w", "state": "absent"})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back failed: GET /v1/widgets/ failed: HTTP 403" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+
+
 def test_failure_after_a_write_reports_changed(fake_api, run_module):
     fake = fake_api()
     fake.expect("GET", "/v1/widgets/", response=listing(stored()))
@@ -532,6 +931,38 @@ def test_failure_after_a_write_reports_changed(fake_api, run_module):
     result = run_module(widget_main, {**CONNECTION, "name": "w", "size": 2})
 
     assert (result["failed"], result["changed"], result["msg"]) == (True, True, "widget did not converge on size")
+
+
+REFUSED = {"error_class": "permission_denied_error", "description": "denied"}
+
+
+def test_a_failed_read_back_after_a_write_that_sent_nothing_reports_no_change(fake_api, run_module):
+    """The 412 applied nothing and the re-read shows another writer already set the size, so the task wrote nothing."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/widgets/", response=listing(stored()))
+    fake.expect("PATCH", "/v1/widgets/7", body={"size": 2}, if_match='"7"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", "/v1/widgets/7", response=stored(size=2), etag='"8"')
+    fake.expect("GET", "/v1/widgets/", status=403, response=REFUSED)
+
+    result = run_module(retrying_widget_main, {**CONNECTION, "name": "w", "size": 2})
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert "maybe_applied" not in result
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+
+
+def test_a_failed_read_back_after_a_settings_write_that_sent_nothing_reports_no_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", "/v1/knobs", response=KNOBS_DATA, etag='"1"')
+    fake.expect("PATCH", "/v1/knobs", body={"mode_wire": "FAST"}, if_match='"1"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", "/v1/knobs", response={**KNOBS_DATA, "mode_wire": "FAST"}, etag='"2"')
+    fake.expect("GET", "/v1/knobs", status=403, response=REFUSED)
+
+    result = run_module(knobs_main, {**CONNECTION, "mode": "fast"})
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert "maybe_applied" not in result
+    assert [e.method for e in fake.log if not e.background] == ["GET", "PATCH", "GET", "GET"]
 
 
 def test_recreate_that_fails_after_the_delete_says_so(fake_api, run_module):

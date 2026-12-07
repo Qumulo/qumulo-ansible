@@ -4,7 +4,7 @@
 
 Each area reads what one or more of the collection's modules write, through the readers their info modules use, and
 writes it in the shape the cluster_baseline role passes to those modules, so that a check run of the role from the
-captured variables changes nothing. The area names are the role's, from roles/cluster_baseline/vars/main.yml, plus
+captured variables changes nothing. The area names are the role's, from roles/cluster_baseline/vars/main/ownership.yml, plus
 replication, which the replication roles will read.
 
 No secret is written. The one read, the keytab's keys in the kerberos area, names the principals and is dropped. Each
@@ -77,7 +77,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.network import (
     duplicated_addresses,
 )
 from ansible_collections.qumulo.cluster.plugins.module_utils.nfs import NFS_INFO_SUBSETS, NfsSettings
-from ansible_collections.qumulo.cluster.plugins.module_utils.portal import ACCEPTED, DELETING, EVICTION, PORTAL_INFO_SUBSETS
+from ansible_collections.qumulo.cluster.plugins.module_utils.portal import ACCEPTED, DELETING, EVICTION, PAUSED_OR_SUSPENDED, PORTAL_INFO_SUBSETS
 from ansible_collections.qumulo.cluster.plugins.module_utils.portal import ACTIVE as PORTAL_ACTIVE
 from ansible_collections.qumulo.cluster.plugins.module_utils.quotas import quota_statuses
 from ansible_collections.qumulo.cluster.plugins.module_utils.replication import DEFAULT_PORT, ENDED, ESTABLISHED, REPLICATION_INFO_SUBSETS
@@ -88,6 +88,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.security_keys impor
 from ansible_collections.qumulo.cluster.plugins.module_utils.smb import SMB_INFO_SUBSETS, SmbSettings, tenant_settings
 from ansible_collections.qumulo.cluster.plugins.module_utils.snapshots import SNAPSHOT_INFO_SUBSETS
 from ansible_collections.qumulo.cluster.plugins.module_utils.upgrade_path import CLOUD, host_kind
+from ansible_collections.qumulo.cluster.plugins.module_utils.version import cluster_version, supports
 
 AREAS = (
     "cluster",
@@ -205,6 +206,18 @@ UNBOUND_WHY = (
     "no tenant holds it, and with more than one tenant the baseline refuses a new network without one, so a replay onto a "
     "rebuilt cluster with several tenants refuses it; list it under the tenant that is to hold it"
 )
+# A rebuild's replay of one tenant sends the network with no tenant, which the cluster puts in its only tenant.
+UNBOUND_ONE_TENANT_WHY = (
+    "no tenant holds it, and a replay onto this cluster leaves it so, but a rebuild puts it in tenant 1, which the rebuild "
+    "preflight reports as drift and fails on unless edge_rebuild_ignore_drift is set; list it under the tenant that is to "
+    "hold it"
+)
+# without_tenant_networks leaves out a VLAN of no network with the VLANs the tenants' networks make.
+EMPTY_VLAN_WHY = (
+    "it carries no network, and where the tenants' networks are written under their tenants the capture writes only the "
+    "frontend VLANs they do not make, so a run of this inventory removes it; add it to "
+    "qumulo_network.managed_interfaces.frontend_vlans to keep it"
+)
 BACKEND_HELD_WHY = (
     "it is on the backend bond, which takes no tenant, so it is written in qumulo_network.frontend_networks; tenant {tenant} "
     "holds it, and with two tenants a tenant network off the frontend interfaces aborts every node (G-TENANT-BACKEND). "
@@ -227,11 +240,11 @@ REPLICATION_ADDRESS = "qumulo_replication_address"
 KEYTAB_NOTE = "the keytab"  # what the kerberos area's note is about, which a clone restates
 KEYTAB_UNREADABLE_WHY = (
     "the API user may not read it, which needs PRIVILEGE_KERBEROS_KEYTAB_READ; if the cluster holds one, give "
-    "qumulo_kerberos.keytab, encrypted with ansible-vault, to install it again"
+    "qumulo_kerberos.keytab, encrypted with ansible-vault in a vault_ variable that it refers to, to install it again"
 )
 PASSWORD_WHY = (
-    "the cluster never returns a password; give the user's password, encrypted with ansible-vault, to set it when the "
-    "user is created, or on every run with update_password: always"
+    "the cluster never returns a password; give the user's password, encrypted with ansible-vault in a vault_ variable "
+    "that it refers to, to set it when the user is created, or on every run with update_password: always"
 )
 
 
@@ -491,8 +504,10 @@ class Capture:
                 flat.append(item)
             elif tenant is None:
                 # A cluster without tenant 1 rebuilds with the Default a newly formed one has beside its own tenants.
-                if several or (nesting and names and tenancy.FORMATION_TENANT_ID not in names):
+                if several or (names and tenancy.FORMATION_TENANT_ID not in names):
                     self.note(f"the tenant of {place}", UNBOUND_WHY)
+                elif names:
+                    self.note(f"the tenant of {place}", UNBOUND_ONE_TENANT_WHY)
                 flat.append(item)
             elif nesting:
                 vlan = vlans.get(network["id"])
@@ -513,7 +528,12 @@ class Capture:
         self.memo["backend_networks"] = backend
         self.memo["host_managed"] = interfaces is None and all(network["type"] == "HOST" for network in document["frontend_networks"])
         if nesting:
-            interfaces = self.without_tenant_networks(interfaces, {item["id"] for items in nested.values() for item in items})
+            tenant_networks = {item["id"] for items in nested.values() for item in items}
+            if tenant_networks:
+                for vlan in (interfaces or {}).get("frontend_vlans") or []:
+                    if not _vlan_networks(vlan):
+                        self.note(f"VLAN {vlan['vlan_id']}", EMPTY_VLAN_WHY)
+            interfaces = self.without_tenant_networks(interfaces, tenant_networks)
             for tenant_id in names:
                 self.hand_over(tenant_id, "networks", nested.get(tenant_id, []))
         self.host_vars["qumulo_network"] = _set({"frontend_networks": flat, "managed_interfaces": interfaces})
@@ -657,7 +677,7 @@ class Capture:
             self.need(
                 "qumulo_capacity.license_document",
                 f"the cluster holds no active license for its UUID, {uuid}; give the document Qumulo issues for that UUID, "
-                "encrypted with ansible-vault (G-LICENSE)",
+                "encrypted with ansible-vault in a vault_ variable that it refers to (G-LICENSE)",
             )
         if capacity:
             self.host_vars["qumulo_capacity"] = capacity
@@ -705,7 +725,7 @@ class Capture:
             self.need(
                 "qumulo_kerberos.keytab",
                 f"the cluster holds a keytab for {', '.join(principals)}; capture never writes a keytab or its keys, so give it, "
-                "encrypted with ansible-vault, to install it again, as after a rebuild",
+                "encrypted with ansible-vault in a vault_ variable that it refers to, to install it again, as after a rebuild",
             )
 
     def _saml(self):
@@ -726,7 +746,8 @@ class Capture:
 
     def _portal(self):
         # Each side records only the other side's addresses (G-PORTAL-HOSTS); the playbook gives them to the peer's host
-        # when every record of them agrees and comes from an ACCEPTED, ACTIVE portal.
+        # when every record of them agrees and comes from an ACCEPTED portal that is ACTIVE, or paused or suspended, whose
+        # status says nothing of its addresses: a suspended portal reads INACTIVE while it stays suspended.
         hubs = PORTAL_INFO_SUBSETS["hubs"](self.client)["hubs"]
         self.spoke_roots = sorted({root["spoke_root"] for spoke in self.spokes() for root in spoke["roots"] if root["spoke_root"]})
         records = [(spoke["hub_cluster_uuid"], spoke["hub_hosts"], spoke) for spoke in self.spokes()]
@@ -735,8 +756,8 @@ class Capture:
             if record["state"] == DELETING:
                 continue
             self.from_peers.add(PORTAL_HOSTS)
-            active = record["state"] == ACCEPTED and record["status"] == PORTAL_ACTIVE
-            self.record_peer(peer, PORTAL_HOSTS, _unique_hosts(hosts), None if active else f"{record['state']} and {record['status']}")
+            usable = record["state"] == ACCEPTED and (record["status"] == PORTAL_ACTIVE or record["type"] in PAUSED_OR_SUSPENDED)
+            self.record_peer(peer, PORTAL_HOSTS, _unique_hosts(hosts), None if usable else f"{record['state']} and {record['status']}")
         declared = False
         for spoke in sorted(self.spokes(), key=lambda spoke: spoke["hub_cluster_uuid"]):
             what = f"the spoke portal to hub {spoke['hub_cluster_uuid']}"
@@ -750,7 +771,11 @@ class Capture:
             elif any(root["spoke_root"] is None for root in spoke["roots"]):
                 self.note(what, "a root's directory on this cluster no longer exists")
             elif any(root["hub_root"] is None for root in spoke["roots"]):
-                self.note(what, "the hub has not reported the path of every root; capture again once the portal is ACTIVE")
+                if supports(self.client, "portal.remote_root_path"):
+                    self.note(what, "the hub has not reported the path of every root; capture again once the portal is ACTIVE")
+                else:
+                    version = cluster_version(self.client)
+                    self.note(what, f"Qumulo Core {version} does not report the hub path of a spoke root; declare qumulo_portal in the inventory by hand")
             else:
                 roots = [{"spoke_root": root["spoke_root"], "hub_root": root["hub_root"]} for root in spoke["roots"]]
                 self.host_vars["qumulo_portal"] = {"hub": hub, "type": spoke["type"], "roots": roots}

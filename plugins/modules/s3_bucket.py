@@ -102,6 +102,16 @@ notes:
   - Unless O(create_fs_path) is set, the module checks that O(path) exists before it creates the bucket (QUIRK-051).
   - The module always sends the default retention with the lock (QUIRK-052).
   - A bucket's directory cannot change (G-S3-PATH), and neither versioning nor a lock can be turned off (G-S3-LOCK).
+  - When the bucket the create's POST made lacks the O(versioning) or O(default_retention) the task sets, the module
+    sets them with a PATCH. When that PATCH fails, the task fails with C(changed) true and a message that ends with
+    C(this task had already created S3 bucket '<name>'). A write whose answer was lost is read back first, and succeeds
+    when the read-back shows every option the task sets, and after a create every field the create sent; otherwise it
+    fails with RV(maybe_applied) true. After a lost create with a PATCH to follow, the module lists the buckets, and
+    when the bucket is listed with the path and the object lock the create sent, it adds the note C(write reconciled
+    after a lost connection) and builds the PATCH on that listing, so the PATCH leaves out what another client already
+    set and is not sent when nothing is left. A bucket of that name at another path, or with another lock, is not the
+    create's. When the list does not show the create, or fails, the PATCH is not sent, and the message names it;
+    C(docs/reference/troubleshooting.md) says what to do.
 """
 
 EXAMPLES = r"""
@@ -220,6 +230,33 @@ notes:
   type: list
   elements: str
   sample: ["path /data/photos does not exist yet; an earlier task must create it before this one runs"]
+status:
+  description:
+    - The HTTP status of a request the cluster answered with an error, such as a refused PATCH of the bucket.
+    - After a create it can be the status of the PATCH that failed after the POST, and the task then fails with
+      C(changed) true.
+    - The collection-wide return keys are listed in C(docs/reference/README.md).
+  returned: on a failure the cluster answered with an HTTP error
+  type: int
+  sample: 403
+error_class:
+  description: The error class the cluster named for that request, or V(unknown).
+  returned: on a failure the cluster answered with an HTTP error
+  type: str
+  sample: permission_denied_error
+cluster_unanswered:
+  description: V(true) when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused.
+  returned: on a failure because the cluster did not answer
+  type: bool
+  sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
 maybe_applied:
   description: True when the connection was lost after a write was sent, and reading back did not confirm the write, so the bucket may have changed.
     The module fails with C(changed) true.
@@ -227,12 +264,16 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options the read-back after the write did not return as written.
-  returned: on a failure when the read-back differs from what was written
+  description: >-
+    The values the read-back had to show, for the options that did not converge. After a create they include every
+    option the create set, which can include defaults the task left unset.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 observed:
   description: The values the cluster returned on that read-back, for the options in RV(expected).
-  returned: on a failure when the read-back differs from what was written
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 """
 

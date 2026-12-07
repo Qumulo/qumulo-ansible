@@ -405,6 +405,20 @@ def test_a_check_that_failed_for_another_reason_refuses_with_its_message(run_mod
     assert result["failures"][0] in result["message"]
 
 
+def test_a_source_check_the_connection_plugin_refused_refuses_a_relationship_the_target_would_hold(run_module):
+    """The refused check never reached the source, so nothing says the relationship has a restore to do: the plugin's
+    message refuses it, before the target's holder could hold it."""
+    found = holder()
+    message = "edge01's qumulo_api_password names a variable that is not defined for edge01"
+    refused = {"changed": False, "msg": message, "qumulo_connection_refused": True}
+
+    result = plan(run_module, refused, target_refused(o2(found), o4(binds_to=HOLDER), holders=[found]), previous=[OLD_EDGE])
+
+    assert result["status"] == "refused"
+    assert result["message"].startswith(f"{HOST}:{PATH} is refused before any write on either cluster: ")
+    assert f"the source check failed: {message}" in result["message"]
+
+
 def test_a_failure_registered_with_failed_when_false_still_refuses(run_module):
     # The role registers both checks with failed_when: false, which keeps the msg and drops failed.
     result = plan(run_module, {"changed": False, "msg": "the cluster did not answer"}, target_ok())

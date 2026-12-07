@@ -2,22 +2,35 @@
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
 - name: Install the certificate
-  qumulo.cluster.ssl_certificate:
-    certificate: "{{ qumulo_ssl.certificate }}"
-    private_key: "{{ qumulo_ssl.private_key }}"
-    probe: "{{ qumulo_ssl.probe | default([]) }}"
-    allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) or qumulo_ssl.ca_path_after is defined }}"
-  register: cluster_baseline_certificate
+  block:
+    - name: Install the certificate
+      qumulo.cluster.ssl_certificate:
+        certificate: "{{ qumulo_ssl.certificate }}"
+        private_key: "{{ qumulo_ssl.private_key }}"
+        probe: "{{ qumulo_ssl.probe | default([], true) }}"
+        allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) or qumulo_ssl.ca_path_after | default(none) is not none }}"
+      register: cluster_baseline_certificate
+  # qumulo_ssl.ca_path_after lifts the refusal too, and switches the later steps to the new authority; the flag alone
+  # leaves them verifying with the old one.
+  rescue:
+    - name: Fail as the certificate step did
+      ansible.builtin.include_tasks: management_refusal.yml
+      vars:
+        cluster_baseline_refusal_ways:
+          - - "set allow_management_disruption: true, and connect later tasks with ca_path set to the new chain's certificate authority"
+            - >-
+              set qumulo_ssl.ca_path_after to the new chain's certificate authority, which the steps after it verify the
+              cluster with; or, where the run does not verify the cluster's certificate, {{ cluster_baseline_flag_way }}
 
 # A rebuild's replay meets a factory certificate that nothing can verify, so it
 # starts with qumulo_validate_certs false; from here on the cluster serves
 # the declared one, and the passwords the later steps send go over verified TLS.
-# The play's module_defaults read these inventory variables, so the switch must
+# Each task's connection reads these inventory variables, so the switch must
 # set them under their own names. A check run leaves the old certificate served.
 - name: Verify the cluster with the new certificate's authority from here on
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
     qumulo_ca_path: "{{ qumulo_ssl.ca_path_after }}"
     qumulo_validate_certs: true
   when:
-    - qumulo_ssl.ca_path_after is defined
-    - not (cluster_baseline_check_mode | bool and cluster_baseline_certificate is changed)
+    - qumulo_ssl.ca_path_after | default(none) is not none
+    - not (cluster_baseline_in_check_mode | bool and cluster_baseline_certificate is changed)

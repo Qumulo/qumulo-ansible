@@ -68,8 +68,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # Only users of the domain the cluster has joined (qumulo.cluster.ad_domain) can sign in. Give idp_certificate, so that
 # the cluster holds the IdP's own certificate. Without it, sign-in relies on whatever certificate the cluster already
 # holds, which a task did not give and nobody can remove, and the module warns.
@@ -161,7 +162,7 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the task wrote, for the settings that did not converge.
+  description: The values the read-back had to show, for the settings that did not converge.
   returned: when the settings did not converge
   type: dict
   sample: {require_sso: true}

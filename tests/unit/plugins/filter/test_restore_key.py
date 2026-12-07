@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import pytest
 from ansible.errors import AnsibleFilterError
-from ansible.template import Templar, trust_as_template
+from ansible.template import Templar
 from ansible_collections.qumulo.cluster.plugins.filter.restore_key import restore_key_hash
+from ansible_collections.qumulo.cluster.tests.unit.compat import trust_as_template
 
 UUID = "6f1c3d1e-0b4a-4e7e-9c55-2b8f0a7d4e10"
 KEY = {"source_path": "/projects/", "target_host": "hub01", "target_cluster_uuid": UUID.upper(), "target_path": "/"}

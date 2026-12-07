@@ -118,8 +118,10 @@ notes:
   - A token is bound to the cluster that made it, and a rebuilt cluster has none of the old tokens.
   - When the connection is lost after a token is made, or the module cannot store its bearer, or the listing after the
     make does not show the token, the module removes that token and fails, and a rotation keeps the old tokens; the
-    message says to run the task again. When removing that token fails too, the token stays, and the message names it. When the connection to a
-    create is lost and the listing after it fails too, the module fails with C(changed) and RV(maybe_applied) true, and
+    message says to run the task again. When removing that token fails too, the message names it, and says to remove it
+    by hand when its bearer is lost, or names the file that keeps its bearer when it is not. When that removal lost its
+    answer, the token may or may not be gone, and the module also returns RV(maybe_applied) true. When the connection to
+    a create is lost and the listing after it fails too, the module fails with C(changed) and RV(maybe_applied) true, and
     the message says that a token whose bearer is lost may be left, and gives O(state=rotated) when the user held no
     token, and O(state=absent), then O(state=present), when it held one. A later O(state=rotated) for a user who then
     holds two tokens is refused before any write, and the refusal marks the token the task connects with (G-TOKEN).
@@ -129,6 +131,18 @@ notes:
     token's id and the way to delete it outside the module, C(qq auth_delete_access_token) or
     C(DELETE /v1/auth/access-tokens/{id}) (G-TOKEN). When a delete of an old token lost its connection, the message
     says that token may have been deleted and says to list the user's tokens before deleting it.
+  - With O(state=absent), the module deletes the user's tokens one at a time, and reports C(changed) true only when
+    one of its own DELETEs removed a token. A token that another client deleted first, which the cluster answers with
+    404 and the error class C(unknown_access_token_error) right after the listing, is not counted, and the module adds
+    the note C(another client deleted access token <id> of <user> after this task read it) to RV(notes). A 404 of
+    another error class fails the task. A task whose every DELETE answered such a 404 succeeds with C(changed) false.
+    The diff's before leaves such a token out. Check mode reports the change the task would make. With
+    O(state=rotated), the 404 of an old token's DELETE adds no note.
+  - With O(state=absent), when a DELETE fails after this task's DELETE removed an earlier token, the task fails with
+    C(changed) true and a message that begins C(deleted access tokens <id>[, <id>...] of <user>, but then), naming the
+    tokens this task's DELETEs removed. A refusal, or a DELETE the cluster does not answer before the retry deadline,
+    after only tokens that another client deleted fails without C(changed). A DELETE whose answer is lost fails with
+    C(changed) and RV(maybe_applied) true either way.
   - A user who holds two tokens is refused a rotation before any write. The message names each token, marks the one the
     task connects with and any that expired, and says to delete the one to drop by its id, or to run O(state=absent)
     and then O(state=present) to replace both (G-TOKEN).
@@ -276,20 +290,50 @@ connection_token_changed:
   type: bool
   sample: true
 notes:
-  description: What the module noticed, which is a user that does not exist yet in check mode.
+  description:
+    - What the module noticed, such as a user that does not exist yet in check mode, or, with O(state=absent), a token
+      that another client deleted after the task listed it.
   returned: when there is something to note
   type: list
   elements: str
   sample: ["user local:svc-backup does not exist yet; an earlier task must create it, and this task then makes its token"]
+status:
+  description:
+    - The HTTP status of a request the cluster answered with an error, such as a refused DELETE of a token.
+    - After a write of the task, it is the status of the request that failed after it, and the task fails with
+      C(changed) true.
+    - The collection-wide return keys are listed in C(docs/reference/README.md).
+  returned: on a failure the cluster answered with an HTTP error
+  type: int
+  sample: 403
+error_class:
+  description: The error class the cluster named for that request, or V(unknown).
+  returned: on a failure the cluster answered with an HTTP error
+  type: str
+  sample: permission_denied_error
+cluster_unanswered:
+  description: V(true) when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused.
+  returned: on a failure because the cluster did not answer
+  type: bool
+  sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
 maybe_applied:
   description: >-
     V(true) when a create, change or removal of a token was sent and its answer was lost, by a lost connection or a
     gateway's HTTP 502 or 504, so it may have been applied. After a lost create it is set only when the listing that
-    looks for the new token failed too; the message then says a token whose bearer is lost may be left, and what to
-    run. The module fails with C(changed) true.
+    looks for the new token failed too, or when the removal of the token the create made lost its answer as well. After
+    the failed listing, the message says a token whose bearer is lost may be left, and what to run. The module fails
+    with C(changed) true.
   returned: >-
-    on such a failure; with RV(bearer_token), RV(access_token_id) and RV(secret_file) when the lost write came after the
-    new bearer was stored
+    on such a failure; with RV(bearer_token), RV(access_token_id) and RV(secret_file) when the lost write was the
+    disabling of the new token or the removal of an old token
   type: bool
   sample: true
 """

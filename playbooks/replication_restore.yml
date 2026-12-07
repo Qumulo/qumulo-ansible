@@ -20,13 +20,26 @@
 # A full sync of a large replica takes hours; the run waits for it, up to
 # replication_restore_wait_timeout. One restore runs per edge at a time on a
 # controller, under a lock in the edge's artifact directory.
+
 - name: Restore a rebuilt edge's relationships from their replicas
-  hosts: "{{ replication_restore_hosts | default('qumulo_clusters') }}"
+  hosts: "{{ replication_restore_hosts | default('qumulo_clusters', true) }}"
   serial: 1
   gather_facts: false
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections[inventory_hostname] }}"
+  # The restore takes no release, which is for the baseline: a play's vars outrank the inventory's, so a release there
+  # never reaches replication_pair's restore.yml, which reads any value as a run that carries one and refuses every
+  # relationship. -e outranks this, and the restore refuses it by name.
+  vars:
+    qumulo_replication_release: null
   tasks:
+    # The action plugin fills each module's connection from this host's qumulo_* variables, and refuses the
+    # role's tasks on a host without an address. This check refuses such a host once, before any task runs.
+    - name: Refuse a host without qumulo_api_host, before any task connects to it
+      ansible.builtin.assert:
+        that: qumulo_api_host | default('', true) | length > 0
+        fail_msg: "{{ inventory_hostname }} has no qumulo_api_host: set it to the address of the cluster's REST API"
+        quiet: true
+      tags: [always]
+
     - name: Restore one edge per run
       ansible.builtin.assert:
         that: ansible_play_hosts_all | length == 1
@@ -35,14 +48,16 @@
           {{ ansible_play_hosts_all | join(', ') }}. Limit it with -l <edge>.
         quiet: true
 
-    - name: Record how to connect to the edge and to the targets of its relationships
+    - name: Refuse a release the inventory gives, which belongs to the baseline's run that needs it
       ansible.builtin.include_role:
         name: qumulo.cluster.cluster_baseline
-        tasks_from: connections.yml
+        tasks_from: stored_consents.yml
       vars:
-        cluster_baseline_connection_hosts: >-
-          {{ ([inventory_hostname] + qumulo_replication_relationships | default([]) | map(attribute='target', default='') | list)
-             | select('in', hostvars) | unique | list }}
+        cluster_baseline_stored_consents: [qumulo_replication_release]
+        cluster_baseline_stored_lists: {qumulo_replication_release: []}
+        cluster_baseline_stored_unread: [qumulo_replication_release]
+        cluster_baseline_stored_host: cluster
+        cluster_baseline_stored_reader: playbook
 
     - name: Restore the edge's relationships
       ansible.builtin.include_role:
@@ -50,7 +65,6 @@
         tasks_from: restore.yml
       vars:
         replication_restore_entry_point: playbook
-        replication_pair_connections: "{{ cluster_baseline_connections }}"
 
     - name: Report each relationship's outcome
       ansible.builtin.debug:

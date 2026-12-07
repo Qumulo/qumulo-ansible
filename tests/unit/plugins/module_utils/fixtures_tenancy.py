@@ -176,3 +176,15 @@ TWO_WITH_SPARE_CAPTURE = {
     "qumulo_smb_shares": [],
     "qumulo_nfs_exports": [],
 }
+
+# One tenant, Default holding network 1, beside a network no tenant holds (issue #354): capture writes the spare network
+# flat with no tenant, which a replay onto this cluster leaves unbound, but a rebuild puts in tenant 1, so the rebuild
+# preflight reports it as drift.
+ONE_WITH_SPARE = wire_document(DEFAULT_NET, SPARE_NET, bond=(1, 2))
+ONE_WITH_SPARE_CAPTURE = {
+    "qumulo_tenants": [{**TWO_WITH_SPARE_CAPTURE["qumulo_tenants"][0]}],
+    "qumulo_factory_defaults": {"smb_files_share": "absent", "nfs_root_export": "absent"},
+    "qumulo_network": WITH_SPARE_CAPTURE["qumulo_network"],
+    "qumulo_smb_shares": [],
+    "qumulo_nfs_exports": [],
+}

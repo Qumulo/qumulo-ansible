@@ -13,6 +13,9 @@ from __future__ import annotations
 
 import pytest
 from ansible_collections.qumulo.cluster.plugins.filter.host_vars_duplicates import host_vars_duplicates
+from ansible_collections.qumulo.cluster.tests.unit.plugins.modules.test_tenancy_plan import DEFAULT as HELD_DEFAULT
+from ansible_collections.qumulo.cluster.tests.unit.plugins.modules.test_tenancy_plan import export as plan_export
+from ansible_collections.qumulo.cluster.tests.unit.plugins.modules.test_tenancy_plan import held_export, held_share, net, plan, reads, refusals, tenant
 
 FILES = {"share_name": "Files", "fs_path": "/", "description": ""}
 PROJECTS = {"share_name": "Projects", "fs_path": "/projects", "description": "", "access": []}
@@ -731,16 +734,572 @@ def test_tenants_all_is_kept_when_the_inventory_declares_the_captured_tenants():
     assert result == {"variables": written, "left_out": [], "refusals": []}
 
 
-def test_a_captured_tenants_all_entry_is_left_out_when_the_inventory_removes_every_tenant_holding_it():
-    # Kept as all, it would mean the tenant the inventory creates, which never held it.
+def test_a_captured_tenants_all_entry_names_the_tenants_the_inventory_removes_even_when_it_removes_every_one():
+    # Kept as all, it would mean the tenant the inventory creates, which never held it; left out, nothing would claim
+    # the removed tenants' copies (issue #598).
     captured = [{"name": "Default", "networks": []}, {"name": "B", "networks": []}]
     written = {"qumulo_smb_shares": [{**SHARED, "tenants": "all"}], "qumulo_nfs_exports": []}
     inventory = {"qumulo_tenants": [{"name": "Default", "state": "absent"}, {"name": "B", "state": "absent"}, {"name": "C"}]}
 
     result = host_vars_duplicates(written, inventory, captured_tenants=captured)
 
+    assert result["variables"]["qumulo_smb_shares"] == [{**SHARED, "tenants": ["Default", "B"]}]
+    assert {
+        "what": "the tenants of the SMB share Shared",
+        "why": "beside the inventory's qumulo_tenants, tenants: all would mean the tenants the inventory declares, so it is written as the "
+        "cluster's tenants, Default and B; it keeps Default and B, which the inventory removes, since the baseline reads a removed tenant "
+        "in the list as the removal of its copy",
+    } in result["left_out"]
+
+
+# Issue #362: the clone beside the target's inventory's qumulo_tenants. The target is fresh, so the cluster's tenants are
+# the target's, given in cluster_tenants, not the captured ones: a captured tenant the inventory does not declare and the
+# target does not hold is one nothing creates, and a switch or setting the inventory's entry leaves out takes the
+# target's value, or the create default for a tenant the run creates. Each shape either writes every captured share and
+# export, leaves it out for an inventory entry that applies, or refuses, so nothing of a tenant is dropped unseen.
+ON = {"web_ui_enabled": True, "rest_api_enabled": True, "ssh_enabled": True, "replication_enabled": True, "nfs_enabled": True, "smb_enabled": True}
+FORMED = [{"name": "Default", **ON, "smb_settings": "inherit", "nfs_settings": "inherit", "smb_shares": [FILES], "nfs_exports": [ROOT_EXPORT]}]
+CODE = {"share_name": "Code", "fs_path": "/code"}
+CODE_EXPORT = {"export_path": "/code", "fs_path": "/code"}
+SOURCE_DEFAULT = {"name": "Default", **ON, "smb_settings": "inherit", "nfs_settings": "inherit", "smb_shares": [FILES, PROJECTS], "nfs_exports": [ROOT_EXPORT]}
+ENG_SETTINGS = {**ON, "ssh_enabled": False, "smb_settings": {"signing_required": True}, "nfs_settings": "inherit"}
+SOURCE_ENG = {"name": "eng", **ENG_SETTINGS, "smb_shares": [CODE], "nfs_exports": [CODE_EXPORT]}
+ENG = {"name": "eng", **ENG_SETTINGS}
+CORP = {"name": "Corp", "previous_name": "Default"}
+SERVING = {**ON, "smb_settings": "inherit", "nfs_settings": "inherit"}  # the switches and settings a formed tenant 1 has
+A, B = {"share_name": "A", "fs_path": "/a"}, {"share_name": "B", "fs_path": "/b"}
+DEFAULT_FLAT = (
+    [{**FILES, "tenants": ["Default"]}, {**PROJECTS, "tenants": ["Default"]}],
+    [{**ROOT_EXPORT, "tenants": ["Default"]}],
+)
+ENG_FLAT = ([{**CODE, "tenants": ["eng"]}], [{**CODE_EXPORT, "tenants": ["eng"]}])
+# Each tenant refusal ends with the entry to declare, as the source holds the tenant.
+SWITCHES = "web_ui_enabled: true, rest_api_enabled: true, ssh_enabled: {}, replication_enabled: true, nfs_enabled: true, smb_enabled: true"
+ENG_ENTRY = f"(the entry as the source holds it: {{name: eng, {SWITCHES.format('false')}, smb_settings: {{signing_required: true}}, nfs_settings: inherit}})"
+CORP_ENTRY = (
+    f"(the entry as the source holds it: {{name: Corp, previous_name: Default, {SWITCHES.format('true')}, smb_settings: inherit, nfs_settings: inherit}})"
+)
+NOT_HELD = (
+    "tenant eng, which the inventory's qumulo_tenants does not declare and the target does not hold, so nothing creates it for its shares and "
+    f"exports {ENG_ENTRY}"
+)
+
+
+def cloned(inventory, captured, variables=None, cluster=None):
+    variables, cluster = FLAT if variables is None else variables, FORMED if cluster is None else cluster
+    return host_vars_duplicates(variables, inventory, cluster_holds_entries=False, captured_tenants=captured, cluster_tenants=cluster)
+
+
+@pytest.mark.parametrize(
+    ("inventory", "captured", "smb", "nfs", "refusals"),
+    [
+        pytest.param([], [SOURCE_DEFAULT], *DEFAULT_FLAT, [], id="empty-list-tenant-1-alone"),
+        pytest.param([], [SOURCE_DEFAULT, SOURCE_ENG], None, None, [NOT_HELD], id="empty-list-a-tenant-the-target-lacks"),
+        pytest.param(
+            [],
+            [{**SOURCE_DEFAULT, "ssh_enabled": False}],
+            None,
+            None,
+            [
+                (
+                    "tenant Default, which the inventory's qumulo_tenants does not declare and the source holds with other values of ssh_enabled "
+                    f"than the target (the entry as the source holds it: {{name: Default, {SWITCHES.format('false')}, smb_settings: inherit, "
+                    "nfs_settings: inherit})"
+                )
+            ],
+            id="empty-list-tenant-1-with-other-switches",
+        ),
+        pytest.param(
+            [],
+            [{**SOURCE_DEFAULT, **CORP}],
+            None,
+            None,
+            [f"tenant Corp, which the target holds as Default and the inventory's qumulo_tenants does not rename to Corp {CORP_ENTRY}"],
+            id="empty-list-tenant-1-renamed",
+        ),
+        pytest.param(
+            [{"name": "Corp"}],
+            [{**SOURCE_DEFAULT, **CORP}],
+            None,
+            None,
+            [f"tenant Corp, which the target holds as Default and the inventory's qumulo_tenants does not rename to Corp {CORP_ENTRY}"],
+            id="declares-the-renamed-tenant-1-without-its-rename",
+        ),
+        pytest.param([ENG], [SOURCE_DEFAULT, SOURCE_ENG], DEFAULT_FLAT[0] + ENG_FLAT[0], DEFAULT_FLAT[1] + ENG_FLAT[1], [], id="declares-the-other-tenant"),
+        pytest.param([ENG], [SOURCE_ENG], *ENG_FLAT, [], id="declares-a-tenant-the-run-creates"),
+        pytest.param(
+            [{"name": "eng"}],
+            [SOURCE_ENG],
+            None,
+            None,
+            [
+                (
+                    "tenant eng, which the inventory declares in qumulo_tenants[eng] and the source with other values of web_ui_enabled, "
+                    f"rest_api_enabled, replication_enabled, nfs_enabled, smb_enabled, smb_settings, which the inventory's entry leaves out {ENG_ENTRY}"
+                )
+            ],
+            id="declares-a-tenant-the-run-creates-without-its-switches",
+        ),
+        pytest.param(
+            [{**ENG, "smb_enabled": False}],
+            [SOURCE_ENG],
+            None,
+            None,
+            [f"tenant eng, which the inventory declares in qumulo_tenants[eng] and the source with other values of smb_enabled {ENG_ENTRY}"],
+            id="declares-a-tenant-with-other-switches",
+        ),
+        pytest.param([{"name": "Default"}], [SOURCE_DEFAULT], *DEFAULT_FLAT, [], id="declares-tenant-1-without-its-switches"),
+        pytest.param(
+            [{"name": "Corp", "previous_name": "Default"}],
+            [SOURCE_DEFAULT],
+            [{**FILES, "tenants": ["Corp"]}, {**PROJECTS, "tenants": ["Corp"]}],
+            [{**ROOT_EXPORT, "tenants": ["Corp"]}],
+            [],
+            id="renames-tenant-1",
+        ),
+        pytest.param(
+            [CORP],
+            [{**SOURCE_DEFAULT, **CORP}],
+            [{**FILES, "tenants": ["Corp"]}, {**PROJECTS, "tenants": ["Corp"]}],
+            [{**ROOT_EXPORT, "tenants": ["Corp"]}],
+            [],
+            id="declares-the-renamed-tenant-1",
+        ),
+        pytest.param(
+            [{**ENG, "smb_shares": [{**CODE, "fs_path": "/elsewhere"}]}],
+            [SOURCE_ENG],
+            None,
+            None,
+            [
+                (
+                    "the SMB share Code of tenant eng, which the inventory declares in qumulo_tenants[eng].smb_shares[0] and the source in "
+                    "qumulo_tenants[eng].smb_shares[0] with other values of fs_path"
+                )
+            ],
+            id="declares-a-share-with-other-values",
+        ),
+        pytest.param(
+            [{**ENG, "smb_shares": [CODE]}],
+            [{**SOURCE_ENG, "smb_shares": [{**CODE, "require_encryption": True}]}],
+            None,
+            None,
+            [
+                (
+                    "the SMB share Code of tenant eng, which the inventory declares in qumulo_tenants[eng].smb_shares[0] and the source in "
+                    "qumulo_tenants[eng].smb_shares[0] with other values of require_encryption, which the inventory's entry leaves out"
+                )
+            ],
+            id="declares-a-share-without-a-key-the-source-sets",
+        ),
+        # The baseline renames the target's Default to Corp through previous_name and creates a new Default.
+        pytest.param(
+            [{**CORP, **SERVING}, {"name": "Default", **SERVING}],
+            [{**SOURCE_DEFAULT, **CORP, "smb_shares": [FILES, A]}, {"name": "Default", **SERVING, "smb_shares": [B]}],
+            [{**FILES, "tenants": ["Corp"]}, {**A, "tenants": ["Corp"]}, {**B, "tenants": ["Default"]}],
+            [{**ROOT_EXPORT, "tenants": ["Corp"]}],
+            [],
+            id="renames-tenant-1-and-declares-a-new-default",
+        ),
+        # The entry renames the target's Default, the source's Default's holder, to eng, which the source's eng would get too.
+        pytest.param(
+            [{"name": "eng", "previous_name": "Default", **SERVING}],
+            [SOURCE_DEFAULT, {**SOURCE_ENG, **SERVING, "smb_shares": [CODE, FILES]}],
+            None,
+            None,
+            [
+                (
+                    "tenants Default and eng of the source, which the target would hold as one tenant, eng, since the inventory's "
+                    "qumulo_tenants[eng] renames the target's Default to eng through previous_name"
+                )
+            ],
+            id="renames-tenant-1-to-another-source-tenant-s-name",
+        ),
+        # No entry renames: the source's renamed tenant 1 is the target's Default, as is the source's second Default.
+        pytest.param(
+            [{"name": "Default"}],
+            [{**SOURCE_DEFAULT, **CORP}, {"name": "Default", **SERVING, "smb_shares": [B]}],
+            None,
+            None,
+            ["tenants Corp and Default of the source, which the target would hold as one tenant, Default, since the source's Corp is the target's tenant 1"],
+            id="a-renamed-tenant-1-beside-a-second-default",
+        ),
+        # The tenant module's create gives false to a switch left unset; adoption reads a null as the cluster's value.
+        pytest.param(
+            [{**ENG, "smb_enabled": None}],
+            [SOURCE_ENG],
+            None,
+            None,
+            [
+                (
+                    "tenant eng, which the inventory declares in qumulo_tenants[eng] and the source with other values of smb_enabled, which the "
+                    f"inventory's entry leaves out {ENG_ENTRY}"
+                )
+            ],
+            id="a-null-switch-on-a-tenant-the-run-creates",
+        ),
+        pytest.param(
+            [],
+            [{**SOURCE_DEFAULT, "smb_settings": {"signing_required": True}}],
+            None,
+            None,
+            [
+                (
+                    "tenant Default, which the inventory's qumulo_tenants does not declare and the source holds with other values of smb_settings "
+                    f"than the target (the entry as the source holds it: {{name: Default, {SWITCHES.format('true')}, smb_settings: "
+                    "{signing_required: true}, nfs_settings: inherit})"
+                )
+            ],
+            id="empty-list-tenant-1-with-an-override-the-target-inherits",
+        ),
+        pytest.param(
+            [],
+            [{**SOURCE_DEFAULT, "ssh_enabled": False}, SOURCE_ENG],
+            None,
+            None,
+            [
+                (
+                    "tenant Default, which the inventory's qumulo_tenants does not declare and the source holds with other values of ssh_enabled "
+                    f"than the target (the entry as the source holds it: {{name: Default, {SWITCHES.format('false')}, smb_settings: inherit, "
+                    "nfs_settings: inherit})"
+                ),
+                NOT_HELD,
+            ],
+            id="two-refusals-in-one-run",
+        ),
+    ],
+)
+def test_the_clone_writes_or_refuses_each_captured_tenant_beside_the_inventory_s_qumulo_tenants(inventory, captured, smb, nfs, refusals):
+    result = cloned({"qumulo_tenants": inventory}, captured)
+
+    assert result["refusals"] == refusals
+    if not refusals:
+        assert result["variables"]["qumulo_smb_shares"] == smb
+        assert result["variables"]["qumulo_nfs_exports"] == nfs
+
+
+def test_the_clone_leaves_out_a_captured_share_the_inventory_s_tenant_declares_the_same_way():
+    result = cloned({"qumulo_tenants": [{**ENG, "smb_shares": [CODE]}]}, [SOURCE_ENG])
+
+    assert result["refusals"] == []
+    assert result["variables"]["qumulo_smb_shares"] == []
+    assert result["variables"]["qumulo_nfs_exports"] == ENG_FLAT[1]
+    assert [entry["what"] for entry in result["left_out"]] == ["the SMB share Code of tenant eng"]
+
+
+def test_the_clone_notes_a_tenant_the_inventory_removes_and_writes_nothing_of_it():
+    inventory = {"qumulo_tenants": [{"name": "eng", "state": "absent"}]}
+    captured = [SOURCE_DEFAULT, {**SOURCE_ENG, "smb_shares": [CODE, A]}]
+
+    result, held = cloned(inventory, captured), cloned(inventory, captured, cluster=[*FORMED, ENG])
+
+    assert result["refusals"] == []
+    assert (result["variables"]["qumulo_smb_shares"], result["variables"]["qumulo_nfs_exports"]) == DEFAULT_FLAT
+    notes = {entry["what"]: entry["why"] for entry in result["left_out"]}
+    assert (
+        notes["tenant eng"] == "the inventory declares it state: absent, so the target does not get it, and its 2 SMB shares and 1 NFS export are not written"
+    )
+    # A target that holds the tenant deletes it, as adoption's cluster does.
+    assert {entry["what"]: entry["why"] for entry in held["left_out"]}["tenant eng"].startswith(
+        "the inventory declares it state: absent, so the next baseline deletes it"
+    )
+
+
+@pytest.mark.parametrize(
+    ("defined", "variables", "what"),
+    [
+        ({"qumulo_smb_shares": [FILES]}, {"qumulo_nfs_exports": []}, "the SMB share Projects of tenant Default"),
+        ({"qumulo_nfs_exports": []}, {"qumulo_smb_shares": []}, "the NFS export / of tenant Default"),
+    ],
+    ids=["smb", "nfs"],
+)
+def test_the_clone_notes_a_captured_share_neither_flat_list_of_the_file_can_hold(defined, variables, what):
+    """The inventory defines the flat list, so its value applies, as for the source's own flat entries, which the file
+    leaves out with the variable."""
+    variable = next(iter(defined))
+
+    result = cloned({"qumulo_tenants": [], **defined}, [SOURCE_DEFAULT], variables=variables)
+
+    assert result["refusals"] == []
+    assert {
+        "what": what,
+        "why": f"the inventory defines both qumulo_tenants and {variable}, so a host_vars file can hold it in neither, and the baseline does not "
+        "create it; declare it under tenant Default in the inventory's qumulo_tenants",
+    } in result["left_out"]
+
+
+def test_the_clone_writes_a_captured_tenants_all_entry_as_the_captured_tenants():
+    written = {"qumulo_smb_shares": [{**SHARED, "tenants": "all"}], "qumulo_nfs_exports": []}
+    captured = [{**SOURCE_DEFAULT, "smb_shares": [], "nfs_exports": []}, {**SOURCE_ENG, "smb_shares": [], "nfs_exports": []}]
+
+    result = cloned({"qumulo_tenants": [ENG, {"name": "extra"}]}, captured, variables=written)
+
+    assert result["refusals"] == []
+    assert result["variables"]["qumulo_smb_shares"] == [{**SHARED, "tenants": ["Default", "eng"]}]
+
+
+# A tenant override as capture writes it holds every option. The baseline creates one from the target's global settings
+# with the entry's keys over them, and changes only the entry's keys of one the target holds.
+SMB_GLOBAL = {"session_encryption": "NONE", "signing_required": False, "hide_shares_from_unauthorized_users": False}
+NFS_GLOBAL = {"v4_enabled": False, "auth_sys_enabled": True}
+SIGNING = {**SMB_GLOBAL, "signing_required": True}
+ENCRYPTED = {**SIGNING, "session_encryption": "REQUIRED"}
+LEAVES_OUT = "tenant eng, which the inventory declares in qumulo_tenants[eng] and the source with other values of {}, which the inventory's entry leaves out"
+
+
+def without_entries(refusals):
+    """The refusals without the entry each tenant refusal ends with, which the table pins."""
+    return [refusal.split(" (the entry as the source holds it: ", 1)[0] for refusal in refusals]
+
+
+@pytest.mark.parametrize(
+    ("source", "inventory", "file", "held", "refused"),
+    [
+        pytest.param(ENCRYPTED, {}, SMB_GLOBAL, None, ["smb_settings.session_encryption"], id="created-differs-from-the-file-s-global"),
+        pytest.param(SIGNING, {}, SMB_GLOBAL, None, [], id="created-agrees-with-the-file-s-global"),
+        pytest.param(ENCRYPTED, {}, SMB_GLOBAL, {"smb_settings": SIGNING}, ["smb_settings.session_encryption"], id="held-override-differs"),
+        pytest.param(ENCRYPTED, {}, ENCRYPTED, {"smb_settings": SIGNING}, ["smb_settings.session_encryption"], id="held-override-wins-over-global"),
+        pytest.param(ENCRYPTED, {}, SMB_GLOBAL, {"smb_settings": "inherit"}, ["smb_settings.session_encryption"], id="held-inherit-takes-the-global"),
+        pytest.param(ENCRYPTED, {"session_encryption": "REQUIRED"}, None, None, [], id="inventory-global-over-the-target-s"),
+        pytest.param(ENCRYPTED, {"signing_required": True}, None, None, ["smb_settings.session_encryption"], id="inventory-global-omits-the-key"),
+    ],
+)
+def test_the_clone_compares_the_settings_a_tenant_s_entry_leaves_out_with_those_the_target_will_hold(source, inventory, file, held, refused):
+    """Issue #362, ruling 5: a key the entry's smb_settings leaves out takes the held override's value, or the global
+    settings' for an override the first pass creates: the file's, or the inventory's over the target's."""
+    entry = {**ENG, "smb_settings": {"signing_required": True}}
+    variables = {**FLAT, **({"qumulo_smb_settings": file} if file else {})}
+    cluster = FORMED + ([{**ENG, **held}] if held else [])
+    target = {"qumulo_smb_settings": SMB_GLOBAL, "qumulo_nfs_settings": NFS_GLOBAL}
+
+    result = host_vars_duplicates(
+        variables,
+        {"qumulo_tenants": [entry], **({"qumulo_smb_settings": inventory} if inventory else {})},
+        cluster_holds_entries=False,
+        captured_tenants=[{**SOURCE_ENG, "smb_settings": source}],
+        cluster_tenants=cluster,
+        cluster_settings=target,
+    )
+
+    assert without_entries(result["refusals"]) == ([LEAVES_OUT.format(", ".join(refused))] if refused else [])
+
+
+def test_the_clone_compares_the_nfs_settings_a_tenant_s_entry_leaves_out_too():
+    entry = {**ENG, "nfs_settings": {"v4_enabled": True}}
+    captured = [{**SOURCE_ENG, "nfs_settings": {**NFS_GLOBAL, "v4_enabled": True, "auth_sys_enabled": False}}]
+
+    result = cloned({"qumulo_tenants": [entry]}, captured, variables={**FLAT, "qumulo_nfs_settings": NFS_GLOBAL})
+
+    assert without_entries(result["refusals"]) == [LEAVES_OUT.format("nfs_settings.auth_sys_enabled")]
+
+
+def test_the_clone_notes_a_source_tenant_the_inventory_names_otherwise_on_the_target():
+    """Ruling 3: [{name: Default}] beside a source whose tenant 1 is Corp names the target's tenant 1, so the source's
+    shares go to Default, and a note says the source's name is not kept."""
+    result = cloned({"qumulo_tenants": [{"name": "Default"}]}, [{**SOURCE_DEFAULT, **CORP}])
+
+    assert result["refusals"] == []
+    assert (result["variables"]["qumulo_smb_shares"], result["variables"]["qumulo_nfs_exports"]) == DEFAULT_FLAT
+    assert {"what": "tenant Default", "why": "it is the source's Corp, which the inventory's entry names Default on the target, so Corp is not kept"} in (
+        result["left_out"]
+    )
+
+
+def test_the_clone_says_a_source_tenant_named_as_the_target_s_tenant_1_is_not_held_since_tenant_1_is_another_s():
+    # The target's Default is its tenant 1, which the source's Corp is.
+    result = cloned({"qumulo_tenants": [CORP]}, [{**SOURCE_DEFAULT, **CORP}, {"name": "Default", **SERVING, "smb_shares": [B]}])
+
+    assert without_entries(result["refusals"]) == [
+        (
+            "tenant Default, which the inventory's qumulo_tenants does not declare and the target holds only as its tenant 1, which is the source's "
+            "Corp, so nothing creates it for its shares and exports"
+        )
+    ]
+
+
+def test_the_clone_names_the_target_s_tenants_in_a_shared_entry_s_tenants_list():
+    """A share several source tenants hold is captured flat with their names, which the baseline reads as the target's."""
+    pub = {"share_name": "Pub", "fs_path": "/pub"}
+    written = {"qumulo_smb_shares": [{**pub, "tenants": ["Corp", "eng", "ops"]}], "qumulo_nfs_exports": []}
+    corp, eng, ops = {**SOURCE_DEFAULT, **CORP, "smb_shares": [], "nfs_exports": []}, {**SOURCE_ENG, "smb_shares": [], "nfs_exports": []}, {"name": "ops"}
+
+    result = cloned({"qumulo_tenants": [{"name": "Default"}, ENG, {"name": "ops", "state": "absent"}]}, [corp, eng, ops], variables=written)
+    declared = cloned({"qumulo_tenants": [{"name": "Default", "smb_shares": [pub]}, ENG]}, [corp, eng], variables=written)
+    unknown = cloned({"qumulo_tenants": [{"name": "Default"}]}, [corp], variables=written)
+
+    assert result["refusals"] == []
+    # A tenant the inventory removes stays listed, which claims its copy for removal (spec 014, "Deleting a tenant").
+    assert result["variables"]["qumulo_smb_shares"] == [{**pub, "tenants": ["Default", "eng", "ops"]}]
+    assert "tenant ops of the SMB share Pub" not in [entry["what"] for entry in result["left_out"]]
+    assert declared["variables"]["qumulo_smb_shares"] == [{**pub, "tenants": ["eng"]}]
+    assert "the SMB share Pub of tenant Default" in [entry["what"] for entry in declared["left_out"]]
+    # A refusal of a tenant begins with it, as the troubleshooting page quotes the tenant refusals (issue #598).
+    assert unknown["refusals"] == [
+        "tenant eng, which the SMB share Pub names in the source's qumulo_smb_shares[0] and the source's tenants do not include",
+        "tenant ops, which the SMB share Pub names in the source's qumulo_smb_shares[0] and the source's tenants do not include",
+    ]
+
+
+def test_a_second_clone_onto_the_target_the_first_built_writes_the_same():
+    """The second run reads a target that holds the tenants the first pass created and renamed."""
+    inventory = {"qumulo_tenants": [CORP, ENG]}
+    captured = [SOURCE_DEFAULT, SOURCE_ENG]
+    built = [{**FORMED[0], **CORP}, {**ENG, "smb_shares": [CODE], "nfs_exports": [CODE_EXPORT]}]
+
+    first, second = cloned(inventory, captured), cloned(inventory, captured, cluster=built)
+
+    assert first["refusals"] == []
+    assert second == first
+
+
+def test_adoption_takes_the_captured_tenants_as_the_cluster_s_when_no_cluster_tenants_are_given():
+    # A tenant the inventory does not declare stays as the cluster has it, and its shares go flat.
+    result = host_vars_duplicates(FLAT, {"qumulo_tenants": []}, captured_tenants=[SOURCE_DEFAULT, SOURCE_ENG])
+
+    assert result["refusals"] == []
+    assert result["variables"]["qumulo_smb_shares"] == DEFAULT_FLAT[0] + ENG_FLAT[0]
+
+
+def test_adoption_takes_an_inventory_rename_of_a_cluster_tenant_before_an_entry_under_its_old_name():
+    # As rename_plan does: the cluster's Default becomes Corp, and the entry named Default is a tenant the run creates.
+    result = host_vars_duplicates(FLAT, {"qumulo_tenants": [CORP, {"name": "Default"}]}, captured_tenants=[{**SOURCE_DEFAULT, "nfs_exports": []}])
+
+    assert result["variables"]["qumulo_smb_shares"] == [{**FILES, "tenants": ["Corp"]}, {**PROJECTS, "tenants": ["Corp"]}]
+
+
+# PR 580's second review: the baseline reads a shared entry's tenants list, the tenants the inventory removes included.
+def test_adoption_keeps_a_removed_tenant_in_a_shared_entry_s_tenants_list_so_the_baseline_removes_its_copy(run_module):
+    pub, only = {"share_name": "Pub", "fs_path": "/pub"}, {"share_name": "Only", "fs_path": "/only"}
+    written = {"qumulo_smb_shares": [{**pub, "tenants": ["Default", "eng"]}, {**only, "tenants": ["eng"]}], "qumulo_nfs_exports": []}
+    inventory = [{"name": "Default"}, {"name": "eng", "state": "absent"}]
+    captured = [{"name": "Default", "networks": []}, {"name": "eng", "networks": []}]
+
+    result = host_vars_duplicates(written, {"qumulo_tenants": inventory}, captured_tenants=captured)
+    cluster = reads(HELD_DEFAULT, tenant(2, "eng"), shares=[held_share("Pub", 1), held_share("Pub", 2), held_share("Only", 2)])
+
+    assert refusals(plan(run_module, tenants=inventory, cluster=cluster, smb_shares=result["variables"]["qumulo_smb_shares"])) == []
+    assert result["variables"]["qumulo_smb_shares"] == written["qumulo_smb_shares"]
+
+
+@pytest.mark.parametrize("cluster", [None, [{"name": "Default"}]], ids=["adoption", "clone"])
+def test_an_absent_entry_with_previous_name_renames_nothing(cluster):
+    """The baseline's rename_plan reads previous_name of present entries only, so the cluster's Default stays Default."""
+    inventory = {"qumulo_tenants": [{"name": "Default"}, {"name": "legacy", "previous_name": "Default", "state": "absent"}]}
+    captured = [{"name": "Default", "networks": [], "smb_shares": [FILES]}]
+
+    result = host_vars_duplicates(FLAT, inventory, captured_tenants=captured, cluster_tenants=cluster)
+
+    assert result["variables"]["qumulo_smb_shares"] == [{**FILES, "tenants": ["Default"]}]
+    assert "tenant legacy" not in [entry["what"] for entry in result["left_out"]]
+
+
+# Issue #598: a captured tenants: all claims every captured tenant, those the inventory removes included, so the list it
+# is rewritten as must name them too, or nothing claims a removed tenant's copy and the baseline refuses to delete it.
+PUB = {"share_name": "Pub", "fs_path": "/pub"}
+HELD_ENG = [{"name": "Default", "networks": []}, {"name": "eng", "networks": []}]
+# A tenant the run creates that takes tenant 1's network, which carries the play's connection, once tenant 1 is gone.
+OPS_SERVING = {"name": "ops", "rest_api_enabled": True, "web_ui_enabled": True, "networks": [net(1, "Default", ["192.0.2.11-14"], ["192.0.2.21-24"])]}
+
+
+@pytest.mark.parametrize(
+    ("inventory", "listed"),
+    [
+        pytest.param([{"name": "Default"}, {"name": "eng", "state": "absent"}, {"name": "ops"}], ["Default", "eng"], id="one-removed-one-created"),
+        pytest.param([{"name": "Default", "state": "absent"}, {"name": "eng", "state": "absent"}, {"name": "ops"}], ["Default", "eng"], id="all-removed"),
+    ],
+)
+@pytest.mark.parametrize("cluster", [None, [{"name": "Default"}, {"name": "eng"}]], ids=["adoption", "clone-onto-a-target-holding-eng"])
+def test_a_captured_tenants_all_entry_is_written_with_the_tenants_the_inventory_removes(inventory, listed, cluster):
+    written = {"qumulo_smb_shares": [{**PUB, "tenants": "all"}], "qumulo_nfs_exports": []}
+
+    result = host_vars_duplicates(written, {"qumulo_tenants": inventory}, captured_tenants=HELD_ENG, cluster_tenants=cluster)
+
+    assert result["refusals"] == []
+    assert result["variables"]["qumulo_smb_shares"] == [{**PUB, "tenants": listed}]
+
+
+@pytest.mark.parametrize(
+    "inventory",
+    [
+        pytest.param([{"name": "Default"}, {"name": "eng", "state": "absent"}, {"name": "ops"}], id="one-removed-one-created"),
+        pytest.param([{"name": "Default", "state": "absent"}, {"name": "eng", "state": "absent"}, OPS_SERVING], id="all-removed"),
+    ],
+)
+def test_adoption_s_baseline_deletes_a_tenant_whose_copy_a_captured_tenants_all_entry_holds(run_module, inventory):
+    written = {"qumulo_smb_shares": [{**PUB, "tenants": "all"}], "qumulo_nfs_exports": []}
+    cluster = reads(HELD_DEFAULT, tenant(2, "eng"), shares=[held_share("Pub", 1), held_share("Pub", 2)])
+
+    result = host_vars_duplicates(written, {"qumulo_tenants": inventory}, captured_tenants=HELD_ENG)
+
+    assert refusals(plan(run_module, tenants=inventory, cluster=cluster, smb_shares=result["variables"]["qumulo_smb_shares"])) == []
+
+
+def test_adoption_refuses_a_shared_entry_s_tenant_the_captured_tenants_do_not_include_naming_the_tenant_first():
+    written = {"qumulo_smb_shares": [], "qumulo_nfs_exports": [{**CODE_EXPORT, "tenants": ["Default", "eng"]}]}
+
+    result = host_vars_duplicates(written, {"qumulo_tenants": [{"name": "Default"}]}, captured_tenants=[{"name": "Default", "networks": []}])
+
+    assert result["refusals"] == [
+        "tenant eng, which the NFS export /code names in the capture's qumulo_nfs_exports[0] and the capture's tenants do not include"
+    ]
+
+
+# PR 612's review, F1: a captured tenants: all kept as all, since the inventory adds no tenant, is written as a list once
+# the inventory declares one tenant's copy itself, and that list must keep the tenants the inventory removes too.
+PUB_EXPORT = plan_export("/pub")
+
+
+@pytest.mark.parametrize("cluster", [None, [{"name": "Default"}, {"name": "eng"}]], ids=["adoption", "clone-onto-a-target-holding-eng"])
+@pytest.mark.parametrize(
+    ("variable", "field", "item", "held"),
+    [
+        pytest.param("qumulo_smb_shares", "smb_shares", PUB, {"shares": [held_share("Pub", 1), held_share("Pub", 2)]}, id="smb"),
+        pytest.param("qumulo_nfs_exports", "nfs_exports", PUB_EXPORT, {"exports": [held_export("/pub", 1), held_export("/pub", 2)]}, id="nfs"),
+    ],
+)
+def test_a_captured_tenants_all_entry_keeps_the_removed_tenant_once_the_inventory_declares_another_s_copy(run_module, cluster, variable, field, item, held):
+    inventory = [{"name": "Default", field: [item]}, {"name": "eng", "state": "absent"}]
+    written = {**FLAT, variable: [{**item, "tenants": "all"}]}
+
+    result = host_vars_duplicates(
+        written, {"qumulo_tenants": inventory}, cluster_holds_entries=cluster is None, captured_tenants=HELD_ENG, cluster_tenants=cluster
+    )
+    flat = {"smb_shares": result["variables"]["qumulo_smb_shares"], "nfs_exports": result["variables"]["qumulo_nfs_exports"]}
+
+    assert result["refusals"] == []
+    assert result["variables"][variable] == [{**item, "tenants": ["eng"]}]
+    assert refusals(plan(run_module, tenants=inventory, cluster=reads(HELD_DEFAULT, tenant(2, "eng"), **held), **flat)) == []
+
+
+# PR 612's review, F4 (main's ruling): a new edge never holds a tenant the inventory removes, so the clone lists one only
+# when the target holds it; otherwise the file is as before #598, and holds nothing that needs the inventory's absent entry.
+def test_a_clone_onto_a_target_without_the_removed_tenant_writes_the_kept_tenants_alone(run_module):
+    inventory = [{"name": "Default"}, {"name": "eng", "state": "absent"}, {"name": "ops"}]
+    written = {"qumulo_smb_shares": [{**PUB, "tenants": "all"}], "qumulo_nfs_exports": []}
+
+    result = cloned({"qumulo_tenants": inventory}, HELD_ENG, variables=written, cluster=[{"name": "Default"}])
+    smb = result["variables"]["qumulo_smb_shares"]
+
+    assert result["refusals"] == []
+    assert smb == [{**PUB, "tenants": ["Default"]}]
+    assert {
+        "what": "the tenants of the SMB share Pub",
+        "why": "beside the inventory's qumulo_tenants, tenants: all would mean the tenants the inventory declares, so it is written as the "
+        "cluster's tenants, Default",
+    } in result["left_out"]
+    for declared in (inventory, [entry for entry in inventory if entry["name"] != "eng"]):
+        assert refusals(plan(run_module, tenants=declared, cluster=reads(), smb_shares=smb)) == []
+
+
+def test_a_clone_onto_a_target_without_any_tenant_holding_it_leaves_the_entry_out_with_its_note():
+    # Neither captured tenant is tenant 1, and the target holds neither, so the list would name no tenant the target has.
+    written = {"qumulo_smb_shares": [{**PUB, "tenants": "all"}], "qumulo_nfs_exports": []}
+    captured = [{"name": "A", "networks": []}, {"name": "eng", "networks": []}]
+    inventory = [{"name": "A", "state": "absent"}, {"name": "eng", "state": "absent"}, {"name": "ops"}]
+
+    result = cloned({"qumulo_tenants": inventory}, captured, variables=written, cluster=[{"name": "Default"}])
+
     assert result["variables"]["qumulo_smb_shares"] == []
     assert {
-        "what": "the SMB share Shared",
+        "what": "the SMB share Pub",
         "why": "its tenants: all would mean the tenants the inventory declares, and every tenant that holds it is one the inventory removes",
     } in result["left_out"]

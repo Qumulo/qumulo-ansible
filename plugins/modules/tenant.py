@@ -18,7 +18,9 @@ description:
     configuration of tenant 1, or, once tenant 1 is gone, the one every tenant shares. When tenant 1 is gone and the
     tenants' identity configurations differ, the create fails, because per-tenant identity is not supported. A POST
     whose answer is lost is confirmed by reading the tenant list by name.
-  - A change sends one PATCH with the tenant's current ETag as If-Match, carrying only the keys that differ.
+  - A change sends a PATCH, built on a new read of the tenant and carrying that read's ETag as If-Match and only the
+    keys that differ. After HTTP 412 it reads again and, if a key still differs, sends again, up to three attempts in
+    all.
   - Before a create, a change of O(rest_api_enabled) or O(web_ui_enabled), or a delete, the module applies the continuity
     rule to the play's own connection, unless O(allow_management_disruption) is set. It judges the tenants and their
     networks as they will be immediately after the write. With one tenant after the write, that tenant must have REST
@@ -46,10 +48,19 @@ options:
       - Whether the tenant exists.
       - V(absent) reports no change when no tenant has O(name).
       - V(absent) fails, before any write, for the last tenant, and while the tenant holds a network, an SMB share or an
-        NFS export. The message lists them.
-      - Otherwise V(absent) sends one DELETE with If-Match. A DELETE whose answer is lost is confirmed by the tenant list no
-        longer holding O(name). RV(removed_overrides) names the SMB and NFS overrides the delete removed, or in check mode
-        would remove.
+        NFS export, judged again on reads just before the DELETE. The message lists them.
+      - Otherwise V(absent) sends a DELETE with If-Match. After HTTP 412 it reads the tenant again by its id, runs the
+        checks again on that read and sends again, up to three attempts in all. A DELETE whose answer is lost is
+        confirmed by the tenant list no longer holding O(name). RV(removed_overrides) names the SMB and NFS overrides
+        read just before the DELETE, which the delete removed, or in check mode would remove.
+      - The tenant list is read again just before the first DELETE, so the warning after the DELETE that every listener
+        rebinds (G-TENANT-LISTEN) counts the tenants as that list shows them, and the refusal of the last tenant is
+        judged on it. A run that reaches the DELETE reads the list once more; check mode, and a run that finds no tenant
+        or is refused on its first read, do not.
+      - When the list read just before the DELETE no longer holds the tenant, or the DELETE or the read of the tenant
+        for its ETag answers 404, and the tenant list then lacks O(name), another client deleted the tenant after the task read it,
+        and the task reports no change, with a note, no RV(removed_overrides) and no warning that every listener
+        rebinds.
     type: str
     choices: [present, absent]
     default: present
@@ -163,7 +174,6 @@ notes:
     no network's ranges place an address of O(api_host) or one places it on a HOST network; before a delete, GET
     /v3/smb/shares/, /v3/nfs/exports/, /v1/multitenancy/smb/settings/ and /v1/multitenancy/nfs/settings/; in check mode,
     before a predicted write, GET /v1/cluster/protection/status."
-  - Qumulo marks the multitenancy REST API this module uses as preview; a later Qumulo Core release may change it.
   - A delete removes the tenant's shares, exports and SMB and NFS overrides with it, so the module refuses it while the
     tenant holds any share or export (G-TENANT-CASCADE).
   - Qumulo Core refuses every tenant write on AWS, Azure, GCP and OCI, and the module maps that refusal to a message
@@ -181,8 +191,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options, except where a task sets api_port. Set them once for the play with
-# module_defaults for group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options, except where a task sets api_port. Each takes them from the play host's
+# qumulo_* variables or, under a module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that
+# header; for a host with none of the variables, from the QUMULO_* environment variables.
 # A tenant holds no network until network_config gives it one, and a switch left unset is off on a new tenant. Every
 # create removes the static routes of every node, and the first create of a second tenant also rebinds every listener on
 # every node and ends NFS and replication connections; the module warns of it in the run and in a check run, so run it
@@ -305,7 +316,7 @@ tenant:
     networks: [2]
 removed_overrides:
   description: The overrides the delete removed with the tenant, or in check mode would remove, V(smb) and V(nfs).
-  returned: after a delete, or a check-mode delete, of a tenant that has an SMB or NFS override
+  returned: after a delete that removed a tenant with an SMB or NFS override, or a check-mode delete of such a tenant
   type: list
   elements: str
   sample: [smb, nfs]
@@ -334,13 +345,23 @@ cluster_unanswered:
   returned: on a failure because the cluster did not answer
   type: bool
   sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
 maybe_applied:
   description: V(true) when a write was sent and the connection was lost before the cluster answered, and reading the tenant back did not confirm it.
   returned: on a failure after such a write
   type: bool
   sample: true
 expected:
-  description: The values the task wrote, for the keys that did not converge.
+  description: >-
+    The values the read-back had to show, for the keys that did not converge. After a create they include every option
+    the create set, which can include defaults the task left unset.
   returned: when the tenant did not converge
   type: dict
   sample: {smb_enabled: true}

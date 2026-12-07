@@ -5,32 +5,34 @@
 # are the last step of the role, s3_keys.yml.
 - name: Apply the S3 settings
   qumulo.cluster.s3_settings:
-    enabled: "{{ qumulo_s3_settings.enabled | default(omit) }}"
-    secure: "{{ qumulo_s3_settings.secure | default(omit) }}"
-    base_path: "{{ qumulo_s3_settings.base_path | default(omit) }}"
-    multipart_upload_expiry_interval: "{{ qumulo_s3_settings.multipart_upload_expiry_interval | default(omit) }}"
-  when: qumulo_s3_settings is defined
+    enabled: "{{ omit if qumulo_s3_settings.enabled | default(none) is none else qumulo_s3_settings.enabled }}"
+    secure: "{{ omit if qumulo_s3_settings.secure | default(none) is none else qumulo_s3_settings.secure }}"
+    base_path: "{{ omit if qumulo_s3_settings.base_path | default(none) is none else qumulo_s3_settings.base_path }}"
+    multipart_upload_expiry_interval: >-
+      {{ omit if qumulo_s3_settings.multipart_upload_expiry_interval | default(none) is none
+         else qumulo_s3_settings.multipart_upload_expiry_interval }}
+  when: qumulo_s3_settings | default(none) is not none
 
 - name: Apply the S3 buckets
   qumulo.cluster.s3_bucket:
     name: "{{ item.name }}"
-    path: "{{ item.path | default(omit) }}"
-    create_fs_path: "{{ item.create_fs_path | default(omit) }}"
-    versioning: "{{ item.versioning | default(omit) }}"
-    object_lock: "{{ item.object_lock | default(omit) }}"
-    default_retention: "{{ item.default_retention | default(omit) }}"
-    allow_data_loss: "{{ item.allow_data_loss | default(omit) }}"
-    state: "{{ item.state | default('present') }}"
-  loop: "{{ qumulo_s3_buckets | default([]) }}"
+    path: "{{ omit if item.path | default(none) is none else item.path }}"
+    create_fs_path: "{{ omit if item.create_fs_path | default(none) is none else item.create_fs_path }}"
+    versioning: "{{ omit if item.versioning | default(none) is none else item.versioning }}"
+    object_lock: "{{ omit if item.object_lock | default(none) is none else item.object_lock }}"
+    default_retention: "{{ omit if item.default_retention | default(none) is none else item.default_retention }}"
+    allow_data_loss: "{{ omit if item.allow_data_loss | default(none) is none else item.allow_data_loss }}"
+    state: "{{ item.state | default('present', true) }}"
+  loop: "{{ qumulo_s3_buckets | default([], true) }}"
   loop_control:
     label: "{{ item.name }}"
 
 - name: Apply the S3 bucket policies
   qumulo.cluster.s3_bucket_policy:
     bucket: "{{ item.bucket }}"
-    policy: "{{ item.policy | default(omit) }}"
-    allow_remove_self: "{{ item.allow_remove_self | default(omit) }}"
-    state: "{{ item.state | default('present') }}"
-  loop: "{{ qumulo_s3_bucket_policies | default([]) }}"
+    policy: "{{ omit if item.policy | default(none) is none else item.policy }}"
+    allow_remove_self: "{{ omit if item.allow_remove_self | default(none) is none else item.allow_remove_self }}"
+    state: "{{ item.state | default('present', true) }}"
+  loop: "{{ qumulo_s3_bucket_policies | default([], true) }}"
   loop_control:
     label: "{{ item.bucket }}"

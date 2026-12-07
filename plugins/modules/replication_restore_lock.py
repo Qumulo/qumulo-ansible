@@ -16,8 +16,9 @@ description:
     C(qumulo.cluster.qumulo) action group, so C(module_defaults) for that group do not reach it.
   - The lock is a JSON file, C(format) 1, holding O(holder), a random token for this run, the controller's host name,
     boot id and PID namespace, the C(ansible-playbook) process's id, its start in clock ticks since boot and its start
-    time, and the lease's expiry. It is written to C(<path>.tmp-<token>), synced to the disk, and linked to O(path); then
-    the temporary name is unlinked, and any C(<path>.tmp-*) older than O(lease) is removed. A lock that is empty or not
+    time, and the lease's expiry, and, when O(artifact_dir) is given, that directory. It is written to
+    C(<path>.tmp-<token>), synced to the disk, and linked to O(path); then the temporary name is unlinked, and any
+    C(<path>.tmp-*) older than O(lease) is removed. A lock that is empty or not
     JSON refuses, naming the file to remove by hand once no run is under way.
   - A lock that another run holds is taken over, with a warning, when its process is gone, if it was taken on this
     controller, or once its lease has run out, if it was taken on another host or on a controller without C(/proc),
@@ -34,13 +35,35 @@ description:
     holds it while it reads the lock again and unlinks it. The kernel drops the C(flock) when the process dies. The
     guard file is kept. A run waits at most 60 seconds for the guard, then refuses.
   - O(state=present) creates the lock's directory and each missing one above it with mode 0700, and never changes the
-    mode of one that exists, so a directory that cannot be written fails the take.
+    mode of one that exists. A directory that cannot be made or written, for lack of permission or on a read-only file
+    system, fails the take at the first path the caller gives. At any other path the take reads the lock there. With no
+    lock, it skips the path with a warning that starts
+    C(Took no lock at <path>, since this run cannot write <directory>). A live lock refuses as above, and a lock whose
+    run is gone or whose lease has run out fails the take, since taking it over needs the write.
+    A path that cannot be read refuses, naming it.
+  - O(paths) takes one lock as several files, such as the edge's lock under each directory two runs may keep their
+    files in. Each file is a lock of its own as above. The call resolves each path's directory as the kernel does,
+    through symbolic links and then C(..), and takes each file once, in sorted order, with one token, so two runs whose
+    lists share directories meet first at the first shared one, and the run refused there has taken none of the others.
+    A refusal, or a failure at one path, removes the locks the call took before it. A renewal removes nothing when it
+    fails, and the run's removal releases what it holds. The call returns the paths it took in RV(paths), which a
+    renewal and the removal then take, and which leave out a skipped path.
+  - A renewal covers every path and refuses at the first lock that is gone or holds another token. The removal covers
+    every path and tries each one; it fails, naming each lock it could not remove, after trying them all.
   - The lock is the controller's alone. Two controllers can both restore one edge.
 options:
   path:
-    description: The lock file, C(<edge_rebuild_artifact_dir>/<edge>/restore/lock).
+    description:
+      - One lock file, C(<artifact dir>/<edge>/restore/lock).
+      - Exactly one of O(path) and O(paths) is required.
     type: path
-    required: true
+  paths:
+    description:
+      - Several lock files of one edge, taken, renewed and removed as one lock with one token, each once and in sorted
+        order. The first path given is the one the take never skips; RV(paths) returns the paths taken.
+      - Exactly one of O(path) and O(paths) is required, and O(paths) needs at least one file.
+    type: list
+    elements: path
   state:
     description:
       - V(present) takes the lock for this run and returns its C(token); with O(token), it renews the lock that holds it.
@@ -72,11 +95,20 @@ options:
       - The C(replication_pair) role's restore takes the default.
     type: str
     default: restore
+  artifact_dir:
+    description:
+      - The artifact directory the run keeps its restore records under, written into each lock file as C(artifact_dir),
+        which M(qumulo.cluster.replication_restore_info) returns. The upgrade playbook names it in the command that
+        resumes a restore that stopped.
+      - The C(replication_pair) role's restore passes its records directory with the take and the renewal. Without it,
+        the lock names no directory.
+    type: path
 attributes:
   check_mode:
     support: full
-    details: Reports whether it would take, take over, renew or remove the lock, and refuses a lock it would refuse; it
-      creates nothing.
+    details: Reports whether it would take, take over, renew or remove the lock at each path, and refuses a lock it would
+      refuse. It predicts the skip, with the same warning, and the failure to write, from write and search access on the
+      lock's directory or its nearest existing ancestor; it creates nothing.
   diff_mode:
     support: none
   idempotent:
@@ -91,11 +123,12 @@ notes:
 EXAMPLES = r"""
 - name: Restore one edge at a time
   # Run on the controller. The lease is the longest the restore can take, in seconds; the always section removes the
-  # lock even when a step fails, and removes nothing when the take itself failed.
+  # lock even when a step fails, and removes nothing when the take itself failed. /srv/ansible/artifacts stands for
+  # the restore's artifact directory in these examples.
   block:
     - name: Take the edge's restore lock
       qumulo.cluster.replication_restore_lock:
-        path: "{{ edge_rebuild_artifact_dir }}/{{ inventory_hostname }}/restore/lock"
+        path: "/srv/ansible/artifacts/{{ inventory_hostname }}/restore/lock"
         lease: 90000
       register: restore_lock
 
@@ -105,20 +138,20 @@ EXAMPLES = r"""
   always:
     - name: Remove the edge's restore lock, if this run holds it
       qumulo.cluster.replication_restore_lock:
-        path: "{{ edge_rebuild_artifact_dir }}/{{ inventory_hostname }}/restore/lock"
+        path: "/srv/ansible/artifacts/{{ inventory_hostname }}/restore/lock"
         state: absent
         token: "{{ restore_lock.token | default('') }}"
 
 - name: Preview taking the edge's restore lock, to see whether another run holds it
   # Check mode creates nothing; it refuses a lock it would refuse.
   qumulo.cluster.replication_restore_lock:
-    path: "{{ edge_rebuild_artifact_dir }}/{{ inventory_hostname }}/restore/lock"
+    path: "/srv/ansible/artifacts/{{ inventory_hostname }}/restore/lock"
     lease: 90000
   check_mode: true
 
 - name: Name a holder other than the default when taking the lock
   qumulo.cluster.replication_restore_lock:
-    path: "{{ edge_rebuild_artifact_dir }}/{{ inventory_hostname }}/restore/lock"
+    path: "/srv/ansible/artifacts/{{ inventory_hostname }}/restore/lock"
     lease: 3600
     holder: nightly-restore
     host: edge01
@@ -128,26 +161,49 @@ EXAMPLES = r"""
   # Pass the token the take returned, and the same holder. The renewal fails when the lock is gone or holds another
   # token.
   qumulo.cluster.replication_restore_lock:
-    path: "{{ edge_rebuild_artifact_dir }}/{{ inventory_hostname }}/restore/lock"
+    path: "/srv/ansible/artifacts/{{ inventory_hostname }}/restore/lock"
     lease: 3600
     holder: nightly-restore
     token: "{{ named_lock.token }}"
 
 - name: Remove the lock this run holds
   qumulo.cluster.replication_restore_lock:
-    path: "{{ edge_rebuild_artifact_dir }}/{{ inventory_hostname }}/restore/lock"
+    path: "/srv/ansible/artifacts/{{ inventory_hostname }}/restore/lock"
     state: absent
     token: "{{ named_lock.token }}"
+
+- name: Take the edge's restore lock under each directory a second run may use
+  # One token covers every file. A run that meets a live lock at any of them is refused, and holds none of the others.
+  # The directories are those the replication_pair role locks under: replication_pair_artifact_dir and
+  # edge_rebuild_artifact_dir when set, and artifacts beside the inventory. The first is never skipped; another one the
+  # run cannot write is skipped with a warning when no lock is there, and edge_lock.paths leaves it out, for the renewal
+  # and the removal to pass back. artifact_dir names the directory where this run keeps its records.
+  qumulo.cluster.replication_restore_lock:
+    paths: "{{ lock_dirs | product([inventory_hostname ~ '/restore/lock']) | map('join', '/') | list }}"
+    lease: 90000
+    artifact_dir: "{{ lock_dirs | first }}"
+  vars:
+    lock_dirs: >-
+      {{ [replication_pair_artifact_dir | default(none, true), edge_rebuild_artifact_dir | default(none, true),
+          ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default(''))] | select | list }}
+  register: edge_lock
 """
 
 RETURN = r"""
 path:
-  description: O(path).
+  description: O(path) with its directory resolved, or the first of RV(paths).
   returned: always
   type: str
   sample: /var/lib/qumulo-edge-rebuild/edge01/restore/lock
+paths:
+  description: The lock files, each with its directory resolved as the kernel does, in the order the module takes them.
+    With O(state=present), the paths the take took, leaving out a path it skipped as unwritable.
+  returned: always
+  type: list
+  elements: str
+  sample: [/var/lib/qumulo-edge-rebuild/edge01/restore/lock]
 lock:
-  description: The lock this run holds, or with check mode would hold.
+  description: The lock this run holds, or with check mode would hold. With O(paths), the lock at the first of RV(paths).
   returned: O(state=present)
   type: dict
   sample:
@@ -161,6 +217,7 @@ lock:
     start_ticks: 91823411
     start_time: "2026-11-05T09:14:02.000Z"
     lease_expiry: "2026-11-06T10:14:02.000Z"
+    artifact_dir: /var/lib/qumulo-edge-rebuild
   contains:
     format:
       description: The lock's format, 1.
@@ -195,17 +252,27 @@ lock:
     lease_expiry:
       description: When the lease runs out, in ISO 8601 UTC.
       type: str
+    artifact_dir:
+      description: O(artifact_dir), resolved as the kernel resolves it. The lock has no such key when O(artifact_dir) is
+        not given.
+      type: str
 token:
   description: The token of the lock this run holds, which a renewal and the removal pass back as O(token).
   returned: O(state=present)
   type: str
   sample: 5f0c7d3b9a1e4c2f8d6b0a7e3c1d9f42
 took_over:
-  description: Whether the take replaced another run's lock.
+  description: Whether the take replaced another run's lock at any path.
   returned: O(state=present)
   type: bool
+took_over_paths:
+  description: The lock files whose lock the take replaced, with check mode the ones it would replace.
+  returned: O(state=present)
+  type: list
+  elements: str
+  sample: []
 removed:
-  description: Whether the lock held O(token) and this process took it, so that it was removed, or with check mode would be.
+  description: Whether the lock at every path held O(token) and this process took it, so that each was removed, or with check mode would be.
   returned: O(state=absent)
   type: bool
 """
@@ -213,18 +280,28 @@ removed:
 from ansible.module_utils.basic import AnsibleModule
 
 ARGUMENT_SPEC = {
-    "path": {"type": "path", "required": True},
+    "path": {"type": "path"},
+    "paths": {"type": "list", "elements": "path"},
     "state": {"type": "str", "choices": ["present", "absent"], "default": "present"},
     "lease": {"type": "int"},
     "holder": {"type": "str", "default": "restore"},
     "token": {"type": "str", "no_log": False},
     "host": {"type": "str"},
+    "artifact_dir": {"type": "path"},
 }
 REQUIRED_IF = [("state", "present", ("lease",)), ("state", "absent", ("token",))]
+MUTUALLY_EXCLUSIVE = [("path", "paths")]
+REQUIRED_ONE_OF = [("path", "paths")]
 
 
 def main():
-    module = AnsibleModule(argument_spec=ARGUMENT_SPEC, required_if=REQUIRED_IF, supports_check_mode=True)
+    module = AnsibleModule(
+        argument_spec=ARGUMENT_SPEC,
+        required_if=REQUIRED_IF,
+        mutually_exclusive=MUTUALLY_EXCLUSIVE,
+        required_one_of=REQUIRED_ONE_OF,
+        supports_check_mode=True,
+    )
     module.fail_json(msg="replication_restore_lock runs as an action plugin on the controller, which Ansible calls in place of this module.")
 
 

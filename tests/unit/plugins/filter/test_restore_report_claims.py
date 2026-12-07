@@ -30,4 +30,34 @@ def test_a_directory_that_cannot_be_listed_fails_as_a_filter_error_naming_it(tmp
 
     with pytest.raises(AnsibleFilterError) as raised:
         restore_report_claims(str(tmp_path))
+    # The reason once, on every ansible-core: 2.19 and later would append a cause to the message, and earlier releases
+    # leave it out.
     assert raised.value.message == f"Could not read {tmp_path}: [Errno 13] Permission denied: '{tmp_path}'"
+
+
+def test_the_filter_reads_a_list_of_the_hosts_directories(tmp_path):
+    (tmp_path / "pair").mkdir()
+    (tmp_path / "rebuild").mkdir()
+    (tmp_path / "rebuild" / "rebuild-20261102T100000Z.yml").write_text(yaml.safe_dump({"held": [{"key": KEY, "holders": ["x-1"]}]}), encoding="utf-8")
+
+    claims = restore_report_claims([str(tmp_path / "pair"), str(tmp_path / "rebuild")])
+
+    assert claims == {"report": "rebuild-20261102T100000Z.yml", "claimed": [KEY], "stamped": []}
+
+
+def test_a_listed_directory_that_cannot_be_listed_fails_naming_that_directory(tmp_path, monkeypatch):
+    (tmp_path / "pair").mkdir()
+    (tmp_path / "rebuild").mkdir()
+    refused = str(tmp_path / "rebuild")
+    listdir = os.listdir
+
+    def refuse(path):
+        if path == refused:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+        return listdir(path)
+
+    monkeypatch.setattr(os, "listdir", refuse)
+
+    with pytest.raises(AnsibleFilterError) as raised:
+        restore_report_claims([str(tmp_path / "pair"), refused])
+    assert raised.value.message == f"Could not read {refused}: [Errno 13] Permission denied: '{refused}'"

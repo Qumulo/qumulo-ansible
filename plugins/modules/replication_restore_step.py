@@ -69,8 +69,9 @@ options:
     default: <inventory>
   artifact_dir:
     description:
-      - C(edge_rebuild_artifact_dir). The restore's files live under C(<artifact_dir>/<edge>/restore/), and an empty one
-        refuses step 1 and stops step 7, since no restore record could be written.
+      - The restore's artifact directory, C(replication_pair_artifact_dir), else C(edge_rebuild_artifact_dir), else
+        C(artifacts) beside the inventory file. The restore's records live under C(<artifact_dir>/<edge>/restore/), and an
+        empty one refuses step 1 and stops step 7, since no restore record could be written.
     type: str
     default: ""
   now:
@@ -131,7 +132,9 @@ options:
     type: int
     default: 3712
   directories:
-    description: The edge's C(qumulo_directories). Step 1 creates the source path and its missing declared ancestors.
+    description:
+      - The edge's C(qumulo_directories). Step 1 creates the source path and its missing declared ancestors.
+      - An entry whose C(state) is set and is neither V(present) nor V(absent), null included, fails the module.
     type: list
     elements: dict
     default: []
@@ -221,7 +224,9 @@ options:
     elements: dict
     default: []
   relationships:
-    description: For the run's choice, the edge's C(qumulo_replication_relationships).
+    description:
+      - For the run's choice, the edge's C(qumulo_replication_relationships).
+      - An entry whose C(state) is set and is neither V(present) nor V(absent), null included, fails the module.
     type: list
     elements: dict
   names:
@@ -276,7 +281,10 @@ EXAMPLES = r"""
     edge_cluster_uuid: "{{ qumulo_cluster_uuid }}"
     previous_cluster_uuids: "{{ qumulo_previous_cluster_uuids }}"
     entry_point: playbook
-    artifact_dir: "{{ edge_rebuild_artifact_dir }}"
+    artifact_dir: >-
+      {{ replication_pair_artifact_dir if replication_pair_artifact_dir | default(none) is not none
+         else edge_rebuild_artifact_dir if edge_rebuild_artifact_dir | default(none) is not none
+         else ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default('')) }}
     relationship: "{{ qumulo_replication_relationships[0] }}"
     target_cluster_uuid: "{{ hostvars['dr01'].qumulo_cluster_uuid }}"
     edge_relationships: "{{ edge_read.replication }}"
@@ -292,7 +300,10 @@ EXAMPLES = r"""
     edge_cluster_uuid: "{{ qumulo_cluster_uuid }}"
     previous_cluster_uuids: "{{ qumulo_previous_cluster_uuids }}"
     entry_point: playbook
-    artifact_dir: "{{ edge_rebuild_artifact_dir }}"
+    artifact_dir: >-
+      {{ replication_pair_artifact_dir if replication_pair_artifact_dir | default(none) is not none
+         else edge_rebuild_artifact_dir if edge_rebuild_artifact_dir | default(none) is not none
+         else ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default('')) }}
     relationship: "{{ qumulo_replication_relationships[0] }}"
     target_cluster_uuid: "{{ hostvars['dr01'].qumulo_cluster_uuid }}"
     edge_relationships: "{{ edge_read.replication }}"
@@ -518,6 +529,7 @@ stops_run:
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError
+from ansible_collections.qumulo.cluster.plugins.module_utils.replication import refuse_unknown_states
 from ansible_collections.qumulo.cluster.plugins.module_utils.restore_step import choose, compose_record, pick, round_check
 
 ARGUMENT_SPEC = {
@@ -581,6 +593,7 @@ def main():
     )
     params = module.params
     try:
+        refuse_unknown_states(relationships={params["edge"]: params["relationships"]}, directories={params["edge"]: params["directories"]})
         if params["after_delete"] is not None:
             result = compose_record(params)
         elif params["relationships"] is not None:

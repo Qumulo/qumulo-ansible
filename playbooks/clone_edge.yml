@@ -17,7 +17,9 @@
 # clone_edge_allow_configured_target is set or this clone wrote its file
 # before. The source is an inventory host, or a cluster outside the inventory
 # reached through clone_edge_source_api_host and the other clone_edge_source_*
-# variables below, which clone_edge_source then only names.
+# variables below, which clone_edge_source then only names, without a colon or
+# square brackets. The play refuses those variables beside an inventory host,
+# which it reads with that host's own qumulo_* variables.
 #
 # qumulo.cluster.capture_info reads the source, changing nothing on it, and
 # qumulo.cluster.clone_host_vars copies what it read, except what belongs to one
@@ -34,9 +36,14 @@
 # first pass creates each tenant with no network; declare the clone's networks
 # under its tenants. Variables the target's
 # inventory already defines are left out too, each with a note, since a
-# host_vars file outranks them; Ansible cannot tell a variable given with -e
-# from one the inventory defines, so give no captured variable with -e. The
-# baseline refuses a share or export declared twice, so each share or export
+# host_vars file outranks them. Beside the inventory's qumulo_tenants, each
+# share and export of the source's tenants goes in the flat lists, naming its
+# tenant, and the play refuses a tenant the target would not get as the source
+# holds it; docs/reference/capture-and-clone.md, "What the adoption and the
+# clone refuse", lists each refusal. Ansible cannot
+# tell a variable given with -e from one the inventory defines, so give no
+# captured variable with -e. The baseline refuses a share or export declared
+# twice, so each share or export
 # entry the inventory declares the same way, as a group's flat
 # qumulo_smb_shares can beside the tenants' shares the clone writes, or removes,
 # is left out too, with a note; one the inventory declares with other values
@@ -46,11 +53,13 @@
 # The result goes to host_vars/<target>.yml beside the inventory source that
 # defines the target, or in clone_edge_host_vars_dir, sorted, each string
 # written !unsafe, with a header that names the source and comments that name
-# each secret to supply and what was left out. A run that would write a
-# different file over an existing one fails instead, and the file is left as
-# it was: remove it and pass -e clone_edge_allow_configured_target=true to
-# clone again, since the target is no longer fresh. So does a target that has
-# host_vars elsewhere, as adoption does.
+# each secret to supply and what was left out. The header also names each
+# variable the file holds that the target's inventory sets to null, and the run
+# prints a line naming them. A run that would write a different file over an
+# existing one fails instead, and the file is left as it was: remove it and pass
+# -e clone_edge_allow_configured_target=true to clone again, since the target is
+# no longer fresh. So does a target that has host_vars elsewhere, as adoption
+# does.
 #
 # Then the cluster_baseline role runs on the target from that file: the first
 # pass. Its license hand-off says how to finish; without a join key or
@@ -89,8 +98,21 @@
 #   clone_edge_source_api_username, clone_edge_source_api_password,
 #   clone_edge_source_api_token, clone_edge_source_validate_certs,
 #   clone_edge_source_ca_path, clone_edge_source_cluster_uuid
-#                              a source outside the inventory, read as the
-#                              playbooks' qumulo_* connection variables are
+#                              a source outside the inventory, read with these
+#                              variables alone: an unset or null one takes its
+#                              fixed default (port 8000, user admin,
+#                              certificates verified, no CA path, no UUID), and
+#                              a password or a token is required. The QUMULO_*
+#                              environment variables describe the play's own
+#                              clusters, not an address given on the command
+#                              line, so the source takes no credential, port,
+#                              certificate setting, CA path or UUID from them;
+#                              QUMULO_REQUEST_TIMEOUT and QUMULO_RETRY_TIMEOUT
+#                              still set its timeouts. The added source makes
+#                              the inventory's clusters more than one, so the
+#                              target too must give its own settings for the
+#                              run: no QUMULO_* variable but the CA path and
+#                              the timeouts fills it after the source is added.
 - name: Check what to clone
   hosts: localhost
   gather_facts: false
@@ -118,41 +140,103 @@
 
     - name: Require the address of a source outside the inventory
       ansible.builtin.assert:
-        that: clone_edge_source in hostvars or clone_edge_source_api_host is defined
+        that: clone_edge_source in hostvars or clone_edge_source_api_host | default('', true) | length > 0
         fail_msg: >-
           {{ clone_edge_source }} is no inventory host; add it to the inventory, or give its address in
           clone_edge_source_api_host and its credentials in the other clone_edge_source_* variables
         quiet: true
 
+    - name: Refuse clone_edge_source_* variables beside a source in the inventory, which the clone would ignore
+      ansible.builtin.assert:
+        that: clone_edge_source not in hostvars or clone_edge_source_given == []
+        fail_msg: >-
+          {{ clone_edge_source }} is an inventory host, which the clone reads with its own qumulo_* variables, so it
+          would ignore {{ clone_edge_source_given | join(', ') }}; give either an inventory host or a source outside
+          the inventory with the clone_edge_source_* variables, not both
+        quiet: true
+      vars:
+        clone_edge_source_given: >-
+          {{ query('ansible.builtin.varnames',
+                   '^clone_edge_source_(api_host|api_port|api_username|api_password|api_token|validate_certs|ca_path|cluster_uuid)$')
+             | sort }}
+
+    # add_host takes a port off a name such as edge02:8000, and would give the source's variables to the host edge02.
+    - name: Refuse a name for a source outside the inventory that add_host would read as another host's
+      ansible.builtin.assert:
+        that: clone_edge_source in hostvars or clone_edge_source is not search('[][:]')
+        fail_msg: >-
+          {{ clone_edge_source }} is no inventory host, and add_host would read a port or a range in that name; name a
+          source outside the inventory without a colon or square brackets
+        quiet: true
+
+    - name: Note whether the source is outside the inventory
+      ansible.builtin.set_fact:
+        clone_edge_source_added: "{{ clone_edge_source not in hostvars }}"
+
+    # The plugin would fill a credential the source leaves unset from QUMULO_API_PASSWORD or QUMULO_API_TOKEN.
+    - name: Refuse a source outside the inventory without a password or a token
+      ansible.builtin.assert:
+        that: >-
+          clone_edge_source_api_password | default('', true) | length > 0
+          or clone_edge_source_api_token | default('', true) | length > 0
+        fail_msg: >-
+          {{ clone_edge_source }} is no inventory host, and neither clone_edge_source_api_password nor
+          clone_edge_source_api_token gives its password or token: give one, since the clone takes no password or token
+          for this source from the QUMULO_* environment variables
+        quiet: true
+      when: clone_edge_source_added
+
+    # The added source makes the inventory's clusters more than one, so the plugin would refuse its reads for an exported
+    # QUMULO_EXPECTED_CLUSTER_UUID in the words of the host's variables; this says it in the clone's own. The port, user,
+    # certificate setting and credentials are given below, so the UUID is the one setting it could leave unset.
+    - name: Refuse an exported expected UUID for a source outside the inventory without one of its own
+      ansible.builtin.assert:
+        that: >-
+          clone_edge_source_cluster_uuid | default('', true) | length > 0
+          or lookup('ansible.builtin.env', 'QUMULO_EXPECTED_CLUSTER_UUID') | length == 0
+        fail_msg: >-
+          {{ clone_edge_source }} is no inventory host, and QUMULO_EXPECTED_CLUSTER_UUID is exported, which the clone does
+          not read for it, since the source makes the inventory's clusters more than one: give the source's UUID in
+          clone_edge_source_cluster_uuid, or unset QUMULO_EXPECTED_CLUSTER_UUID
+        quiet: true
+      when: clone_edge_source_added
+
+    # The source is in the all group, whose variables it takes for any left out here, so each is set, unset or not, and
+    # no other cluster's credentials, CA or UUID reach the source's address. It is a second cluster, so the plugin lets
+    # no QUMULO_* variable fill its port, user, credentials, certificate setting or UUID; the source's reads keep
+    # QUMULO_CA_PATH, which applies in any inventory, out themselves.
     - name: Add the source outside the inventory, for this run only
       ansible.builtin.add_host:
         name: "{{ clone_edge_source }}"
         qumulo_api_host: "{{ clone_edge_source_api_host }}"
-        qumulo_api_port: "{{ clone_edge_source_api_port | default(8000) }}"
-        qumulo_api_username: "{{ clone_edge_source_api_username | default('admin') }}"
+        # same on ansible-core 2.16: the module reads the port's text as the integer it was
+        qumulo_api_port: "{{ 8000 if clone_edge_source_api_port | default(none) in [none, ''] else clone_edge_source_api_port }}"
+        qumulo_api_username: "{{ 'admin' if clone_edge_source_api_username | default(none) in [none, ''] else clone_edge_source_api_username }}"
         qumulo_api_password: "{{ clone_edge_source_api_password | default('') }}"
         qumulo_api_token: "{{ clone_edge_source_api_token | default('') }}"
-        qumulo_validate_certs: "{{ clone_edge_source_validate_certs | default(true) }}"
-        qumulo_ca_path: "{{ clone_edge_source_ca_path | default(omit) }}"
+        qumulo_validate_certs: "{{ true if clone_edge_source_validate_certs | default(none) in [none, ''] else clone_edge_source_validate_certs }}"
+        qumulo_ca_path: "{{ clone_edge_source_ca_path | default('') }}"
         qumulo_cluster_uuid: "{{ clone_edge_source_cluster_uuid | default('') }}"
-      when: clone_edge_source not in hostvars
+        clone_edge_source_outside: true
+      when: clone_edge_source_added
       no_log: true  # it holds the source's password
+
+    - name: Require add_host to have added the source under its own name, and not as the target
+      ansible.builtin.assert:
+        that:
+          - clone_edge_source in groups['all']
+          - clone_edge_source != clone_edge_target
+        fail_msg: >-
+          add_host did not add {{ clone_edge_source }} under that name; name a source outside the inventory without a
+          colon or square brackets
+        quiet: true
+      when: clone_edge_source_added
 
 # The first play fails without clone_edge_target; a syntax check reads this
 # one without running that play, and the default matches no host.
 - name: Clone the source's configuration onto the target
   hosts: "{{ clone_edge_target | default('clone_edge_target_unset') }}"
   gather_facts: false
-  module_defaults:
-    group/qumulo.cluster.qumulo:
-      api_host: "{{ qumulo_api_host }}"
-      api_port: "{{ qumulo_api_port | default(8000) }}"
-      api_username: "{{ qumulo_api_username | default('admin') }}"
-      api_password: "{{ qumulo_api_password | default('') }}"
-      api_token: "{{ qumulo_api_token | default('') }}"
-      validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
-      expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   vars_files: [vars/host_vars_file.yml]
   vars:
     clone_edge_inventory_source: "{{ capture_sources | first | default('') }}"
@@ -161,7 +245,48 @@
          else (clone_edge_inventory_source if clone_edge_inventory_source is directory
                else clone_edge_inventory_source | dirname) ~ '/host_vars' }}
     clone_edge_file: "{{ clone_edge_dir }}/{{ inventory_hostname }}.yml"
+    # What the file holds, for vars/host_vars_file.yml's capture_over_null, and the variables an earlier run's header
+    # names as written over the inventory's null, which that file's values now hide. The header is the comment lines
+    # before the first variable; the comments that end the file hold text captured from the source, so they are not read.
+    capture_written: "{{ clone_edge_kept.variables | default({}) }}"
+    capture_written_file: "{{ clone_edge_file }}"
+    capture_over_null_before: >-
+      {%- set header = (clone_edge_existing_text.content | b64decode | regex_search('^(#.*\n)*') or '')
+            if clone_edge_existing_text.content is defined else '' -%}
+      {%- set comments = header.splitlines() | select('match', '# ') | map('regex_replace', '^# ', '') | join(' ') -%}
+      {%- set named = comments | regex_search('The inventory or -e sets (.+?) to null, which reads as unset;', '\\1') -%}
+      {{ (named | first) | regex_replace(' and ', ', ') | split(', ') if named else [] }}
+    # Given with -e for the run that needs it: the play's vars outrank the inventory's, and a task at the play's start
+    # refuses a value there, which would let every later clone write over this target. The run names its one target
+    # with -e, so the refusal's -e needs no limit.
+    clone_edge_allow_configured_target: false
+    # The environment of the source's reads: for a source outside the inventory, QUMULO_CA_PATH, which the module would
+    # read for the CA path it is not given in any inventory, is empty.
+    clone_edge_source_environment: >-
+      {{ {'QUMULO_CA_PATH': ''} if hostvars[clone_edge_source].clone_edge_source_outside | default(false) else {} }}
   tasks:
+    # The action plugin fills each module's connection from the target's qumulo_* variables, and the source's reads
+    # name the source with cluster. The target's first read names the target with cluster, which refuses a target
+    # without an address, and the role's tasks are refused too; this check refuses such a target once, before any task
+    # runs, and says what to set.
+    - name: Refuse a target without qumulo_api_host, before any task connects to it
+      ansible.builtin.assert:
+        that: qumulo_api_host | default('', true) | length > 0
+        fail_msg: "{{ inventory_hostname }} has no qumulo_api_host: set it to the address of the cluster's REST API"
+        quiet: true
+      tags: [always]
+
+    - name: Refuse a configured target's allowance the inventory gives, which belongs to the run that needs it
+      ansible.builtin.include_role:
+        name: qumulo.cluster.cluster_baseline
+        tasks_from: stored_consents.yml
+      vars:
+        cluster_baseline_stored_consents: [clone_edge_allow_configured_target]
+        cluster_baseline_stored_lists: {}
+        cluster_baseline_stored_unread: []
+        cluster_baseline_stored_host: ""
+        cluster_baseline_stored_reader: playbook
+
     - name: Require one inventory source to write the target's host_vars beside, or clone_edge_host_vars_dir
       ansible.builtin.assert:
         that: clone_edge_host_vars_dir is defined or capture_sources | length == 1
@@ -184,9 +309,9 @@
     # for a pairing that never happens.
     - name: Require a target without a portal or replication relationships for a check-only run
       ansible.builtin.assert:
-        that: qumulo_portal is not defined and qumulo_replication_relationships is not defined
+        that: qumulo_portal | default(none) is none and qumulo_replication_relationships | default(none) is none
         fail_msg: >-
-          {{ inventory_hostname }}: its inventory declares {{ 'a portal' if qumulo_portal is defined
+          {{ inventory_hostname }}: its inventory declares {{ 'a portal' if qumulo_portal | default(none) is not none
           else 'replication relationships' }}, which clone_edge_check_only cannot predict; run the clone with --check
           --diff instead, which writes no file, or without clone_edge_check_only
         quiet: true
@@ -194,10 +319,21 @@
 
     - name: Read the cluster_baseline role's areas, which the clone leaves to Terraform
       ansible.builtin.include_vars:
-        file: "{{ playbook_dir }}/../roles/cluster_baseline/vars/main.yml"
+        file: "{{ playbook_dir }}/../roles/cluster_baseline/vars/main/ownership.yml"
 
+    # capture_info refuses a leave_out name that is no area, so the run passes the known areas alone and warns of the
+    # others, as the baseline does (roles/cluster_baseline/vars/main/ownership.yml).
+    - name: Warn of the areas in qumulo_terraform_owned_areas that the role does not know
+      ansible.builtin.set_fact:
+        cluster_baseline_unknown_areas_warning: "{{ cluster_baseline_unknown_areas_message | qumulo.cluster.warn }}"
+      when: cluster_baseline_unknown_areas_warning is not defined and cluster_baseline_unknown_areas | length > 0
+
+    # cluster refuses a target without qumulo_api_host here too, so a run that skips the check above, as --start-at-task
+    # or --skip-tags always does, never connects with the controller's QUMULO_* variables. The capture below needs
+    # this read's UUID, so it cannot run without it.
     - name: Read the target's state and version
       qumulo.cluster.cluster_info:
+        cluster: "{{ inventory_hostname }}"
         gather_subset: [node, version]
       register: clone_edge_target_info
 
@@ -225,37 +361,33 @@
         expected_cluster_uuid: "{{ clone_edge_target_info.cluster.cluster_id }}"
       register: clone_edge_target_read
 
-    - name: Read the source, changing nothing on it
-      module_defaults:
-        group/qumulo.cluster.qumulo:
-          api_host: "{{ hostvars[clone_edge_source].qumulo_api_host }}"
-          api_port: "{{ hostvars[clone_edge_source].qumulo_api_port | default(8000) }}"
-          api_username: "{{ hostvars[clone_edge_source].qumulo_api_username | default('admin') }}"
-          api_password: "{{ hostvars[clone_edge_source].qumulo_api_password | default('') }}"
-          api_token: "{{ hostvars[clone_edge_source].qumulo_api_token | default('') }}"
-          validate_certs: "{{ hostvars[clone_edge_source].qumulo_validate_certs | default(true) }}"
-          ca_path: "{{ hostvars[clone_edge_source].qumulo_ca_path | default(omit) }}"
-          expected_cluster_uuid: "{{ hostvars[clone_edge_source].qumulo_cluster_uuid | default('') }}"
-      block:
-        - name: Read the source's state and version
-          qumulo.cluster.cluster_info:
-            gather_subset: [node, version]
-          register: clone_edge_source_info
+    # The source's reads change nothing on it. cluster connects with the source's qumulo_* variables, and refuses a
+    # source without an address, so none of its credentials can reach the target's. For a source outside the
+    # inventory they run with an empty QUMULO_CA_PATH, which the module reads for a CA path the source leaves unset, so
+    # that too comes from the clone_edge_source_* variables alone.
+    - name: Read the source's state and version
+      qumulo.cluster.cluster_info:
+        cluster: "{{ clone_edge_source }}"
+        gather_subset: [node, version]
+      environment: "{{ clone_edge_source_environment }}"
+      register: clone_edge_source_info
 
-        - name: Require a formed source
-          ansible.builtin.assert:
-            that: clone_edge_source_info.cluster.cluster_id is not none
-            fail_msg: >-
-              {{ clone_edge_source }} is {{ clone_edge_source_info.cluster.state }}: it belongs to no cluster, so there is
-              nothing to clone; give a formed cluster as the source
-            quiet: true
+    - name: Require a formed source
+      ansible.builtin.assert:
+        that: clone_edge_source_info.cluster.cluster_id is not none
+        fail_msg: >-
+          {{ clone_edge_source }} is {{ clone_edge_source_info.cluster.state }}: it belongs to no cluster, so there is
+          nothing to clone; give a formed cluster as the source
+        quiet: true
 
-        # The areas the target's inventory gives to Terraform are not read.
-        - name: Read everything the collection configures on the source
-          qumulo.cluster.capture_info:
-            inventory_clusters: "{{ capture_inventory_clusters }}"
-            leave_out: "{{ cluster_baseline_owned_areas }}"
-          register: clone_edge_capture
+    # The areas the target's inventory gives to Terraform are not read.
+    - name: Read everything the collection configures on the source
+      qumulo.cluster.capture_info:
+        cluster: "{{ clone_edge_source }}"
+        inventory_clusters: "{{ capture_inventory_clusters }}"
+        leave_out: "{{ cluster_baseline_owned_area_names | select('in', cluster_baseline_known_areas) | list }}"
+      environment: "{{ clone_edge_source_environment }}"
+      register: clone_edge_capture
 
     - name: Look for the target's host_vars file
       ansible.builtin.stat:
@@ -296,20 +428,27 @@
 
     # A variable the file holds is the inventory's once the file exists, and is
     # not one the inventory defines on its own. Only the keys of a mapping the
-    # inventory defines are kept, never its values, and only those whose value
-    # is not empty, so that a placeholder never counts as a secret given.
+    # inventory defines are kept, never its values: those whose value is not
+    # null, apart from those whose value is the empty string, which
+    # clone_host_vars counts as given unless the key is a secret, whose empty
+    # string is a placeholder.
     - name: Name each captured variable the target's inventory defines, with the keys of a mapping
       ansible.builtin.set_fact:
-        clone_edge_inventory_defines: >-
-          {%- set found = namespace(defines={}) -%}
+        clone_edge_inventory_defines: "{{ clone_edge_found.defines }}"
+        clone_edge_inventory_blank: "{{ clone_edge_found.blank }}"
+      vars:
+        clone_edge_found: >-
+          {%- set found = namespace(defines={}, blank={}) -%}
           {%- for variable in clone_edge_capture.capture.host_vars -%}
-            {%- if variable in hostvars[inventory_hostname] and variable not in clone_edge_written | default({}) -%}
+            {%- if hostvars[inventory_hostname][variable] | default(none) is not none and variable not in clone_edge_written | default({}) -%}
               {%- set value = hostvars[inventory_hostname][variable] -%}
-              {%- set found.defines = found.defines | combine({variable: value | dict2items | selectattr('value') | map(attribute='key') | list
+              {%- set items = value | dict2items | rejectattr('value', 'none') | list if value is mapping else [] -%}
+              {%- set found.defines = found.defines | combine({variable: items | rejectattr('value', 'equalto', '') | map(attribute='key') | list
                     if value is mapping else none}) -%}
+              {%- set found.blank = found.blank | combine({variable: items | selectattr('value', 'equalto', '') | map(attribute='key') | list}) -%}
             {%- endif -%}
           {%- endfor -%}
-          {{ found.defines }}
+          {{ {'defines': found.defines, 'blank': found.blank} }}
 
     # A second run of this clone finds the target configured by the first.
     - name: Derive the target's host_vars from the source's
@@ -318,6 +457,7 @@
         cluster_uuid: "{{ clone_edge_target_info.cluster.cluster_id }}"
         cluster_name: "{{ clone_edge_name }}"
         inventory_defines: "{{ clone_edge_inventory_defines }}"
+        inventory_blank: "{{ clone_edge_inventory_blank }}"
         names_in_use: >-
           {{ groups['qumulo_clusters'] | reject('equalto', inventory_hostname) | map('extract', hostvars)
              | selectattr('qumulo_cluster_name', 'defined') | map(attribute='qumulo_cluster_name') | list }}
@@ -330,7 +470,7 @@
       ansible.builtin.assert:
         that: "'qumulo_cluster_name' in clone_edge_derived.host_vars or qumulo_cluster_name == clone_edge_name"
         fail_msg: >-
-          {{ inventory_hostname }}: the inventory names it {{ qumulo_cluster_name | default('') }}, not
+          {{ inventory_hostname }}: the inventory names it {{ qumulo_cluster_name | default('', true) }}, not
           {{ clone_edge_name }}; give that name in clone_edge_name, or take qumulo_cluster_name out of the inventory
         quiet: true
 
@@ -338,22 +478,49 @@
     # beside the qumulo_tenants the clone writes, so the file leaves out each entry the inventory declares too. A
     # variable an earlier clone's file holds is that file's, not the inventory's. The target creates each share from the
     # inventory's entry alone, so a key the source's share sets that the inventory's entry leaves out refuses too.
-    - name: Leave out the shares and exports the target's inventory declares too
+    # When the inventory defines qumulo_tenants, the file cannot hold the source's, so each source tenant is judged
+    # against the inventory's entry and the target's tenants, which the baseline reads, and its shares and exports go in
+    # the flat lists.
+    - name: Require the target's tenants, which each source tenant is judged against beside the inventory's qumulo_tenants
+      ansible.builtin.assert:
+        that: clone_edge_derived.captured_tenants is none or 'qumulo_tenants' in clone_edge_target_read.capture.host_vars
+        fail_msg: >-
+          {{ inventory_hostname }}: its inventory defines qumulo_tenants, so the clone judges each source tenant against
+          the target's, but the target's capture holds no tenants: {{ clone_edge_target_read.capture.left_out
+          | selectattr('what', 'equalto', 'the tenants area') | map(attribute='why') | first | default('it does not say why') }}.
+          Nothing was written, and nothing changed on the target
+        quiet: true
+
+    - name: Judge the file against the target's inventory
       ansible.builtin.set_fact:
         clone_edge_kept: >-
           {{ clone_edge_derived.host_vars | qumulo.cluster.host_vars_duplicates(hostvars[inventory_hostname],
                lacks_tenant_1=clone_edge_target_read.capture.left_out | selectattr('what', 'equalto', 'tenant 1') | list | length > 0,
-               exclude=clone_edge_written | default({}) | list, cluster_holds_entries=false) }}
+               exclude=clone_edge_written | default({}) | list, cluster_holds_entries=false,
+               captured_tenants=clone_edge_derived.captured_tenants,
+               cluster_tenants=clone_edge_target_read.capture.host_vars.qumulo_tenants | default([]),
+               cluster_settings=clone_edge_target_read.capture.host_vars) }}
 
-    - name: Refuse host_vars that declare a share or export the target's inventory declares otherwise
+    - name: Refuse host_vars the target's inventory contradicts, or that would leave the target without what the source holds
       ansible.builtin.fail:
         msg: >-
           {{ inventory_hostname }}: the inventory already declares what the clone would write, in a way it cannot leave
-          out, and the baseline refuses a share or export declared twice: {{ clone_edge_kept.refusals | join('; ') }}.
-          Give the inventory's entry each such key with the value the source holds, change the share or export on the
-          source to the inventory's values, or take the entry out of the inventory; then clone again. Nothing was
-          written, and nothing changed on the target
+          out, or would leave the target without what the source holds: {{ clone_edge_kept.refusals | join('; ') }}.
+          {% if clone_edge_tenants_refused | length > 0 %}Declare each tenant refused in the
+          target's qumulo_tenants with the entry given after it, in the target's own inventory entry when qumulo_tenants
+          is a group's list that other hosts need, since a host's list replaces the group's; or set qumulo_tenants: null
+          in the target's host entry, or take qumulo_tenants out of the target's inventory, so that the clone writes the
+          source's tenants. {% endif %}{% if clone_edge_unknown_tenants | length > 0 %}{{ capture_unknown_tenant_said }}
+          {% endif %}{% if clone_edge_kept.refusals | length > clone_edge_tenants_refused | length + clone_edge_unknown_tenants | length %}For
+          each other refusal, give the inventory's entry each key it names with the value the source holds, change it on
+          the source to the inventory's values, or change or take out the inventory's entry. {% endif %}{% if
+          clone_edge_kept.refusals | length > clone_edge_unknown_tenants | length %}Then clone again. {% endif %}Nothing
+          was written, and nothing changed on the target
       when: clone_edge_kept.refusals | length > 0
+      vars:
+        # A capture names in a shared entry only the tenants it captures, so a name its tenants lack is no inventory's to remedy.
+        clone_edge_unknown_tenants: "{{ clone_edge_kept.refusals | select('search', capture_unknown_tenant) | list }}"
+        clone_edge_tenants_refused: "{{ clone_edge_kept.refusals | select('match', 'tenants? ') | reject('search', capture_unknown_tenant) | list }}"
 
     # Each string is written !unsafe, so that Ansible never templates one read from the source.
     - name: Render the target's host_vars
@@ -363,7 +530,8 @@
           Cloned from {{ clone_edge_source }}, cluster {{ clone_edge_derived.source_uuid }}, by playbooks/clone_edge.yml
           onto cluster {{ clone_edge_target_info.cluster.cluster_id | lower }}. Configuration only: no data is copied.
           Variables the inventory already defines are left out. A second clone writes the same file, and refuses to
-          replace it once it differs.
+          replace it once it differs.{% if capture_over_null | length > 0 +%}
+          {{ capture_over_null_header }}{% endif %}
         supply: "{{ clone_edge_derived.supply }}"
         left_out: "{{ clone_edge_derived.left_out + clone_edge_kept.left_out }}"
       register: clone_edge_text
@@ -397,6 +565,18 @@
             content: "{{ clone_edge_content }}"
           delegate_to: localhost
 
+        - name: Say which variables the file holds over the inventory's null
+          ansible.builtin.debug:
+            msg: "{{ capture_over_null_said }}"
+          when: capture_over_null | length > 0
+
+        - name: Say what the host_vars file leaves out
+          ansible.builtin.debug:
+            msg: "{{ capture_notes_said }}"
+          vars:
+            capture_notes: "{{ clone_edge_derived.left_out + clone_edge_kept.left_out }}"
+          when: capture_notes | length > 0
+
     - name: Require the secrets the first pass cannot do without
       ansible.builtin.assert:
         that: clone_edge_derived.first_pass_needs == []
@@ -415,14 +595,16 @@
       no_log: true  # the secrets
       vars:
         # A mapping the file keeps though the inventory defines it holds only the
-        # inventory's secrets, which this run takes from the inventory. A key of
+        # inventory's secrets, which this run takes from the inventory, and only
+        # those, since the file holds the source's other keys. A key of
         # clone_edge_supply is variable.key, or qumulo_local_users[name].password;
         # clone_host_vars refused any other.
         clone_edge_run_vars: >-
           {%- set out = namespace(vars=clone_edge_kept.variables) -%}
           {%- for variable, keys in clone_edge_inventory_defines.items() -%}
             {%- if keys and variable in out.vars -%}
-              {%- set out.vars = out.vars | combine({variable: out.vars[variable] | combine(hostvars[inventory_hostname][variable])}) -%}
+              {%- set given = hostvars[inventory_hostname][variable] | dict2items | selectattr('key', 'in', keys) | items2dict -%}
+              {%- set out.vars = out.vars | combine({variable: out.vars[variable] | combine(given)}) -%}
             {%- endif -%}
           {%- endfor -%}
           {%- for path, value in (clone_edge_supply | default({})).items() -%}

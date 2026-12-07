@@ -227,8 +227,17 @@ def test_a_live_lock_of_this_controller_is_listed_with_its_age(run_module, contr
             "lease_expiry": iso(NOW + HOUR),
             "liveness": "live",
             "age_seconds": 3 * HOUR,
+            "artifact_dir": None,
         }
     ]
+
+
+def test_a_lock_lists_the_artifact_directory_its_take_wrote_into_it(run_module, controller, artifacts):
+    """A restore's take names the directory it keeps its records under (#560); a lock of 0.1.0, or an upgrade's, names none."""
+    write_lock(artifacts, artifact_dir="/srv/pair")
+    write_lock(artifacts, "edge02", artifact_dir=7)
+
+    assert [lock["artifact_dir"] for lock in scan(run_module, artifacts)["locks"]] == ["/srv/pair", None]
 
 
 @pytest.mark.parametrize(
@@ -308,6 +317,14 @@ def test_a_directory_that_cannot_be_listed_fails_naming_it(run_module, controlle
 
     assert result["failed"] is True
     assert result["msg"] == f"Could not list {denied}: [Errno 13] Permission denied: '{denied}'"
+
+
+def test_a_directory_given_through_a_symbolic_link_lists_each_file_where_the_kernel_resolves_it(run_module, controller, artifacts, tmp_path):
+    """As the lock plugin takes each lock at its resolved path, so the plan compares the two alike (#560)."""
+    lock = write_lock(artifacts)
+    os.symlink(artifacts, tmp_path / "link")
+
+    assert [found["path"] for found in scan(run_module, tmp_path / "link")["locks"]] == [lock]
 
 
 def test_check_mode_lists_the_same(run_module, controller, artifacts):

@@ -67,6 +67,8 @@ The cluster can answer DNS queries for its own name with its floating addresses,
      record_ttl_seconds: 0             # seconds a resolver may keep an answer, 0 to 3600
    ```
 
+   A `record_ttl_seconds` other than `0` needs Qumulo Core 7.10.3 or later.
+
 2. [Preview, apply and verify](#preview-apply-and-verify).
 3. Delegate the name to the cluster's floating addresses at your site's DNS.
    The collection does not do this, and clients do not reach the cluster's answers until it is done.
@@ -80,7 +82,7 @@ To verify the setting itself, read it back with [network_info](../../plugins/mod
   register: dns_read
 ```
 
-`dns_read.network.authoritative_dns` holds `enabled`, `fqdn`, `host_restrictions` and `record_ttl_seconds`.
+`dns_read.network.authoritative_dns` holds `enabled`, `fqdn`, `host_restrictions` and `record_ttl_seconds`, which is null below Qumulo Core 7.10.3.
 The cluster stores the name with a final dot, so `fqdn` reads back as `edge01.corp.example.com.`.
 
 Variants:
@@ -151,8 +153,10 @@ Variants:
 
 Notes:
 
-- The check compares `qumulo_api_host` with the address ranges, so it can only check a host given as an IP address.
-  When `qumulo_api_host` is a name, make sure it resolves to the cluster after the change.
+- The check compares each address of `qumulo_api_host`, which the controller resolves where it is a name, with the address ranges.
+  Where `qumulo_api_host` is a name, a change that drops one of its addresses is refused while `qumulo_api_host_after` is unset, with or without `qumulo_allow_management_disruption`, also where the document keeps other addresses of the name, since the play may try the dropped address first and wait out `request_timeout` there. Set `qumulo_api_host_after` to an address the document keeps, and the flag is not needed.
+  A name whose addresses no range holds, as behind NAT or a load balancer, is not checked by the ranges; where step 2 has the cluster's network status, a change that removes the network the status shows one of its addresses on is refused, as [Troubleshooting](../reference/troubleshooting.md#the-plays-connection) says.
+  Where it is a name, change its DNS record to an address the new document keeps before the next run, in place of step 5.
 - On a cluster whose network the host manages, such as a container or a host-managed cloud cluster, every network has type `HOST`, and only its name, tenant, netmask and floating ranges can change.
 - On a cluster the Terraform provider formed, of kind `cnq` or with `qumulo_cluster_kind` unset, with no `qumulo_terraform_owned_areas`, or on one whose list names `network.floating_ips`, the floating ranges are Terraform's: an entry that gives `floating_ip_ranges` fails before anything is written.
   Set `qumulo_take_over_from_terraform: true` to manage them here.

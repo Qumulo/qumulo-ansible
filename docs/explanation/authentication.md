@@ -10,7 +10,7 @@ it does, and why the collection treats certificates and secrets the way it does.
 It does not list the connection variables or give steps. The variables are in [Inventory variables](../reference/variables.md#connection),
 and the steps are in the pages linked at the end.
 
-A module sends a credential only to a cluster it has identified, and the identity guard is how it identifies one.
+A module sends its password only to a cluster it has identified, and the identity guard is how it identifies one.
 A module sends a credential only over a connection it has verified, unless you turn verification off for a stated reason.
 A secret lives outside the inventory's plain text, in the places that can keep it.
 
@@ -23,29 +23,86 @@ options describe one HTTPS connection: `api_host`, `api_port`, a login (`api_use
 `validate_certs`, `ca_path`, two timeouts, and `expected_cluster_uuid`.
 
 In a playbook of the collection the options come from the inventory.
-The header every playbook starts with sets them once for the whole play with `module_defaults` for
-`group/qumulo.cluster.qumulo`, reading each from a `qumulo_*` inventory variable, so that no task repeats them.
-Without the header, a module reads each option's `QUMULO_*` environment variable when the task leaves the option out.
-The two sources do not mix for one option.
-The header passes `api_password` and `api_token` even when the variable is unset, as an empty string, and an option that
-a task passes, empty or not, is never replaced by its environment variable.
-In a play that uses the header, the environment variables therefore do nothing for the options the header sets.
-The exception is `ca_path`, which the header omits when `qumulo_ca_path` is unset.
-This is why the client counts an empty password or token as unset: the header would otherwise make "exactly one of the two"
-impossible to satisfy.
+A task that names no `cluster` and gives no `api_host` takes each option from a `qumulo_*` variable of the play host, so
+that no task repeats them and no play needs a `module_defaults` header
+([when it does](../reference/variables.md#a-task-that-names-no-cluster)).
+Where a task gives `api_host`, or the play host has none of the variables, a module reads each option's `QUMULO_*`
+environment variable when the task leaves the option out.
+Where the plugin fills the connection, it gives the module each setting the host sets and leaves out each one the host
+leaves unset, so the module reads that one from its `QUMULO_*` environment variable, or takes its default, as it does
+for any option a task leaves out, when the inventory holds one cluster ([One cluster or several](#one-cluster-or-several)).
+The address is the exception: a host the plugin fills needs `qumulo_api_host`, and `QUMULO_API_HOST` never stands in.
+The two sources do not mix for one option, and a module never replaces an option it is given, empty or not, with its
+environment variable.
+Of the password and the token, a host that sets one gets the other as an empty string, which keeps the environment's
+out, so a password and a token never meet from the two sources.
+This is why the client counts an empty password or token as unset.
+The plugin reads the environment only to decide whether to refuse a host, or to give the module a default in its
+place; the module reads the values.
+Where a result holds the module's invocation, it holds the settings the module read there as it holds given ones; which
+results hold it, and whether the password and the token are masked there, depends on the ansible-core version
+([What the host's variables give](../reference/variables.md#what-the-hosts-variables-give)).
+A task that gives `cluster` takes the connection from the named inventory host's variables in the same way
+([The `cluster` option](../reference/variables.md#the-cluster-option)).
+A task of one of the collection's roles that names no `cluster` and gives no `api_host` is refused on a play host with
+none of the variables, so a role never connects to the cluster the environment names, even in a run that skips a
+playbook's own check of the address.
 
 A module given a password logs in once per run, with `POST /v1/session/login`, and sends the session token it gets with
 each later request.
 A module given an access token sends that token instead and never logs in.
 Sessions expire, so when the cluster answers 401 to a request, a module that logged in with a password logs in again
-and sends that request once more.
+and sends that request once more, after the identity guard has read the cluster's UUID again
+([the identity guard](#the-identity-guard)).
 A module that was given an access token cannot do that, because a token is not renewed by logging in, and it fails on
 the first 401.
 
-`retry_timeout` bounds how long a module keeps retrying a request that is safe to resend, after a lost connection or an
-HTTP 502, 503 or 504, and the identity check and the login are retried under the same limit.
+The identity check and the login that a request makes first count against the request's own `retry_timeout`, whose
+description in the connection options says which requests are resent and for how long.
 A write that may already have been applied is not resent after a lost connection, which
 [Maybe applied](state-management.md#maybe-applied) explains.
+
+### One cluster or several
+
+The `QUMULO_*` environment variables describe one cluster: one address, one password, one expected UUID.
+An inventory of one cluster can lean on them, and an inventory of several cannot without sending one cluster's password
+to another, or guarding every cluster against one UUID.
+So the plugin lets them fill a host's unset port, user, password, token, certificate setting and expected UUID only when
+the run can reach one cluster. The clusters are the inventory's hosts whose `qumulo_api_host` or
+`qumulo_upgrade_api_host` is set, together with every host of the play when the address in use for the host being
+filled is not one those show, as one a play, role, block or task variable gives, each host counted once.
+With several, a host that leaves one of those settings unset while its variable is exported is refused before its
+module runs, and the refusal names the host and the variables, never a value.
+The inventory's hosts count whatever the play and `--limit` name, so a run cannot widen what one exported value
+reaches by naming fewer hosts.
+
+An inventory of one cluster, `edge01`, can give only its address, with the password exported for the run:
+
+```yaml
+# host_vars/edge01.yml
+qumulo_api_host: edge01.example.test
+```
+
+An inventory of a hub and an edge gives each host its own password, from a vault or an environment variable of its own:
+
+```yaml
+# host_vars/hub01.yml
+qumulo_api_host: hub01.example.test
+qumulo_api_password: "{{ vault_hub01_password }}"
+```
+
+```yaml
+# host_vars/edge01.yml
+qumulo_api_host: edge01.example.test
+qumulo_api_password: "{{ lookup('ansible.builtin.env', 'EDGE01_PASSWORD') }}"
+```
+
+With one cluster, nothing is shared: the environment reaches that cluster's host alone.
+A shared value is still possible, written where a reader of the inventory sees it, as
+`qumulo_api_password: "{{ lookup('ansible.builtin.env', 'QUMULO_API_PASSWORD') }}"` in `group_vars/all`.
+`QUMULO_CA_PATH` and the two timeouts are not covered: a CA bundle names whom to trust, not what to send, and one bundle
+can hold every cluster's CA.
+[One cluster or several](../reference/variables.md#one-cluster-or-several) gives the whole rule and its message.
 
 ## Password or token
 
@@ -64,11 +121,15 @@ That is why the collection recommends a password for an edge.
 
 ## The identity guard
 
-Before a module first sends a credential, it asks the cluster at `api_host` which cluster it is.
+A module asks the cluster at `api_host` which cluster it is before it first sends a credential, and a module given a
+password asks again before each later login, whether a 401 or a login that got no session token sent it to log in
+again.
 `GET /v1/node/state` answers without a login, and reports the cluster's UUID.
-The module compares that UUID with `expected_cluster_uuid`, which the header fills from the host's `qumulo_cluster_uuid`.
-When they differ, the module stops with a message that names both UUIDs and says that no credentials were sent.
-A node that is not yet part of a cluster reports an empty UUID, and the message calls it `UNCONFIGURED`.
+The module compares that UUID, ignoring case, with `expected_cluster_uuid`, which the connection fills from the host's `qumulo_cluster_uuid`, or, for a host without one, from `QUMULO_EXPECTED_CLUSTER_UUID` when that is exported and the inventory holds one cluster.
+When they differ, the module stops with a message that names both UUIDs and says that no credentials were sent, or,
+once a login has been tried, that the password was not sent again.
+A node that is not yet part of a cluster reports an empty UUID, which never matches, and the message calls it
+`UNCONFIGURED`.
 
 The UUID is read before the login for this reason.
 An address can come to answer for a different cluster than the one you wrote down, for example when a rebuilt edge takes
@@ -76,20 +137,89 @@ the old edge's address or a name is repointed.
 A module that logged in first would send the `admin` password to a cluster it was never meant to configure, and
 could then change that cluster.
 Reading the identity first turns every such mistake into a failure that has sent nothing.
-Each module run checks once, before it first sends a credential, so no credential reaches a cluster that has not passed.
 
-The guard compares an identity that the connection reports, so it catches mistakes and does not authenticate the cluster.
-It reads the UUID over the same connection that [TLS](#tls) protects, and it has no more protection than that connection
-does.
-It is a safeguard against the wrong cluster, and TLS is the safeguard against an impostor.
+`network_config` moves its connection to `api_host_after` after it writes a network document that differs from the
+cluster's. With `expected_cluster_uuid` set, the first request at the new address reads the node state there before any
+token goes there, whether an access token or the session token of the login made at `api_host`, and a mismatch stops the
+task with the same message and sends nothing. Without `expected_cluster_uuid` nothing is read.
+
+The address can also change hands in the middle of a task, such as the wait of an upgrade, which runs for a long time.
+A request there can be answered with a 401, because the session expired or because another cluster now answers, and a
+module that logged in again would send the password to whatever answers now.
+A wait in a module also polls past a login that failed, such as one that got no answer or that a gateway or a starting
+node answered with a 404 or a 5xx, and logs in again perhaps minutes later.
+So the module reads the UUID again before each such login.
+One read covers the login the module starts: when the client resends that login after a lost connection or a 502, 503
+or 504, until `retry_timeout` runs out, it does not read the UUID again.
+When the UUID still matches, the module logs in and goes on.
+When it differs, the module stops.
+When the read fails, the request fails without a login.
+When the cluster did not answer the read, or answered it with any HTTP status but 401, 403 or 407, such as a gateway's
+404 while a node restarts, the read is taken for a cluster that is not ready, before the first login as before a later one.
+A wait in the module polls on, and a module that is not waiting fails on it.
+Qumulo Core serves the read without a login and never answers it 401, 403 or 407, even while a node restarts.
+Those come from a reverse proxy or a load balancer at `api_host` that wants its own authentication, which polling
+cannot clear, so the read fails with that status, and a wait ends on it ([What a wait polls past](#what-a-wait-polls-past)).
+A read that got no answer carries `cluster_unanswered`, and a read the client takes for a cluster that is not ready carries `cluster_not_ready`;
+no read carries both. [Return values](../reference/README.md#return-values) lists the keys.
+[Why a failover goes on without the source](replication.md#why-a-failover-goes-on-without-the-source) says what the
+replication failover takes for a source that is gone.
+After a 401 the session token has already reached whatever answered it, and only the password is held back.
+
+The login and the identity read are not the only requests a 404 can answer this way.
+Qumulo Core names an error class in every 404 of its own, the one for a missing object and the one for a route its
+release lacks (`http_not_found_error`) alike, so a 404 with no class is not Core's answer.
+It is a gateway's page while a node restarts, or the answer of another server at `api_host`.
+For every request the client takes such a 404 for a cluster that is not ready.
+[Troubleshooting](../reference/troubleshooting.md#connecting) gives the message, and
+[Return values](../reference/README.md#return-values) the result's keys.
+A wait in the module polls past it, as it does past a 5xx.
+Outside a wait the task fails, and nothing reads that 404 as the object being missing or the route being absent: a
+resource module does not create an object that exists, a delete does not report the object as already gone, and an info
+subset fails instead of being listed as unavailable, so a run during a restart fails where it used to report the subset
+missing, and a rerun once the node is back clears it.
+Every rule that reads a 404 as a missing object, or as a route the release lacks, still applies to Qumulo Core's own
+404, which always carries a class.
+
+The node-state read, which a request sends with no login, is read the same way.
+The waits that read it poll past such a 404 until their timeout: step 1's wait for a reboot under way in the
+`cluster_upgrade` role, which ends at `cluster_upgrade_reboot_timeout`, and the waits of `cluster_guard` with `wait`, of
+`unprotected_edge_create` with `wait` and of `capacity_clamp` after its write, which end at `wait_timeout`.
+A host that is not a Qumulo cluster, such as a web server at a wrong `api_host`, answers the same way, and nothing in
+the answer tells it from a gateway in front of a restarting node.
+Those waits therefore poll it until their timeout too, and the message they end with quotes the 404, which names
+`api_host`.
+A module that is not waiting still fails at once.
+A wait that runs out says what it last polled past: `not ready` for a failure with `cluster_not_ready` or a 5xx status,
+and `unreachable` or `not answering` when nothing answered ([Return values](../reference/README.md#return-values) lists
+the keys).
+
+A 2xx answer whose body is not JSON is read the same way when the module asked for JSON.
+Qumulo Core answers every route the collection reads as JSON with JSON, and the one text route is asked for as text, so
+such an answer is not Core's either.
+It is a cluster that is not ready, whatever request it answers, the identity read and the login included, and a wait
+polls past it.
+The message does not quote the body, as a page can be long and a login's answer could hold a secret;
+[Troubleshooting](../reference/troubleshooting.md#connecting) gives it, and
+[Return values](../reference/README.md#return-values) the result's keys.
+
+The guard catches a mistaken target, an address or a name that now answers for another cluster.
+It does not authenticate the cluster: TLS verification is what stops an impostor.
+The read and the login are separate HTTPS requests on separate connections, so a match does not prove that the login
+reaches the machine that answered the read.
+[TLS](#tls) says what that verification covers.
 
 An empty `expected_cluster_uuid` switches the guard off.
-A module that goes on to log in then warns that the identity guard is disabled, on every run.
+A module that goes on to log in then warns that the identity guard is disabled, on every run, and says that credentials
+and a login again after a 401 go to whatever cluster answers.
 The guard has no consent flag; the only way past it is to change or, for a single task, empty the expected UUID.
-`cluster_guard` itself refuses an empty expected UUID, and the baseline runs it first, so the baseline does not run
-against a host with no `qumulo_cluster_uuid`; only a module run on its own warns and goes on.
+`cluster_guard` itself refuses an empty expected UUID, and the baseline runs it before its first request to the
+cluster, so the baseline does not run against a host with no `qumulo_cluster_uuid` unless `QUMULO_EXPECTED_CLUSTER_UUID`
+is exported in an inventory of one cluster, which then gives the expected UUID; only a module run on its own warns and
+goes on.
 [Refusals and guards](refusals-and-guards.md) explains why no consent lifts it.
-The UUID is an inventory fact that you, the Terraform plugin or a capture supply.
+The UUID is an inventory fact that you, the Terraform plugin or a capture supply; the roles that match clusters by UUID,
+for a portal, replication and the rebuild, read it from the inventory alone.
 A rebuilt edge has a new UUID, so the guard stops a play that still names the old one, and the rebuild report gives the
 patch to apply.
 The rebuild checks the old edge's UUID during its pre-destroy phase and the new edge's after formation.
@@ -102,6 +232,69 @@ root directory's attributes can be read, so that the tasks after it do not race 
 A UUID that differs fails at once, and the module does not wait for a cluster it should not be talking to.
 It reads only, and never reports a change.
 With `wait: false` it checks the UUID once and logs in to nothing.
+
+### What a wait polls past
+
+A wait reads the cluster again and again, and the result's keys tell a failed read that polling can clear from one it cannot.
+A read that got no answer (`cluster_unanswered: true`), a read the client took for a cluster that is not ready
+(`cluster_not_ready: true`) and a read answered with a 5xx status are one more poll: the cluster is down, or a node is
+restarting behind a gateway, or the controller's resolver failed for now, and the next read may succeed.
+Any other failed read ends the wait at once with that read's own message, because polling does not change it: a 401, a
+403 to the request, a 401, 403 or 407 to the identity read, the identity guard's finding another cluster at the address,
+a certificate that does not verify, a name that does not resolve for good, or an answer to the node-state read that is
+not a node state.
+The [`qumulo.cluster.polled_past`](../../plugins/test/polled_past.yml) test says this of a registered result, and every wait of a role that tests a failed
+read uses it, so the rule has this one statement and the test's own documentation.
+A module's own wait that polled to its timeout says what it last polled past, as above.
+`replication_failover` takes a source as down by a narrower rule, which [Why a failover goes on without the
+source](replication.md#why-a-failover-goes-on-without-the-source) gives; a read with `cluster_not_ready` meets it only
+when its `status` is 502, 503 or 504.
+
+The waits of the roles follow this rule, so a run that cannot recover ends with the read's message instead of at the
+wait's timeout, and one that can recover is not ended early by a gateway's 404:
+
+- step 1 of the `cluster_upgrade` role, which waits out a reboot and then the upgrade's preflight, and the peer waits of
+  its steps 6 and 8;
+- the waits of the `portal_pair` role for the spoke, in a pairing and in a decommission's drain;
+- the wait of the `replication_pair` role for the source's record after the authorize, and the polls and rounds of its
+  restore;
+- the polls by id and the failback's wait for the recovery points in the `replication_failover` role.
+
+What a read that ended its wait does differs by wait.
+The peer wait of the upgrade reports it and never fails the hop, a restore's poll fails that relationship, a restore's
+round read fails the edge, and each of the other waits fails its task with the read's message.
+In a looped poll, the failover's polls by id and the restore's polls, a refused read ends only its own poll at once; the
+step's other polls go on to their end before the step fails.
+
+A wait that ran to its timeout on reads it polled past says so, with the last such read's failure, where one that ended
+on a refused read gives that read's message alone.
+[Troubleshooting](../reference/troubleshooting.md) lists the messages of each wait.
+
+### How long a role's wait takes
+
+Each read of a role's wait is sent once, with `retry_timeout: 0`, so the wait's own retries and delay set its timing, as
+the waits inside the modules do, and a read does not also retry for `retry_timeout` (300 seconds by default) at each
+poll.
+A poll whose connection hangs still takes up to `request_timeout`, 60 seconds by default.
+Every wait of the roles also ends by the clock, so a poll that hangs cannot stretch it past a fixed bound.
+Four end once their timeout has passed since they started: the `portal_pair` waits for the spoke, after the accept and
+in a decommission's drain, the peer wait of the `cluster_upgrade` role's steps 6 and 8, and the restore's round read.
+They take at most the timeout plus one delay and the poll after it, which takes up to one `request_timeout` when its connection hangs.
+The other six poll until their retries run out, which the role takes from the timeout and the delay, rounded up to a
+whole delay: step 1's two waits, the `replication_pair` wait for the source's record, the restore's polls, the
+failover's polls by id and the failback's wait for the recovery points.
+Each poll runs the module once, which takes about a second when the cluster answers, so these six take their timeout
+plus the time their polls take.
+Their clock gives each poll its delay and 10 seconds more, so it ends no wait whose polls answer within 10 seconds
+sooner than its retries would, and a poll whose connection hangs cannot stretch the wait past it.
+Step 1's reboot wait, for example, with `cluster_upgrade_reboot_timeout` at 43200 seconds and a delay of 30, makes at
+most 1440 retries and ends within 16 hours (1440 times 40 seconds), plus one delay and the poll after it.
+Step 1's two waits and the `replication_pair` wait for the source's record start their clock for every host at once,
+while a host past the first batch of `forks` waits for a fork, so each host's clock is one clock for each batch up to
+its own, and step 1 takes up to one clock for each batch.
+In the failover's polls by id and the restore's polls, which read one record after another, each record still makes
+its one read once the clock has passed.
+Each role's page names the variable that sets each wait's timeout.
 
 ## TLS
 
@@ -143,7 +336,7 @@ it has just rebuilt, which serves its factory certificate, within the run that r
 The replay starts with `qumulo_validate_certs: false`.
 The baseline's certificate step installs the declared certificate, and then sets `qumulo_ca_path` to `ca_path_after` and
 `qumulo_validate_certs` to `true`, for the rest of the run.
-It sets them as facts under their inventory names, because the header reads those variables for every task that follows.
+It sets them as facts under their inventory names, because each task that follows reads those variables.
 Every later step, including those that send passwords such as an Active Directory join, therefore goes over verified TLS.
 In a check run that would change the certificate, the old certificate is still served, so the step leaves the switch alone.
 Verification is off only for the steps before the certificate step, and it comes back by itself.
@@ -167,6 +360,8 @@ The same applies to a renewal signed by a different CA, where `ca_path_after` na
 `-e qumulo_validate_certs=false` does not have the same effect.
 An extra variable applies to every host of the play, and the baseline reads a portal's hub connection from the hub's
 variables, so the hub is then unverified too.
+An exported `QUMULO_VALIDATE_CERTS=false` does not reach the hub: an inventory with a hub holds two clusters, so the
+plugin refuses a host that leaves `qumulo_validate_certs` to it.
 An extra variable also outranks the facts a run sets, so the certificate step cannot turn verification back on.
 Every password the run sends after the certificate, the domain join's among them, would go over unverified TLS.
 [Inventory variables](../reference/variables.md#precedence) gives the precedence rule that causes this.
@@ -205,6 +400,8 @@ Active Directory join password, the keytab of a standalone Kerberos KDC, the lic
 credentials.
 [Keep secrets out of the inventory](../how-to/store-secrets.md) shows how to encrypt each with Ansible Vault or look it up
 when a run starts.
+[The join account](identity.md#the-join-account) says why the account in `qumulo_ad.join_user` should hold only the
+rights a join and a leave need.
 A capture writes no secret either. It reads one: the `kerberos` area reads the keytab's keys with its entries, to name
 the principals, registers them for masking and never writes them. It names each secret the inventory must supply, in
 comments in the file it writes ([What capture and clone read and write](../reference/capture-and-clone.md)), and it does

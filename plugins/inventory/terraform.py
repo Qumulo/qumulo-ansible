@@ -190,7 +190,8 @@ HOST_NAME = re.compile(r"^[^\s/]+$")
 ALL_DIGITS = re.compile(r"^[0-9.]+$")
 DNS_NAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)*\.?$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
-AREA = re.compile(r"^[a-z_]+(\.[a-z_]+)*$")
+# An area name as cluster_baseline's area table writes them: lowercase words, digits and underscores, dotted for a part.
+AREA = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)*$")
 SECRET_NAME = re.compile(r"pass|secret|token|credential|private|key|value", re.IGNORECASE)
 
 

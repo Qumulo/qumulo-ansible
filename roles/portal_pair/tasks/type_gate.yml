@@ -1,0 +1,20 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# Qumulo Core 7.10.3 refuses both types ("not enabled"). The release is the
+# gate portal.paused_suspended in plugins/module_utils/version.py, which
+# portal_hub refuses the type by; this file compares it before anything is
+# written, so that the spoke proposes nothing that the hub step would then
+# refuse. roles/edge_rebuild runs it too, before its predestroy phase drains
+# anything and before its replay forms the edge, with the release it reads
+# from the hub as portal_pair_hub_release.
+- name: Refuse paused and suspended on a hub below 7.11.0
+  ansible.builtin.assert:
+    that: >-
+      portal_pair_type not in ['paused', 'suspended']
+      or not portal_pair_hub_release | regex_replace('[A-Z]$', '') is version('7.11.0', '<')
+    fail_msg: >-
+      portal_pair_type is {{ portal_pair_type }}, which needs Qumulo Core 7.11.0 or later on the hub, and the hub runs
+      {{ portal_pair_hub_release }}: Qumulo Core 7.10.3 refuses both paused and suspended portals;
+      declare read_write or read_only
+    quiet: true

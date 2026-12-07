@@ -1,0 +1,21 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# preconditions.yml runs this before a replay, and edge_cache_resize on its rebuild route before the rebuild starts,
+# where the refusal is that edge's alone rather than the end of the run. Refused from any source: -e as well as the
+# inventory.
+
+- name: Refuse a replication release or restore, which belong to later runs
+  ansible.builtin.assert:
+    that:
+      - qumulo_replication_release | default([], true) == []
+      - qumulo_replication_restore | default([], true) == []
+    fail_msg: >-
+      {{ inventory_hostname }}: the replay takes neither qumulo_replication_release nor qumulo_replication_restore; both
+      belong to later runs. The replay forms the edge, so its source directories are new and nothing has been copied
+      back into them yet: a relationship whose replica may be the only copy of their data is held, and the replay
+      reports it. Where the report names the restore, the second pass, ansible-playbook
+      qumulo.cluster.edge_license_complete -i <inventory> -l {{ inventory_hostname }}, restores it; otherwise copy the
+      replica back, then run ansible-playbook qumulo.cluster.baseline -i <inventory> -l {{ inventory_hostname }} with
+      the release the held refusal prints.
+    quiet: true

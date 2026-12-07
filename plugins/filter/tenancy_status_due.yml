@@ -11,12 +11,13 @@ DOCUMENTATION:
       cluster lacks once the entries' renames are made, so the run creates a tenant. That is when the continuity rule
       can need the network status, which step 2 of the C(cluster_baseline) role then reads with
       M(qumulo.cluster.network_info)'s C(status) subset.
+    - It also gives true when O(api_host_after) is set to another address than O(api_host), compared as text, an IP
+      address in its canonical form. The status places an address that no range of the network document holds, for
+      step 2's checks that step 3's network document keeps the address the play is on.
     - It is the test M(qumulo.cluster.tenancy_plan) makes on the same inputs, made before the plan runs so that the plan
       runs once.
     - Each entry and each cluster tenant needs a C(name), and each cluster tenant an C(id); one without fails the
       filter, naming C(qumulo_tenants).
-    - The tenants that this test counts are defined by Qumulo's multitenancy REST API, which Qumulo marks as preview;
-      a later Qumulo Core release may change it.
   options:
     _input:
       description: The entries of C(qumulo_tenants), or null or an empty list when it is unset.
@@ -28,17 +29,25 @@ DOCUMENTATION:
       type: list
       elements: dict
       required: true
+    api_host:
+      description: The address the play connects to, C(qumulo_api_host).
+      type: str
+    api_host_after:
+      description: The address the play connects to after step 3, C(qumulo_api_host_after), or null or V("") when it is unset.
+      type: str
 
 EXAMPLES: |
   - name: Read the tenants
     qumulo.cluster.tenant_info:
     register: tenants_read
 
-  - name: Read the network document, and the network status when the cluster has or gains a second tenant
+  - name: Read the network document, and the network status when the cluster has or gains a second tenant or the play moves
     qumulo.cluster.network_info:
       gather_subset: "{{ ['document', 'status'] if status_due | bool else ['document'] }}"
     vars:
-      status_due: "{{ qumulo_tenants | default([]) | qumulo.cluster.tenancy_status_due(tenants_read.tenants) }}"
+      status_due: >-
+        {{ qumulo_tenants | default([])
+           | qumulo.cluster.tenancy_status_due(tenants_read.tenants, qumulo_api_host, qumulo_api_host_after | default(none)) }}
 
 RETURN:
   _value:

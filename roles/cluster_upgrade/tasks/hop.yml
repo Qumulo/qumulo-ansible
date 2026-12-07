@@ -15,7 +15,7 @@
             upgrade_prepare_failed: false
             upgrade_ready: false
             upgrade_committed: false
-            cluster_upgrade_entry: "{{ cluster_upgrade_hop.hosts[inventory_hostname] | default(none) }}"
+            cluster_upgrade_entry: "{{ cluster_upgrade_hop.hosts[inventory_hostname] | default({}) }}"
 
         # A host that leaves the play registers nothing more, so without this its later registers would still hold the
         # last hop's results when the mark task and the report read them.
@@ -29,6 +29,22 @@
             cluster_upgrade_commit: null
             cluster_upgrade_reboots: null
 
+        # The pin's own output is hidden, and ansible-core 2.16 would read a missing entry as one with no secret, so a
+        # missing entry is refused here, naming only its index. The index must be a whole number, not negative: Jinja
+        # reads a quoted index as an undefined attribute, and a negative one counts from the end of the list.
+        - name: Refuse a plan that picks an image the host does not list
+          ansible.builtin.assert:
+            that: >-
+              cluster_upgrade_entry.image_index is none
+              or (cluster_upgrade_entry.image_index is integer and cluster_upgrade_entry.image_index >= 0
+                  and qumulo_upgrade_images | default(none) is sequence and qumulo_upgrade_images is not string
+                  and cluster_upgrade_entry.image_index < qumulo_upgrade_images | length)
+            fail_msg: >-
+              {{ inventory_hostname }}: the plan picks entry {{ cluster_upgrade_entry.image_index }} of qumulo_upgrade_images, which
+              {{ inventory_hostname }}'s qumulo_upgrade_images does not hold; make the plan from the inventory this run reads
+            quiet: true
+          when: inventory_hostname in cluster_upgrade_hop.hosts
+
         # Once per hop, so an inventory image whose URL a lookup presigns is the same URL at every step: a URL signed
         # again would differ from the PREPARED one, and every prepare: false call would refuse F17.
         - name: Pin each host's image secret for the hop
@@ -37,13 +53,13 @@
               {{ qumulo_upgrade_images[cluster_upgrade_entry.image_index] | qumulo.cluster.url_secret
                  if cluster_upgrade_entry.image_index is not none else {} }}
           no_log: true
-          when: cluster_upgrade_entry is not none
+          when: inventory_hostname in cluster_upgrade_hop.hosts
 
         - name: Hold, for the hop, what a refused lock protects
           ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
             upgrade_held: >-
               {{ upgrade_lock_held | default([]) | select('in', cluster_upgrade_hop.moves)
-                 | map('extract', cluster_upgrade_hop.hosts, 'holds') | flatten | unique | sort }}
+                 | map('extract', cluster_upgrade_hop.hosts, 'holds') | flatten | unique(case_sensitive=true) | sort }}
             cluster_upgrade_results: {}
             cluster_upgrade_peers: {commits: [], reboots: []}
           run_once: true
@@ -60,13 +76,11 @@
           block:
             - name: Renew this host's restore lock
               qumulo.cluster.replication_restore_lock:
-                path: >-
-                  {{ edge_rebuild_artifact_dir | default(ansible_inventory_sources
-                     | qumulo.cluster.artifact_dir(inventory_file | default(''))) }}/{{ inventory_hostname }}/restore/lock
+                paths: "{{ upgrade_lock_paths | default(cluster_upgrade_restore_locks) }}"
                 state: present
                 holder: upgrade
                 token: "{{ upgrade_lock_token }}"
-                lease: "{{ cluster_upgrade_hop.lease | int }}"
+                lease: "{{ cluster_upgrade_hop.lease }}"
               when: inventory_hostname in upgrade_lock_hosts | default([])
           rescue:
             - name: Stop the run before the hop, since a lock it holds was lost
@@ -83,22 +97,60 @@
             - not upgrade_stop
             - upgrade_moves
             - inventory_hostname not in upgrade_held
+          # Step 1 only reads, and its clocks count batches of forks, as the hop's lease does, so it runs as wide as
+          # forks under any throttle a caller's play puts around the role: an explicit 0 outranks an inherited one.
+          throttle: 0
           block:
-            # A read that gets no answer or a server error is part of the reboot, as when the API host's own node is
-            # down, so the wait goes on through it until reboot_timeout; so does one whose subset cluster_info could not
-            # read, as when a gateway answers 404 while a node restarts. A read the cluster refuses ends the wait.
+            # A read that gets no answer, a server error, or a cluster that is not ready, as when a gateway answers 404
+            # without Qumulo Core's error class while a node restarts, is part of the reboot, so both waits go on
+            # through it, the first until reboot_timeout. Any other failed read ends either wait at once: a status below
+            # 500, the identity guard's finding another cluster at the address, or a failure with no status, such as a
+            # certificate that does not verify. So does a read whose subset the cluster does not offer: the node is
+            # UNCONFIGURED, or a route of the subset is answered 404 with an error class of Qumulo Core's, or 405, 406
+            # or 501. Neither changes while the node keeps its build: a restarting node reads STOPPED, not UNCONFIGURED,
+            # and a gateway's 404 is a cluster that is not ready. Each read is sent once, with retry_timeout 0, since
+            # the wait owns the timing. Each wait also ends by the clock, once every poll its retries allow has had its
+            # delay, at least 0, and cluster_upgrade_poll_allowance more, for each batch of forks up to the host's, since
+            # the wait's start fact. So no wait whose polls take under 10 seconds on average, as an answering cluster's do, ends
+            # sooner than its retries would, and a poll whose connection hangs, up to request_timeout, cannot stretch
+            # the wait past that.
+            #
+            # The batch of forks this host's waits run in, 1 for the first, is taken with the reboot wait's start,
+            # before any host waits, and serves both waits. A linear play hands its hosts the forks in
+            # ansible_play_batch's order, and a host past the first batch gets one only when a wait ahead of it ends,
+            # while its clock has run since the start fact. So each clock is one clock per batch up to the host's own,
+            # which leaves it a whole clock, less the last poll of the wait ahead, once its turn comes. Read at a wait
+            # instead, the list would lack each host that failed a wait ahead of it, unless a rescue kept that host
+            # there. A host missing from the list, as one in an always: after it failed, counts after all of them.
+            - name: Step 1, note when the reboot wait starts, and the host's batch of forks
+              ansible.builtin.set_fact:
+                cluster_upgrade_reboot_wait_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+                # same on ansible-core 2.16: every reader casts it with | int
+                cluster_upgrade_step_1_batch: >-
+                  {{ (ansible_play_batch | select('in', cluster_upgrade_hop.moves) | reject('in', upgrade_held) | list + [inventory_hostname])
+                     .index(inventory_hostname) // ansible_forks | int + 1 }}
+
             - name: Step 1, wait while a reboot is under way
               qumulo.cluster.cluster_info:
                 gather_subset: [upgrade]
+                retry_timeout: 0
               register: cluster_upgrade_reboot_read
               until: >-
-                cluster_upgrade_reboot_read.status | default(500) | int < 500
+                (cluster_upgrade_reboot_read.cluster is not defined and cluster_upgrade_reboot_read is not qumulo.cluster.polled_past)
+                or (cluster_upgrade_reboot_read.cluster is defined and cluster_upgrade_reboot_read.cluster.upgrade is not defined)
                 or (cluster_upgrade_reboot_read.cluster.upgrade is defined
                     and (cluster_upgrade_reboot_read.cluster.upgrade.reboot.state | default('REBOOT_IDLE') in ['REBOOT_PAUSED', 'REBOOT_PAUSED_DUE_TO_ERROR']
                          or (cluster_upgrade_reboot_read.cluster.upgrade.status.state | default('') != 'UPGRADE_STATE_REBOOTING'
                              and cluster_upgrade_reboot_read.cluster.upgrade.reboot.state | default('REBOOT_IDLE') != 'REBOOT_IN_PROGRESS')))
-              retries: "{{ (cluster_upgrade_reboot_timeout | int / [cluster_upgrade_poll_delay | int, 1] | max) | round(0, 'ceil') | int }}"
+                or cluster_upgrade_reboot_wait_started | qumulo.cluster.seconds_since
+                   >= cluster_upgrade_reboot_retries | int * ([cluster_upgrade_poll_delay | int, 0] | max + cluster_upgrade_poll_allowance | int)
+                      * cluster_upgrade_step_1_batch | int
+              retries: "{{ cluster_upgrade_reboot_retries }}"
               delay: "{{ cluster_upgrade_poll_delay | int }}"
+              vars:
+                # same on ansible-core 2.16: retries converts it with int(), and the other reader casts it with | int
+                cluster_upgrade_reboot_retries: >-
+                  {{ (cluster_upgrade_reboot_timeout | int / [cluster_upgrade_poll_delay | int, 1] | max) | round(0, 'ceil') | int }}
               failed_when: >-
                 cluster_upgrade_reboot_read.failed | default(false)
                 or cluster_upgrade_reboot_read.cluster.upgrade is not defined
@@ -106,22 +158,41 @@
                 or cluster_upgrade_reboot_read.cluster.upgrade.status.state | default('') == 'UPGRADE_STATE_REBOOTING'
 
             # No reboot is under way by now, so this wait reads the preflight alone: only a reboot wait may poll the
-            # reboot status, since each read asks every node for its boot identity (FR-025a).
+            # reboot status, since each read asks every node for its boot identity (FR-025a). A reason that says
+            # upgrades are externally managed, as a container's does from 7.11.1, never clears: it ends the wait
+            # without failing, and step 2's prepare refuses the host as F8 (QUIRK-092).
+            - name: Step 1, note when the preflight wait starts
+              ansible.builtin.set_fact:
+                cluster_upgrade_unblock_wait_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+
             - name: Step 1, wait while the upgrade's preflight reads blocked
               qumulo.cluster.cluster_info:
                 gather_subset: [upgrade_blocked]
+                retry_timeout: 0
               register: cluster_upgrade_unblock_read
               until: >-
-                cluster_upgrade_unblock_read.cluster is not defined
+                (cluster_upgrade_unblock_read.cluster is not defined and cluster_upgrade_unblock_read is not qumulo.cluster.polled_past)
+                or (cluster_upgrade_unblock_read.cluster is defined and cluster_upgrade_unblock_read.cluster.upgrade_blocked is not defined)
                 or (cluster_upgrade_unblock_read.cluster.upgrade_blocked is defined
                     and (not cluster_upgrade_unblock_read.cluster.upgrade_blocked.is_blocked | default(false)
-                         or cluster_upgrade_unblock_read.cluster.upgrade_blocked.cluster_degraded | default(false)))
-              retries: "{{ (cluster_upgrade_unblock_timeout | int / [cluster_upgrade_poll_delay | int, 1] | max) | round(0, 'ceil') | int }}"
+                         or cluster_upgrade_unblock_read.cluster.upgrade_blocked.cluster_degraded | default(false)
+                         or cluster_upgrade_unblock_managed | bool))
+                or cluster_upgrade_unblock_wait_started | qumulo.cluster.seconds_since
+                   >= cluster_upgrade_unblock_retries | int * ([cluster_upgrade_poll_delay | int, 0] | max + cluster_upgrade_poll_allowance | int)
+                      * cluster_upgrade_step_1_batch | int
+              retries: "{{ cluster_upgrade_unblock_retries }}"
               delay: "{{ cluster_upgrade_poll_delay | int }}"
+              vars:
+                # same on ansible-core 2.16: retries converts it with int(), and the other reader casts it with | int
+                cluster_upgrade_unblock_retries: >-
+                  {{ (cluster_upgrade_unblock_timeout | int / [cluster_upgrade_poll_delay | int, 1] | max) | round(0, 'ceil') | int }}
+                cluster_upgrade_unblock_managed: >-
+                  {{ 'externally managed' in ((cluster_upgrade_unblock_read.cluster | default({})).upgrade_blocked | default({})).blocked_reason
+                     | default('', true) | string | lower }}
               failed_when: >-
                 cluster_upgrade_unblock_read.failed | default(false)
                 or cluster_upgrade_unblock_read.cluster.upgrade_blocked is not defined
-                or cluster_upgrade_unblock_read.cluster.upgrade_blocked.is_blocked | default(false)
+                or (cluster_upgrade_unblock_read.cluster.upgrade_blocked.is_blocked | default(false) and not cluster_upgrade_unblock_managed | bool)
           rescue:
             - name: Step 1, fail with the reason the hop cannot start
               ansible.builtin.fail:
@@ -139,14 +210,25 @@
                      else 'unblock_unread' if cluster_upgrade_unblock_read.cluster.upgrade_blocked is not defined
                      else 'degraded' if cluster_upgrade_blocked.cluster_degraded | default(false)
                      else 'blocked' }}
+                # A read the wait polls past ends it only at its timeout, once its retries or its clock have run out.
+                # ansible-core 2.16 renders every message, not only the one the reason picks, so each reads a register
+                # that a host failed before may lack only behind "is defined".
                 cluster_upgrade_unblock_messages:
-                  reboot_read: "{{ cluster_upgrade_reboot_read.msg | default('') }}"
-                  unblock_read: "{{ cluster_upgrade_unblock_read.msg | default('') }}"
+                  reboot_read: >-
+                    {{ (inventory_hostname ~ "'s upgrade status could not be read within " ~ cluster_upgrade_reboot_timeout
+                        ~ ' seconds; its last read failed: '
+                        if cluster_upgrade_reboot_read is defined and cluster_upgrade_reboot_read is qumulo.cluster.polled_past else '')
+                       ~ cluster_upgrade_reboot_read.msg | default('') }}
+                  unblock_read: >-
+                    {{ (inventory_hostname ~ "'s upgrade preflight could not be read within " ~ cluster_upgrade_unblock_timeout
+                        ~ ' seconds; its last read failed: '
+                        if cluster_upgrade_unblock_read is defined and cluster_upgrade_unblock_read is qumulo.cluster.polled_past else '')
+                       ~ cluster_upgrade_unblock_read.msg | default('') }}
                   reboot_unread: >-
-                    {{ inventory_hostname }}'s upgrade status could not be read within {{ cluster_upgrade_reboot_timeout }} seconds:
+                    {{ inventory_hostname }} does not offer the upgrade subset of cluster_info, which step 1 waits on:
                     {{ (cluster_upgrade_reboot_read.unavailable_subsets | default({})).upgrade | default('no reason given') }}.
                   unblock_unread: >-
-                    {{ inventory_hostname }}'s upgrade preflight could not be read within {{ cluster_upgrade_unblock_timeout }} seconds:
+                    {{ inventory_hostname }} does not offer the upgrade_blocked subset of cluster_info, which step 1 waits on:
                     {{ (cluster_upgrade_unblock_read.unavailable_subsets | default({})).upgrade_blocked | default('no reason given') }}.
                   REBOOT_PAUSED: >-
                     {{ inventory_hostname }}'s reboot is paused, and this run did not pause it. Follow "Resume a paused
@@ -183,9 +265,14 @@
             - name: Step 2, prepare
               qumulo.cluster.upgrade:
                 state: prepared
-                commit_record: "{{ cluster_upgrade_artifact_dir }}/{{ inventory_hostname }}/upgrade/commit.yml"
+                commit_record: "{{ cluster_upgrade_artifact_root }}/{{ inventory_hostname }}/upgrade/commit.yml"
+                image: "{{ cluster_upgrade_entry.image_redacted | default(omit, true) }}"
+                image_secret: "{{ cluster_upgrade_image_secret }}"
+                version: "{{ cluster_upgrade_entry.version }}"
+                build: "{{ cluster_upgrade_entry.build | default(omit, true) }}"
+                reboot: "{{ cluster_upgrade_entry.reboot }}"
               register: cluster_upgrade_prepare
-              throttle: "{{ cluster_upgrade_prepare_throttle | default(0) }}"
+              throttle: "{{ cluster_upgrade_prepare_throttle | default(0, true) | int }}"
           rescue:
             - name: Step 2, fail a host whose prepare cannot succeed in this run
               ansible.builtin.fail:
@@ -204,9 +291,14 @@
         - name: Step 3, prepare again each host whose first prepare failed
           qumulo.cluster.upgrade:
             state: prepared
-            commit_record: "{{ cluster_upgrade_artifact_dir }}/{{ inventory_hostname }}/upgrade/commit.yml"
+            commit_record: "{{ cluster_upgrade_artifact_root }}/{{ inventory_hostname }}/upgrade/commit.yml"
+            image: "{{ cluster_upgrade_entry.image_redacted | default(omit, true) }}"
+            image_secret: "{{ cluster_upgrade_image_secret }}"
+            version: "{{ cluster_upgrade_entry.version }}"
+            build: "{{ cluster_upgrade_entry.build | default(omit, true) }}"
+            reboot: "{{ cluster_upgrade_entry.reboot }}"
           register: cluster_upgrade_prepare_again
-          throttle: "{{ cluster_upgrade_prepare_throttle | default(0) }}"
+          throttle: "{{ cluster_upgrade_prepare_throttle | default(0, true) | int }}"
           when:
             - not upgrade_stop
             - upgrade_moves
@@ -224,6 +316,11 @@
             state: prepared
             prepare: false
             ready_to_commit: true
+            image: "{{ cluster_upgrade_entry.image_redacted | default(omit, true) }}"
+            image_secret: "{{ cluster_upgrade_image_secret }}"
+            version: "{{ cluster_upgrade_entry.version }}"
+            build: "{{ cluster_upgrade_entry.build | default(omit, true) }}"
+            reboot: "{{ cluster_upgrade_entry.reboot }}"
           register: cluster_upgrade_readiness
           when:
             - not upgrade_stop
@@ -274,6 +371,11 @@
           qumulo.cluster.upgrade:
             state: rebooted
             commit: false
+            image: "{{ cluster_upgrade_entry.image_redacted | default(omit, true) }}"
+            image_secret: "{{ cluster_upgrade_image_secret }}"
+            version: "{{ cluster_upgrade_entry.version }}"
+            build: "{{ cluster_upgrade_entry.build | default(omit, true) }}"
+            reboot: "{{ cluster_upgrade_entry.reboot }}"
           register: cluster_upgrade_reboots
           when:
             - not upgrade_stop
@@ -295,6 +397,7 @@
         - name: Stop the run after the hop when a host it moved is held or has left the play, or it was outside the window
           ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
             upgrade_stop: "{{ cluster_upgrade_stops }}"
+            # same on ansible-core 2.16: its readers compare it with | string or cast it with | int
             cluster_upgrade_stopped_in: "{{ cluster_upgrade_hop.number if cluster_upgrade_stops else none }}"
           vars:
             cluster_upgrade_stops: >-

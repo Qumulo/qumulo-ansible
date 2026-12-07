@@ -55,8 +55,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Rotate the encryption key when it is older than 90 days
   qumulo.cluster.encryption_key_rotation:
     max_age_days: 90
@@ -149,7 +150,8 @@ notes:
   elements: str
   sample: ["rotation confirmed by reading back after a lost connection"]
 maybe_applied:
-  description: V(true) when the rotation was sent, the connection was lost, and the key store does not show a rotation.
+  description: V(true) when the rotation was sent and the connection was lost, or a gateway answered it with HTTP 502 or 504, and the key store
+    does not show a rotation or could not be read. The task fails with C(changed) true.
   returned: on such a failure
   type: bool
 """

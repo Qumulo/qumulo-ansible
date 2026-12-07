@@ -105,6 +105,18 @@ def test_security_keys_come_back_in_security_key_s_shape_with_what_uses_each(fak
     }
 
 
+def test_a_gateways_404_to_a_keys_usages_fails_the_subset_rather_than_leave_the_key_out(fake_api, run_module):
+    """Issue #623: edge_rebuild records the keys this subset lists; only Qumulo Core's own 404 is a key deleted meanwhile."""
+    fake = fake_api()
+    fake.expect("GET", "/v1/file-system/security/keys/", response={"entries": [KEY, {**KEY, "id": "3", "name": "archive"}]})
+    fake.expect("GET", "/v1/file-system/security/keys/2/usages?limit=1000", status=404, response=b"<html><body>404 Not Found</body></html>")
+
+    result = run_module(snapshot_info, {**CONNECTION, "gather_subset": ["security_keys"]})
+
+    assert result["failed"] is True, "a list without legal-hold would reach the rebuild's record"
+    assert result["msg"].startswith("GET /v1/file-system/security/keys/2/usages?limit=1000 failed: HTTP 404 with no error class (")
+
+
 def test_a_key_store_the_user_may_not_read_is_unavailable_and_the_rest_is_gathered(fake_api, run_module):
     fake = fake_api()
     fake.expect("GET", "/v4/snapshots/status/?limit=1000", response={"entries": [SNAPSHOT]})

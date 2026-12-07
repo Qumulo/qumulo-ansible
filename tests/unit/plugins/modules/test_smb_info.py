@@ -75,7 +75,27 @@ SETTINGS = {
     "bypass_traverse_checking": False,
     "signing_required": True,
 }
-SESSION = {"identity": {"domain": "LOCAL", "auth_id": "500"}, "originator": "10.0.0.5", "share_names": ["Files"], "location": "1:1"}
+# A session entry in the shape GET /v1/smb/sessions/ documents on 7.10.3; 7.11.0 adds `credential` to each entry.
+USER = {"domain": "LOCAL", "auth_id": "500", "sid": "S-1-5-21-1-2-3-500", "name": "admin"}
+SESSION = {
+    "user": USER,
+    "originator": "10.0.0.5",
+    "server_address": "10.0.0.1",
+    "share_names": ["Files"],
+    "location": "1:1",
+    "num_opens": 1,
+    "time_open": {"nanoseconds": "60000000000"},
+    "time_idle": {"nanoseconds": "1000000000"},
+    "is_guest": False,
+    "is_encrypted": False,
+    "signing_required": True,
+    "tenant_id": 1,
+}
+CREDENTIAL = {
+    "user": USER,
+    "groups": [{"domain": "LOCAL", "auth_id": "513", "sid": "S-1-5-21-1-2-3-513", "name": "Users"}],
+    "privileges": ["PRIVILEGE_SMB_SHARE_READ"],
+}
 
 
 def expect_shares(fake):
@@ -119,6 +139,28 @@ def test_sessions_are_read_page_by_page(fake_api, run_module):
     result = run_module(smb_info, {**CONNECTION, "gather_subset": ["sessions"]})
 
     assert [s["location"] for s in result["smb"]["sessions"]] == ["1:1", "1:2"]
+
+
+def test_a_7_11_session_comes_back_with_its_credential_as_the_cluster_reports_it(fake_api, run_module):
+    fake = fake_api(version="7.11.0")
+    session = {**SESSION, "credential": CREDENTIAL}
+    fake.expect("GET", "/v1/smb/sessions/?limit=1000", response={"session_infos": [session], "paging": {"next": None}})
+
+    result = run_module(smb_info, {**CONNECTION, "gather_subset": ["sessions"]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["smb"] == {"sessions": [session]}
+
+
+def test_a_7_10_0_3_session_comes_back_without_signing_required_as_the_cluster_reports_it(fake_api, run_module):
+    fake = fake_api(version="7.10.0.3")
+    session = {key: value for key, value in SESSION.items() if key != "signing_required"}
+    fake.expect("GET", "/v1/smb/sessions/?limit=1000", response={"session_infos": [session], "paging": {"next": None}})
+
+    result = run_module(smb_info, {**CONNECTION, "gather_subset": ["sessions"]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["smb"] == {"sessions": [session]}
 
 
 def test_tenant_settings_are_each_override_by_tenant_name_and_a_tenant_without_one_is_left_out(fake_api, run_module):

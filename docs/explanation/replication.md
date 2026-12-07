@@ -142,7 +142,7 @@ record behind it is bound to the target directory's file id, so a release for on
 takes its path. The refusal prints each release that would lift it, and the operator reads what it allows before copying
 one.
 
-A release belongs to one run, so it goes in with `-e` and not in the inventory. An entry that lifts nothing in a run
+A release belongs to one run, so it goes in with `-e` and not in the inventory, and the baseline refuses a run whose inventory gives one, before it writes anything. An entry that lifts nothing in a run
 fails the run, which keeps a release from sitting in a file until the case it was written for comes up again. An
 entry for a target host the run does not reach is left alone, so `--limit` still works. [Refusals and
 guards](refusals-and-guards.md#a-held-record) puts the release among the other kinds of refusal.
@@ -195,8 +195,12 @@ point and is sent only when nothing was written there since. With `allow_data_lo
 restore sends it. `reverse` moves records and changes no data, so it takes no consent.
 
 None of the verbs can be sent twice. The module sends each only from the state it starts from, reports a record
-already in the state the verb leaves as unchanged, and reconciles a lost answer by reading the record. When the record
-shows no sign of the verb, it fails with `maybe_applied` set and the next run reads the record and decides.
+already in the state the verb leaves as unchanged, and reconciles a lost answer by reading the record.
+When the record shows no sign of the verb, or reading it fails, the task fails with `changed: true` and `maybe_applied`
+set, and the next run reads the record and decides.
+A failed read ends the message with `; the <verb> is never resent; run again to read it and decide (G-REPL-ONESHOT)`.
+When the verb was answered, or lost and confirmed by reading, and the read of the record after it fails, the task fails
+with `changed: true` and a message that ends with `this task had already sent the` and the verb.
 [State management](state-management.md#maybe-applied) explains why the collection never resends a write blindly.
 
 A relationship found in a failover state is left alone by the source module: it changes none of the state, still sends
@@ -315,7 +319,8 @@ short timeout, which belongs to the failover alone. In any action, a source that
 the run, and a resync or a failback, which needs the source, then refuses every relationship at once. A read that gives
 up, or that ends in a 502, 503 or 504 after its retries, as from a gateway in front of a lost cluster or a node that is
 still starting, counts as not answering. Any other failure, such as a refused login or an identity mismatch, fails the
-run, since a cluster that answers and refuses is not a cluster that is gone.
+run, since a cluster that answers and refuses is not a cluster that is gone; a cluster that is not ready, such
+as a gateway's 404 without Qumulo Core's error class, or a name the controller's resolver could not resolve for now, fails it too, unless its `status` is 502, 503 or 504.
 
 The plan refuses a failover for a job running on a source that answers, since the make-writable would discard its
 changes, and the operator can wait for it. `replication_failover_allow_partial_job` lifts the refusal by accepting the
@@ -328,10 +333,13 @@ first.
 
 ### A restore under way
 
-A rebuilt source's restore runs the three verbs itself, and past the delete of the old record its relationship reads
-as failed over, so a resync or a failback would turn it away from the restore. The role refuses those two while the
-restore's record is in the artifact directory. A failover cannot turn the restore away: before the delete the old
-record refuses it, and after the reconnect the restore is done. So for a failover the role notes the record and goes on.
+A rebuilt source's restore runs the three verbs itself, and past the delete of the old record its relationship reads as
+failed over, so a resync or a failback would turn it away from the restore. The role refuses those two while the
+restore's record is in any of the directories it looks in. The restore writes its record under
+`replication_pair_artifact_dir`, else `edge_rebuild_artifact_dir`, else the default beside the inventory, but a restore
+started under an earlier setting may have left it elsewhere. So the role looks in each of those directories and in
+`replication_failover_artifact_dir`. A failover cannot turn the restore away: before the delete the old record refuses
+it, and after the reconnect the restore is done. So for a failover the role notes the record and goes on.
 
 ### Why the failback waits for two moves of the recovery point
 
@@ -389,10 +397,11 @@ Every later baseline run refuses a held relationship before any write, until the
 The same relationship seen from the other end is different. When the edge is the target and its record is
 ESTABLISHED, read-only and matched by the source's own ESTABLISHED record, the replica is rebuilt by a full sync, so
 the rebuild does not treat the directory as local data. In any other state, after a failover by hand or with an ENDED
-or pending record, it is local data, and the rebuild refuses until `edge_rebuild_acknowledge` lists `local_data`. A
-record that names a previous UUID of the source is `only_copy`: the edge's replica may be the only copy of data the
-source had, the edge's record is the hold that keeps the source's own relationship held, and rebuilding the edge
-destroys both. The rebuild then refuses until `edge_rebuild_acknowledge` lists both `local_data` and `replication`.
+or pending record, it is local data, and the rebuild refuses until the run passes
+`-e edge_rebuild_acknowledge=local_data`. A record that names a previous UUID of the source is `only_copy`: the edge's
+replica may be the only copy of data the source had, the edge's record is the hold that keeps the source's own
+relationship held, and rebuilding the edge destroys both. The rebuild then refuses until the run passes both,
+`-e edge_rebuild_acknowledge=local_data,replication`.
 [Rebuilds](rebuilds.md) covers the rest.
 
 The replay of a rebuild creates no relationship into the edge, for the reason the capacity check gives above. The
@@ -442,7 +451,8 @@ inventory comes back as an NFS uid no local user has.
 
 A restore leaves two files on the controller under `<artifact dir>/<edge>/restore/`. The restore record lets a stopped
 restore resume. The restore stamp retires the newest rebuild report's claim on the relationship, so the report stops
-listing it as held.
+listing it as held. The rebuild report and the baseline's stamp are under `edge_rebuild_artifact_dir`, so the restore
+reads the report and the stamps under that directory as well as its own.
 
 Both are named by the digest of the relationship's key: the source path, the target cluster's UUID and the target path,
 each path without a trailing slash and the UUID in lower case. A different controller finds the same files, and so does
@@ -457,7 +467,9 @@ holding the same record could both act on the relationship.
 
 A restore holds a lock on the edge so that a second restore cannot start on the same controller while one runs.
 [replication_restore_lock](../../plugins/modules/replication_restore_lock.py) takes it, and the role removes it however
-the run ends. Four cases shaped it.
+the run ends. It takes the lock under each directory of the edge's list, as one lock with one token; [the upgrade
+reference](../reference/upgrade.md#restore-locks) lists the directories and says when two runs share one. Four cases
+shaped it.
 
 **The lock survives a crash.** The module writes the lock to a temporary name, syncs it to disk and links it into place.
 A crash of the process or of the machine leaves either no lock or a whole one, never an empty or partial file. A lock

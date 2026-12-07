@@ -8,6 +8,7 @@ The status records come from fixtures_replication.py.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from urllib.error import URLError
 
 import pytest
 from ansible_collections.qumulo.cluster.plugins.module_utils import replication
@@ -460,12 +461,25 @@ def test_the_wait_fails_at_once_when_the_record_is_gone(fake_api):
         waiting().wait_by_id(replication.TARGET_STATUS, REL_ID, lambda r: r["state"] == "ESTABLISHED", "ESTABLISHED")
 
 
-def test_the_wait_times_out_saying_the_cluster_never_answered(fake_api):
+# Issue #624: a wait that read nothing quotes the last failure it polled past, and says not ready when something answered.
+@pytest.mark.parametrize(
+    ("answer", "seen"),
+    [
+        (
+            {"raises": URLError(ConnectionRefusedError(111, "Connection refused"))},
+            r"not answering \(https://qumulo\.example\.com:8000 unreachable at the end of its retry limit \(0s\): .*\)",
+        ),
+        ({"status": 503, "response": {"error_class": "service_unavailable_error"}}, r"not ready \(GET \S+ failed: HTTP 503 service_unavailable_error: \)"),
+        ({"status": 404, "response": b"<html>not found</html>"}, r"not ready \(GET \S+ failed: HTTP 404 with no error class \(.*; check api_host\)\)"),
+    ],
+    ids=["no answer", "a 503", "a gateway's 404"],
+)
+def test_the_wait_times_out_quoting_the_last_failure_it_polled_past(fake_api, answer, seen):
     fake = fake_api()
     for _poll in range(3):
-        fake.expect("GET", status_path(), status=503, response={"error_class": "service_unavailable_error"})
+        fake.expect("GET", status_path(), **answer)
 
-    with pytest.raises(QumuloError, match="is not answering after 10s; waited for ESTABLISHED"):
+    with pytest.raises(QumuloError, match=rf"\(id {REL_ID}\) is {seen} after 10s; waited for ESTABLISHED$"):
         waiting(wait_timeout=10).wait_by_id(replication.TARGET_STATUS, REL_ID, lambda r: r["state"] == "ESTABLISHED", "ESTABLISHED")
 
 

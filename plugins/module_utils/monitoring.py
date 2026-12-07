@@ -12,7 +12,16 @@ import re
 from datetime import UTC, datetime
 from typing import ClassVar
 
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import MAX_BACKOFF, QumuloApiError, QumuloError, QumuloMaybeApplied, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import (
+    MAX_BACKOFF,
+    QumuloApiError,
+    QumuloError,
+    QumuloMaybeApplied,
+    Response,
+    Route,
+    after_writes,
+    reading_back,
+)
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import NOT_OFFERED_STATUS, _read, node_state
 from ansible_collections.qumulo.cluster.plugins.module_utils.nexus import CLUSTER_STATUS, FLEET_CONNECTION, NexusClient, find_cluster, mint_join_key
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Action, Current, Field, Resource, Settings
@@ -136,6 +145,7 @@ class NexusRegistration:
         self.client = client
         self.params = module.params
         self.notes = []
+        self.done = []  # what this task's writes have changed so far, for a request that fails after them
 
     def run(self):
         before = self._read()
@@ -170,10 +180,11 @@ class NexusRegistration:
                 return self._result(True, before, settled or self._expect(REGISTERED), source)
         key = self.params["join_key"] if source == "given" else self._mint()
         self.client.put(NEXUS_REGISTRATION, body={"join_key": key})
+        self.done.append("stored the join key")
         try:
             settled = self._rotate()
         except QumuloApiError as e:
-            raise QumuloError(f"the cluster stored the join key, but registering with it failed: {e}; {SINGLE_USE}", changed=True) from None
+            raise QumuloError(f"the cluster stored the join key, but registering with it failed: {e}; {SINGLE_USE}", **{**e.details, "changed": True}) from None
         return self._result(True, before, settled or self._expect(REGISTERED), source)
 
     def _rotate(self):
@@ -197,7 +208,8 @@ class NexusRegistration:
                 backoff = min(backoff * 2, MAX_BACKOFF)
             else:
                 raise error
-            current = self._read()
+            with after_writes(self.done):
+                current = self._read_after_refusal(error)
             if current["registration_status"] == REGISTERED:
                 return current
             if error.status != 412 and current["registration_status"] != PENDING:
@@ -207,12 +219,23 @@ class NexusRegistration:
     def _post_rotate(self):
         try:
             self.client.post(NEXUS_ROTATE)
-            return None
-        except QumuloMaybeApplied as e:
-            current = self._read()
+        except QumuloMaybeApplied as lost:
+            with reading_back(lost):
+                current = self._read()
             if current["registration_status"] != REGISTERED:
-                raise QumuloError(f"{e}; the registration status is {current['registration_status']}; {SINGLE_USE}", changed=True, maybe_applied=True) from None
+                raise QumuloError(
+                    f"{lost}; the registration status is {current['registration_status']}; {SINGLE_USE}", changed=True, maybe_applied=True
+                ) from None
             return current
+        self.done.append("sent rotate")
+        return None
+
+    def _read_after_refusal(self, error):
+        """The registration status after a rotate the cluster refused; a failure of the read is not that refusal."""
+        try:
+            return self._read()
+        except QumuloError as e:
+            raise QumuloError(f"rotate answered {error}, and reading the registration status after it failed: {e}", **e.details) from None
 
     def _register_with_the_stored_key(self):
         """("stored", registration) when the stored key registered the cluster; ("minted", None) when it failed and a
@@ -221,7 +244,7 @@ class NexusRegistration:
             return "stored", self._rotate()
         except QumuloApiError as e:
             if not self.params.get("nexus_api_token"):
-                raise QumuloError(f"registering with the join key the cluster stores failed: {e}; {SINGLE_USE}", changed=False) from None
+                raise QumuloError(f"registering with the join key the cluster stores failed: {e}; {SINGLE_USE}", **{**e.details, "changed": False}) from None
             self.notes.append(f"the join key the cluster stored did not register it ({e}); registered with a newly minted key")
             return "minted", None
 
@@ -240,21 +263,27 @@ class NexusRegistration:
         if self.module.check_mode:
             return self._result(True, before, {**before, "registration_status": NONE, "secret_created_at": None})
         current = before
-        if current["registration_status"] == REGISTERED:
-            self.client.delete(NEXUS_REGISTRATION)  # clears the secret only; a stored key leaves the status PENDING
-            current = self._read()
-        if current["registration_status"] == PENDING:
-            self.client.read_modify_write(SUPPORT_SETTINGS, _clear_stored_key, method="PATCH")
-            current = self._read()
+        with after_writes(self.done):
+            if current["registration_status"] == REGISTERED:
+                self.client.delete(NEXUS_REGISTRATION)  # clears the secret only; a stored key leaves the status PENDING
+                self.done.append("deleted the registration")
+                current = self._read()
+            if current["registration_status"] == PENDING:
+                if self.client.read_modify_write(SUPPORT_SETTINGS, _clear_stored_key, method="PATCH") is not None:
+                    self.done.append("cleared the stored join key")
+                current = self._read()
         if current["registration_status"] != NONE:
-            raise QumuloError(f"the registration status is {current['registration_status']}, not NONE, after removing the registration", changed=True)
-        return self._result(True, before, current)
+            raise QumuloError(
+                f"the registration status is {current['registration_status']}, not NONE, after removing the registration", changed=bool(self.done)
+            )
+        return self._result(bool(self.done), before, current)
 
     def _read(self):
         return self.client.get(NEXUS_REGISTRATION).data
 
     def _expect(self, wanted):
-        current = self._read()
+        with after_writes(self.done):
+            current = self._read()
         if current["registration_status"] != wanted:
             raise QumuloError(f"the registration status is {current['registration_status']}, not {wanted}, after registering", changed=True)
         return current
@@ -389,6 +418,9 @@ class AuditDestination(Resource):
         current = Current(response.data["id"], response.data["config"], response.etag) if response else None
         if current and self.params["state"] == "absent":
             self._refuse_what_terraform_owns(current.data["type"])  # the delete is the write
+        elif current:
+            # Refused whether or not the task has anything to write: the task's destination no longer holds its name.
+            self._check_still_named(current.data)
         return current
 
     def changes(self, before, after, creating):
@@ -433,6 +465,10 @@ class AuditDestination(Resource):
         # A new destination, or a change of type, which drops the old type's options.
         return {"name": self.name, "type": kind, "enabled": before.get("enabled", True), **given}
 
+    def declared(self, after):
+        options = ("type", "enabled", *AUDIT_TYPE_OPTIONS[after["type"]])
+        return {"name": after["name"], **{key: after[key] for key in options if self.params.get(key) is not None}}
+
     def _config(self, after):
         return {"type": after["type"], "name": self.name, **{key: value for key, value in after.items() if key not in ("type", "name")}}
 
@@ -440,14 +476,40 @@ class AuditDestination(Resource):
         self.client.post(AUDIT_DESTINATIONS, body={"config": self._config(after)})
 
     def update(self, current, after, keys):
-        # The whole configuration as the cluster holds it, since a PUT resets what it leaves out to the cluster's
-        # defaults; every type's options are null unless after sets them, so a change of type drops the old ones.
-        cleared = {key: None for options in AUDIT_TYPE_OPTIONS.values() for key in options}
-        body = {**current.data, **cleared, **self._config(after)}
-        self.client.put(AUDIT_DESTINATION, params={"id": current.id}, body=body, if_match=current.etag)
+        def build(data):
+            held = data["config"]
+            self._check_still_named(held)  # the PUT carries the task's name, so it would rename the destination back
+            seen = self.normalize(Current(current.id, held))
+            if not self.left_to_write(seen, after):
+                return None
+            # A re-read after a 412 may show another type than the first read, so the task's options are checked and
+            # laid over it as they were over the first read.
+            wanted = self.desired(seen)
+            self._refuse_what_terraform_owns(seen["type"], wanted["type"])
+            # The whole configuration as the cluster holds it, since a PUT resets what it leaves out to the cluster's
+            # defaults; every type's options are null unless wanted sets them, so a change of type drops the old ones.
+            cleared = {key: None for options in AUDIT_TYPE_OPTIONS.values() for key in options}
+            return {**held, **cleared, **self._config(wanted)}
+
+        first = Response(200, {"id": current.id, "config": current.data}, current.etag)
+        # After a 412, the re-read may show another writer already set every option the task sets; then nothing is written.
+        self.wrote = self.client.read_modify_write(AUDIT_DESTINATION, build, method="PUT", params={"id": current.id}, first=first) is not None
+
+    def _check_still_named(self, config, write="write to it"):
+        """Refuse a read by id, the first or a re-read after a 412, that shows the destination under another name."""
+        if config["name"] != self.name:
+            raise self.moved_by_another_client(f"was renamed to '{config['name']}'", write)
 
     def delete(self, current):
-        self.client.delete(AUDIT_DESTINATION, params={"id": current.id}, if_match=current.etag)
+        def check(data):
+            held = data["config"]
+            self._check_still_named(held, "delete")
+            self._refuse_what_terraform_owns(held["type"])  # as fetch() does, on the re-read's type
+            self.reread = self.normalize(Current(current.id, held))
+
+        self._check_still_named(current.data, "delete")
+        first = Response(200, {"id": current.id, "config": current.data}, current.etag)
+        self.client.delete_if_match(AUDIT_DESTINATION, check, params={"id": current.id}, first=first)
 
 
 KEY_STORE = Route("/v2/encryption/key-store", ("GET",))
@@ -543,12 +605,14 @@ class EncryptionKeyRotation(Action):
         try:
             self.client.post(ROTATE_KEYS, body=body)
         except QumuloMaybeApplied as lost:
-            self.after = self.read()
+            with reading_back(lost):
+                self.after = self.read()
             if not self._rotated(plan):
                 raise QumuloError(f"{lost}; the key store does not show a rotation", changed=True, maybe_applied=True) from None
             self.notes.append("rotation confirmed by reading back after a lost connection")
             return
-        self.after = self.read()
+        with after_writes(["rotated the key"]):
+            self.after = self.read()
         if not self._rotated(plan):
             raise QumuloError(
                 f"the cluster accepted the rotation but still reports the key rotated at {self.after['last_key_rotation_time']}"

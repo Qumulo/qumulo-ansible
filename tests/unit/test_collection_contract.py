@@ -14,6 +14,7 @@ import pytest
 import yaml
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import connection_argument_spec
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Resource
+from ansible_collections.qumulo.cluster.plugins.plugin_utils.connection import QumuloAction
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULES = sorted(path.stem for path in (ROOT / "plugins" / "modules").glob("*.py") if path.stem != "__init__")
@@ -35,9 +36,13 @@ LOCAL_MODULES = frozenset(
 )
 CLUSTER_MODULES = [name for name in MODULES if name not in LOCAL_MODULES]
 # A local module may take a connection option's name as data it never connects with: tenancy_plan takes api_host and
-# api_port, the play's, and this version uses neither.
-CONNECTION_OPTIONS_AS_DATA = {"tenancy_plan": {"api_host", "api_port"}}
+# api_port, the play's, and this version uses neither, and its cluster is the cluster's facts, not an inventory host.
+CONNECTION_OPTIONS_AS_DATA = {"tenancy_plan": {"api_host", "api_port", "cluster"}}
 PLUGIN_FILES = sorted(path.relative_to(ROOT) for path in (ROOT / "plugins").rglob("*.py"))
+ACTION_PLUGINS = sorted(path.stem for path in (ROOT / "plugins" / "action").glob("*.py") if path.stem != "__init__")
+CONNECTION_PLUGIN = "ansible_collections.qumulo.cluster.plugins.plugin_utils.connection"
+# The action plugin meta/runtime.yml routes every module of the action group to.
+CONNECTION_ACTION = "qumulo.cluster.cluster_connection"
 CONNECTION_FRAGMENT = "qumulo.cluster.connection"
 ACTION_GROUP_FRAGMENT = "qumulo.cluster.attributes.actiongroup_qumulo"
 REQUIRED_ATTRIBUTES = ("check_mode", "diff_mode", "idempotent")
@@ -110,8 +115,12 @@ def test_connection_fragment_documents_the_connection_argument_spec():
         assert doc["type"] == option["type"], name
         assert doc.get("default") == option.get("default"), name
         assert doc.get("required", False) == option.get("required", False), name
-        assert f"E({option['fallback'][1][0]})" in description, f"{name} does not name its environment variable"
+        if name != "cluster":
+            assert f"E({option['fallback'][1][0]})" in description, f"{name} does not name its environment variable"
     assert "no credentials" in " ".join(documented["expected_cluster_uuid"]["description"])
+    # An inventory host is named only by the task, so no environment variable can point a module at another cluster.
+    assert "fallback" not in spec["cluster"]
+    assert "E(" not in " ".join(documented["cluster"]["description"])
 
 
 def test_action_group_fragment_names_the_qumulo_group():
@@ -138,9 +147,49 @@ def test_module_declares_check_diff_and_idempotent_support(name):
         assert attributes.get(key, {}).get("support") in SUPPORT_LEVELS, f"{name}: attributes.{key}.support"
 
 
+def builds_its_connection_options(name):
+    """Whether the module's main() makes its AnsibleModule with qumulo_module, which adds the connection options."""
+    calls = (node for node in ast.walk(module_source(name)) if isinstance(node, ast.Call))
+    return any(isinstance(call.func, ast.Name) and call.func.id == "qumulo_module" for call in calls)
+
+
+def routed_to_the_connection_plugin():
+    """The modules meta/runtime.yml routes to the shared connection action plugin, in the order it lists them."""
+    routing = yaml.safe_load((ROOT / "meta" / "runtime.yml").read_text(encoding="utf-8")).get("plugin_routing", {}).get("modules", {})
+    return [name for name, entry in routing.items() if (entry or {}).get("action_plugin") == CONNECTION_ACTION]
+
+
+def test_the_action_group_the_modules_with_connection_options_and_the_routing_name_the_same_modules():
+    """A module added to one of the three without the others fails here: a group module without its routing entry would
+    pass cluster to the module, and an entry that names no module routes nothing."""
+    group = action_group()
+
+    assert [name for name in MODULES if builds_its_connection_options(name)] == group
+    assert routed_to_the_connection_plugin() == group
+
+
+def test_no_module_of_the_action_group_has_an_action_plugin_of_its_own_name():
+    """An action plugin of a module's name is found by its short name ahead of another collection's module of that
+    name, which would then run under it with this collection's module_defaults; routing gives no such name."""
+    assert ACTION_PLUGINS == ["cluster_connection", "replication_restore_lock"]
+    assert not set(ACTION_PLUGINS) & set(MODULES) - {"replication_restore_lock"}
+
+
+def test_the_connection_action_plugin_only_names_the_shared_class():
+    path = ROOT / "plugins" / "action" / "cluster_connection.py"
+    statements = [node for node in ast.parse(path.read_text(encoding="utf-8")).body if not (isinstance(node, ast.ImportFrom) and node.module == "__future__")]
+
+    assert [ast.dump(node) for node in statements] == [
+        ast.dump(ast.ImportFrom(module=CONNECTION_PLUGIN, names=[ast.alias(name="QumuloAction")], level=0)),
+        ast.dump(ast.Assign(targets=[ast.Name(id="ActionModule", ctx=ast.Store())], value=ast.Name(id="QumuloAction", ctx=ast.Load()))),
+    ]
+    plugin = importlib.import_module("ansible_collections.qumulo.cluster.plugins.action.cluster_connection")
+    assert plugin.ActionModule is QumuloAction
+
+
 @pytest.mark.parametrize("name", MODULES)
 def test_module_has_a_unit_test_file_and_an_integration_target(name):
-    """A module that documents an action plugin is tested through the plugin, which does its work."""
+    """A module with an action plugin of its own name, which does its work, is tested through the plugin."""
     kind = "action" if (ROOT / "plugins" / "action" / f"{name}.py").is_file() else "modules"
     assert (ROOT / "tests" / "unit" / "plugins" / kind / f"test_{name}.py").is_file()
     if not (ROOT / "tests" / "integration").is_dir():
@@ -172,6 +221,23 @@ def password_options_without_explicit_no_log(spec, prefix=""):
 def test_password_named_options_set_no_log_explicitly(name):
     module = importlib.import_module(f"ansible_collections.qumulo.cluster.plugins.modules.{name}")
     assert password_options_without_explicit_no_log(module.ARGUMENT_SPEC) == []
+
+
+def dict_options_with_a_default(spec, prefix=""):
+    """The options with sub-options that also carry a default: Ansible fills the sub-options into that default in place,
+    so the next validation in the process starts from the first one's values."""
+    found = []
+    for option_name, option in spec.items():
+        if option.get("options") and option.get("type") == "dict" and option.get("default") is not None:
+            found.append(prefix + option_name)
+        found += dict_options_with_a_default(option.get("options") or {}, f"{prefix}{option_name}.")
+    return found
+
+
+@pytest.mark.parametrize("name", MODULES)
+def test_no_dict_option_with_sub_options_carries_a_default(name):
+    module = importlib.import_module(f"ansible_collections.qumulo.cluster.plugins.modules.{name}")
+    assert dict_options_with_a_default(module.ARGUMENT_SPEC) == []
 
 
 def runner_class(name):
@@ -323,9 +389,10 @@ def test_quirk_ids_referenced_by_tests_exist():
 
 
 def test_each_gap_lists_the_modules_that_cite_it():
+    cited = {name: cited_gaps(name) for name in MODULES}
     wrong = {}
     for gap_id, gap in register("gaps").items():
-        citing = sorted(name for name in MODULES if gap_id in cited_gaps(name))
+        citing = sorted(name for name in MODULES if gap_id in cited[name])
         if sorted(gap["modules"]) != citing:
             wrong[gap_id] = citing
     assert not wrong, f"set modules in docs/reference/gaps.yml to the modules whose notes cite each gap: {wrong}"

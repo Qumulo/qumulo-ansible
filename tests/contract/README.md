@@ -12,14 +12,17 @@ These tests compare what the collection sends with the OpenAPI document a Qumulo
 - `test_every_route_exists`: every `Route` assigned at the top level of a file in `plugins/module_utils/` is in the document, for each method it declares. Path parameters match by position, so `{id}` matches `{share_id}`.
 - `test_wire_fields_match_the_request_schema`: the fields each write sends, declared in `wire_fields.yml`, are in the request schema with a compatible type, and every field the schema requires is sent. Entries in `known_mismatches.yml` that apply to the server's release are skipped.
 - `test_known_mismatches_still_mismatch`: every entry in `known_mismatches.yml` still describes the document. When one fails, the document has been fixed: review the workaround, then remove the entry.
+- `test_error_answers.py`, marker `error_answers`: how a live cluster answers what does not exist. A made-up route (with and without a session), a path outside the API, two routes the build lacks (the share route and the node-state route one API version up) and a missing file, share, export, tenant and role must each answer 404 with a JSON body that names an `error_class`. The node state must answer a JSON object, and the metrics route, asked for as text, its text. The client takes a 404 without an error class, and a 2xx answer that is not JSON, for something in front of the cluster, a cluster that is not ready (`docs/explanation/authentication.md`), so these tests check that Core answers so on each build. They send through `UrlsTransport` and read the answers raw, because `QumuloClient.request()` would turn a 404 without an error class into `QumuloNotReady`. A failure names the request, `GET <path>` and for a 404 probe its label, with the status and content type, never the body. Unlike the checks above, they need no OpenAPI document, so they run on the container image too.
 
-The other tests need no cluster. They check that every POST, PUT and PATCH route has an entry in `wire_fields.yml`, that both YAML files are well formed, and that the checks in `openapi_checks.py` behave as intended on small inline documents. `test_document_source.py` checks where the document comes from, and runs the tests above against a document it builds from the routes, `wire_fields.yml` and the ledger. CI's `tools` job runs these on every pull request.
+The other tests need no cluster. They check that every POST, PUT and PATCH route has an entry in `wire_fields.yml`, that both YAML files are well formed, and that the checks in `openapi_checks.py` behave as intended on small inline documents. `test_document_source.py` checks where the document comes from, and runs the three document checks above against a document it builds from the routes, `wire_fields.yml` and the ledger. CI's `tools` job runs these on every pull request.
 
 ## Running them
 
 ```sh
 task contract
 ```
+
+`task contract` runs the error-answers check with the others; `task contract -- -m error_answers` runs it alone, and `-m "not error_answers"` leaves it out, as the lanes' blocking step does. The lanes run it as an advisory step of its own. It skips without a cluster and with `--spec-file`, since it needs a live cluster.
 
 The document comes from the first of:
 

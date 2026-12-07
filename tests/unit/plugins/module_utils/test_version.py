@@ -98,6 +98,24 @@ def test_version_decides_gates_without_probe(fake_api):
     assert version.supports(connect(), "portal.suspending") is True
 
 
+@pytest.mark.parametrize(("revision", "supported"), [("7.10.0.3", False), ("7.10.3", True), ("7.10.3A", True), ("7.11.0", True)])
+def test_portal_drain_is_decided_by_the_release_alone(fake_api, revision, supported):
+    """7.10.0.3 refuses making a portal read-only, which a drain is; no /openapi.json is read."""
+    fake = fake_api(version=revision)
+
+    assert version.supports(connect(), "portal.drain") is supported
+    assert [e.path for e in fake.log] == ["/v1/version"]
+
+
+@pytest.mark.parametrize(("revision", "supported"), [("7.10.0.3", False), ("7.10.3", True), ("7.10.3A", True), ("7.11.0", True)])
+def test_portal_disconnected_is_decided_by_the_release_alone(fake_api, revision, supported):
+    """7.10.0.3 has no DISCONNECTED portal status; no /openapi.json is read."""
+    fake = fake_api(version=revision)
+
+    assert version.supports(connect(), "portal.disconnected") is supported
+    assert [e.path for e in fake.log] == ["/v1/version"]
+
+
 def test_capabilities_cached_per_build_id(fake_api, cache_home):
     fake_api(version="7.11.0").expect("GET", "/openapi.json", response=openapi("require_tls"))
     first = connect()
@@ -106,7 +124,7 @@ def test_capabilities_cached_per_build_id(fake_api, cache_home):
     assert version.supports(connect(), "nfs_export.require_tls") is True  # a later module run reads the file
 
     cached = json.loads((cache_home / "qumulo.cluster" / "capabilities" / "build-7.11.0.json").read_text())
-    assert cached == {"nfs_export.require_tls": True}
+    assert cached == {"nfs_export.require_tls": True, "authoritative_dns.record_ttl_seconds": False}
 
     fake_api(version="7.11.0", build_id="build-7.11.0-hotfix").expect("GET", "/openapi.json", response=openapi())
     assert version.supports(connect(), "nfs_export.require_tls") is False
@@ -125,6 +143,29 @@ def test_require_says_the_api_lacks_the_option_when_a_new_enough_cluster_fails_t
 
     with pytest.raises(QumuloError, match=r"^this cluster's API lacks restrictions\[\]\.require_tls; qumulo\.example\.com runs 7\.11\.0$"):
         version.require(connect(), "nfs_export.require_tls", "restrictions[].require_tls")
+
+
+def authoritative_dns_openapi(*fields):
+    """The part of /openapi.json the record_ttl_seconds probe reads: the authoritative DNS settings PATCH."""
+    body = {"type": "object", "properties": {name: {"type": "number"} for name in fields}}
+    return {"paths": {"/v1/authoritative-dns/settings": {"patch": {"requestBody": {"content": {"application/json": {"schema": body}}}}}}}
+
+
+@pytest.mark.parametrize(
+    ("revision", "fields", "supported"),
+    [("7.10.0.3", ("enabled", "fqdn", "host_restrictions"), False), ("7.10.3", ("enabled", "fqdn", "host_restrictions", "record_ttl_seconds"), True)],
+)
+def test_record_ttl_is_probed_in_the_authoritative_dns_patch(fake_api, revision, fields, supported):
+    fake_api(version=revision).expect("GET", "/openapi.json", response=authoritative_dns_openapi(*fields))
+
+    assert version.supports(connect(), "authoritative_dns.record_ttl_seconds") is supported
+
+
+def test_record_ttl_without_an_openapi_document_requires_7_10_3(fake_api):
+    fake_api(version="7.10.0.3").expect("GET", "/openapi.json", status=404, response={"error_class": "http_not_found_error", "description": "not found"})
+
+    with pytest.raises(QumuloError, match=r"^record_ttl_seconds requires Qumulo Core 7\.10\.3 or later; qumulo\.example\.com runs 7\.10\.0\.3$"):
+        version.require(connect(), "authoritative_dns.record_ttl_seconds", "record_ttl_seconds")
 
 
 @pytest.mark.parametrize("keyword", ["allOf", "oneOf", "anyOf"])
@@ -159,7 +200,7 @@ def test_cache_file_without_the_gate_is_probed_again_once(fake_api, cache_home):
 
     assert version.supports(connect(), "nfs_export.require_tls") is True
     assert version.supports(connect(), "nfs_export.require_tls") is True  # read from the rewritten file
-    assert json.loads((cache / "build-7.11.0.json").read_text()) == {"nfs_export.require_tls": True}
+    assert json.loads((cache / "build-7.11.0.json").read_text()) == {"nfs_export.require_tls": True, "authoritative_dns.record_ttl_seconds": False}
 
 
 def test_unwritable_cache_directory_still_answers(fake_api, monkeypatch, tmp_path):
@@ -219,8 +260,10 @@ def test_require_without_an_openapi_document_names_the_minimum_version(fake_api)
     [
         (403, {"error_class": "http_forbidden_error", "description": "no"}),
         (500, {"error_class": "http_internal_server_error_error", "description": "out of memory"}),
+        # Issue #623: not Qumulo Core's 404, so not a build without the document; nothing is cached for the build.
+        (404, b"<html><body>404 Not Found</body></html>"),
     ],
-    ids=["forbidden", "server_fault"],
+    ids=["forbidden", "server_fault", "a gateway's 404"],
 )
 def test_other_failure_to_read_the_openapi_document_fails(fake_api, cache_home, status, body):
     fake_api(version="7.11.0").expect("GET", "/openapi.json", status=status, response=body)

@@ -184,6 +184,7 @@ def test_a_read_back_principal_no_identity_answers_to_fails_naming_it(fake_api, 
 
     assert result["failed"] is True
     assert "CORP\\gone" in result["msg"]
+    assert (result["status"], result["error_class"]) == (404, "api_identity_name_not_found_error")
     assert writes(fake) == []
 
 
@@ -244,6 +245,18 @@ def test_state_absent_on_a_missing_bucket_is_unchanged(fake_api, run_module):
 
     assert result["changed"] is False
     assert writes(fake) == []
+
+
+def test_state_absent_on_a_bucket_another_client_deleted_since_the_read_names_the_bucket(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_policy(fake, STORED)
+    fake.expect("PUT", POLICY, body={}, status=404, response={"error_class": "http_not_found_error", "description": "NoSuchBucket"})
+    fake.expect("GET", BUCKETS, response={"buckets": []})
+
+    result = run(run_module, state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (False, ["another client deleted S3 bucket 'photos' after this task read it"])
 
 
 # QUIRK-051: the policy of a missing bucket is answered with the error class of a missing route, so the bucket is listed first.

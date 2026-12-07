@@ -22,7 +22,7 @@ capture_sources: >-
 # Every directory Ansible reads host_vars/ beside: each directory source, and each file source's directory.
 capture_source_dirs: >-
   {{ ((ansible_inventory_sources | select('directory') | list)
-      + (ansible_inventory_sources | select('file') | map('dirname') | list)) | unique }}
+      + (ansible_inventory_sources | select('file') | map('dirname') | list)) | unique(case_sensitive=true) }}
 # <dir>/host_vars/<host>.yml, .yaml, .json and the bare name, a file or a directory, for each such directory.
 capture_host_vars_paths: >-
   {{ capture_source_dirs | product(['.yml', '.yaml', '.json', ''])
@@ -31,9 +31,52 @@ capture_host_vars_paths: >-
 capture_inventory_clusters: >-
   {%- set found = namespace(clusters={}) -%}
   {%- for host in groups['qumulo_clusters'] | default([]) -%}
-    {%- set uuid = hostvars[host].qumulo_cluster_uuid | default('') | string | lower -%}
+    {%- set uuid = hostvars[host].qumulo_cluster_uuid | default('', true) | string | lower -%}
     {%- if uuid -%}
       {%- set found.clusters = found.clusters | combine({uuid: host}) -%}
     {%- endif -%}
   {%- endfor -%}
   {{ found.clusters }}
+# The variables of capture_written, the variables the host_vars file holds, that the inventory or -e sets to null, since
+# hostvars holds both. A null defines nothing, so the file holds a value for it, which outranks the null, and the header
+# and the run name them, since a check run of the baseline shows nothing for a value the cluster already holds. Once the
+# file exists, its value outranks the null in hostvars too, so a run that writes it again passes the names it read from
+# the file's header as capture_over_null_before.
+capture_over_null: >-
+  {%- set found = namespace(names=[]) -%}
+  {%- for name in capture_written | sort
+        if name in capture_over_null_before | default([])
+           or (name in hostvars[inventory_hostname] and hostvars[inventory_hostname][name] is none) -%}
+    {%- set found.names = found.names + [name] -%}
+  {%- endfor -%}
+  {{ found.names }}
+capture_over_null_named: >-
+  {{ capture_over_null | join(', ') if capture_over_null | length < 2
+     else capture_over_null[:-1] | join(', ') ~ ' and ' ~ capture_over_null[-1] }}
+# The header's last line, and the run's line, for a file that holds a variable over the inventory's null.
+capture_over_null_header: >-
+  The inventory or -e sets {{ capture_over_null_named }} to null, which reads as unset; this file's value outranks the
+  null, so the baseline applies it from now on. Delete a variable here to leave it unset.
+capture_over_null_said: >-
+  {{ inventory_hostname }}: the inventory or -e sets {{ capture_over_null_named }} to null, which reads as unset, and
+  {{ capture_written_file }} {{ 'would hold' if ansible_check_mode else 'holds' }} a value that outranks the null, so the
+  baseline applies it from now on. Delete a variable from {{ capture_written_file }} to leave it unset.
+# What the run says of the notes that end the file, capture_notes, which only the file's comments would show otherwise:
+# each in full when there are a few, as a capture and a clone of a cluster most often give, and else how many there
+# are, since a source with many replication relationships or S3 access keys has a note for each. A check run writes no
+# file, so it says what the file would leave out.
+capture_notes_said: >-
+  {{ [inventory_hostname ~ ': ' ~ capture_written_file ~ capture_notes_verbs[0] ~ ' what follows, which its comments'
+      ~ capture_notes_verbs[1] ~ ':']
+     + capture_notes | map(attribute='what') | zip(capture_notes | map(attribute='why')) | map('join', ': ') | list
+     if capture_notes | length <= 5 else
+     inventory_hostname ~ ': ' ~ capture_written_file ~ capture_notes_verbs[0] ~ ' ' ~ capture_notes | length
+     ~ ' things read from the cluster; its comments' ~ capture_notes_verbs[1]
+     ~ ' each and why, under "Read from the cluster but left out"' }}
+capture_notes_verbs: "{{ [' would leave out', ' would end with'] if ansible_check_mode else [' leaves out', ' end with'] }}"
+# How the refusal of a shared entry's tenant that the captured tenants lack ends, and the remedy the playbooks give it.
+capture_unknown_tenant: "'s tenants do not include$"
+capture_unknown_tenant_said: >-
+  A capture names in a shared entry only the tenants it captures, so a tenant that its tenants do not include is a
+  defect: open an issue on Qumulo/qumulo-ansible with the refusal that names it, replacing any host, tenant or share
+  name you would not publish.

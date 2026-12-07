@@ -10,15 +10,14 @@
 - name: Bring each cluster to its baseline
   hosts: qumulo_clusters
   gather_facts: false
-  module_defaults:
-    group/qumulo.cluster.qumulo:
-      api_host: "{{ qumulo_api_host }}"
-      api_port: "{{ qumulo_api_port | default(8000) }}"
-      api_username: "{{ qumulo_api_username | default('admin') }}"
-      api_password: "{{ qumulo_api_password | default('') }}"
-      api_token: "{{ qumulo_api_token | default('') }}"
-      validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
-      expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
+  pre_tasks:
+    # The action plugin fills each module's connection from this host's qumulo_* variables, and refuses the
+    # role's tasks on a host without an address. This check refuses such a host once, before any task runs.
+    - name: Refuse a host without qumulo_api_host, before any task connects to it
+      ansible.builtin.assert:
+        that: qumulo_api_host | default('', true) | length > 0
+        fail_msg: "{{ inventory_hostname }} has no qumulo_api_host: set it to the address of the cluster's REST API"
+        quiet: true
+      tags: [always]
   roles:
     - role: qumulo.cluster.cluster_baseline

@@ -10,38 +10,61 @@ argument_specs:
         role replays the inventory, never the state of the edge it destroys.
       - Whatever O(edge_rebuild_phase) is, the role first checks the inventory against the argument specification of
         the cluster_baseline role, which refuses a key that a variable's options do not list, such as a misspelt one,
-        with C(Validation of arguments failed:). That check comes before any contact with an edge, so a rebuild in one
-        run is refused before it drains anything.
-      - With O(edge_rebuild_phase=predestroy), on the old edge, it checks the UUID with M(qumulo.cluster.cluster_guard);
-        writes the info modules' facts to C(captured-<UTC>.yml); fails with M(qumulo.cluster.edge_rebuild_preflight)
-        when the edge holds state the inventory does not declare, declares absent, or the replay cannot create again,
-        data outside the portal's spoke roots among it, reading each replication peer's record of the relationships the
-        inventory declares with the edge as their source or target, through the peer's inventory host; drains every
-        portal the edge holds with the portal_pair role, through the inventory host in C(qumulo_hubs) whose
-        C(qumulo_cluster_uuid) is its hub's, declared or not, and deletes it on both sides; leaves the domain; removes
-        the Nexus registration and, with C(qumulo_nexus_api_token), retires the UUID in Nexus; and writes
-        C(predestroy-<UTC>.yml), which records what was drained and deleted and says the edge is safe to destroy. A
-        check run writes no record.
+        or a value it cannot convert to the option's type or outside a key's choices, with C(Validation of arguments failed:). That check
+        comes before any contact with an edge, so a rebuild in one run is refused before it drains anything.
+      - With O(edge_rebuild_phase=predestroy), on the old edge, it first runs the opening checks of the cluster_baseline
+        role, the step 2 checks that read only the inventory, which take the connecting user to be C(admin) with a
+        password and no token, as the replay's baseline connects, while predestroy still connects to the old edge as the
+        inventory says, and refuses an inventory they refuse before it reads the edge, drains anything or writes a file;
+        then, when the inventory declares C(qumulo_portal.type) as V(paused) or V(suspended), it reads the declared
+        hub's release and refuses a hub below Qumulo Core 7.11.0 with the portal_pair role's own message; then it checks
+        the UUID with M(qumulo.cluster.cluster_guard); writes the info modules' facts to C(captured-<UTC>.yml); fails
+        with M(qumulo.cluster.edge_rebuild_preflight) when the edge holds state the inventory does not declare, declares
+        absent, or the replay cannot create again, data outside the portal's spoke roots among it, reading each
+        replication peer's record of the relationships the inventory declares with the edge as their source or target,
+        through the peer's inventory host; drains every portal the edge holds with the portal_pair role, through the
+        inventory host in C(qumulo_hubs) whose C(qumulo_cluster_uuid) is its hub's, declared or not, and deletes it on
+        both sides (a paused or suspended portal needs no drain of its own once the change settled, since it drained the
+        edge before it settled, and one still PAUSING or SUSPENDING is waited for until it settles; the spoke and the
+        hub modules wait up to 60 seconds before deleting one that reads DISCONNECTED, and the hub's record that reads
+        DELETING after the spoke delete up to O(edge_rebuild_drain_timeout); a change that has read
+        DISCONNECTED, and not ACTIVE since, for 60 seconds is pending and has not finished draining the edge, so the
+        phase stops, or with O(edge_rebuild_allow_data_loss) forces the delete on both sides (the record says if the
+        hub's is left) without a drain and records it as not drained and forced; a pause that finished and whose edge
+        was lost afterwards is taken as drained, so a run that gives O(edge_rebuild_allow_data_loss) records it drained
+        and forced, and one without it stops before any delete); leaves the domain; removes the Nexus
+        registration and, with C(qumulo_nexus_api_token), retires the UUID in Nexus; and writes C(predestroy-<UTC>.yml),
+        which records what was drained and deleted and says the edge is safe to destroy. A check run writes no record.
       - With O(edge_rebuild_phase=replay), on the new edge, it connects as C(admin) with O(edge_rebuild_admin_password);
         checks that the edge is UNCONFIGURED, or newly formed and empty, with M(qumulo.cluster.cluster_guard) in mode
-        C(rebuilt), and that it is not the cluster C(qumulo_cluster_uuid) names; deletes the hub's record of the old
-        UUID; forms the edge with M(qumulo.cluster.unprotected_edge_create) when it is UNCONFIGURED; switches
+        C(rebuilt), and that it is not the cluster C(qumulo_cluster_uuid) names; refuses a declared V(paused) or V(suspended)
+        C(qumulo_portal.type) on a hub below Qumulo Core 7.11.0, as the predestroy phase does; deletes the hub's record
+        of the old UUID; forms the edge with M(qumulo.cluster.unprotected_edge_create) when it is UNCONFIGURED; switches
         C(qumulo_cluster_uuid) to the new UUID and adds the old one to C(qumulo_previous_cluster_uuids); retires the old
         UUID in Nexus with C(qumulo_nexus_api_token); runs the cluster_baseline role, which pairs the edge with its hub
-        again and holds each replication relationship whose replica may be the only copy of the edge's data; and writes
+        again and sets the declared C(qumulo_portal.type), so an edge declared V(paused) or V(suspended) comes back in
+        that type, and holds each replication relationship whose replica may be the only copy of the edge's data; and writes
         C(rebuild-<UTC>.yml) with the C(host_vars) patch and what is left to hands, each relationship into the edge
         waiting for the second pass, each lock key the old edge held (or that its key store could not be read) and each
-        snapshot policy applied without its lock key among it. It refuses C(qumulo_replication_release) and C(qumulo_replication_restore)
-        first.
+        snapshot policy applied without its lock key, and for an edge declared V(paused) or V(suspended) the entries
+        under its spoke roots that the replay's baseline did not apply, among it. It refuses
+        C(qumulo_replication_release) and C(qumulo_replication_restore) first, from any source; the edge_cache_resize
+        role makes the same refusal on its rebuild route, before the rebuild starts, when the run allows a rebuild.
       - With O(edge_rebuild_phase=all), it runs predestroy, then O(edge_rebuild_reinstall_tasks), then replay, and
         checks what the replay needs from the inventory before the predestroy changes anything.
       - The replay needs C(-e qumulo_rebuild=true), O(edge_rebuild_eula_accepted), the C(admin) password, the old edge's
-        C(qumulo_cluster_uuid), C(qumulo_cluster_name),
-        both keys of C(qumulo_factory_defaults), a C(qumulo_portal.hub) in the C(qumulo_hubs) group with
-        C(qumulo_cluster_uuid), C(qumulo_portal_hosts) on the edge and on the hub, no quota or snapshot policy under a
-        spoke root, no path with both a mode in C(qumulo_directories) and an ACL in C(qumulo_file_acls)
-        (G-FS-ACL-MODE), and with C(qumulo_ad) a record that the old edge left the domain with credentials, or
-        O(edge_rebuild_old_edge_destroyed). An edge formed by hand needs C(qumulo_new_cluster_uuid), its new UUID.
+        C(qumulo_cluster_uuid), C(qumulo_cluster_name), both keys of C(qumulo_factory_defaults), a
+        C(qumulo_portal.hub) in the C(qumulo_hubs) group with C(qumulo_cluster_uuid), C(qumulo_portal_hosts) on the edge
+        and on the hub, an inventory that the opening checks of the cluster_baseline role pass, which predestroy checks
+        too (no C(qumulo_ad.domain), C(qumulo_ssl.certificate) or C(qumulo_ssl.private_key) set to null, no area that
+        Terraform owns, no quota, snapshot policy or S3 bucket under a spoke root, no path with both
+        a mode in C(qumulo_directories) and an ACL in C(qumulo_file_acls) (G-FS-ACL-MODE), no null
+        C(host_restrictions), C(read_only), C(require_privileged_port) or C(address_ranges) in an export's or a share's
+        nested entries, no keytab to install beside
+        C(qumulo_ad), no local user or group with a null or empty C(name), no built-in local user or group declared
+        absent, and no two local users or groups whose names match in any letter case), and with C(qumulo_ad) a record
+        that the old edge left the domain with credentials, or O(edge_rebuild_old_edge_destroyed). An edge formed by hand
+        needs C(qumulo_new_cluster_uuid), its new UUID.
       - A rebuilt edge forms unlicensed with the smaller of its platform's capacity and 1 TB (G-EDGE-FLOOR), and
         provisioning never shrinks (G-CLAMP-SHRINK). The role refuses a declared C(qumulo_capacity.clamp) more than its rounding tolerance below
         min(1 TB, O(edge_cache_resize_floor_bytes)), whatever C(qumulo_capacity.license) says, and
@@ -58,10 +81,34 @@ argument_specs:
         V(-e qumulo_allow_deferred_policy_lock_keys=true) is given; a value in the inventory has no effect.
         With it, the replay applies those policies without their keys and hands them off; register the keys, then run
         the baseline again.
+      - "The consents O(edge_rebuild_allow_data_loss), O(edge_rebuild_ignore_drift), O(edge_rebuild_acknowledge),
+        O(edge_rebuild_old_edge_destroyed), C(qumulo_allow_deferred_policy_lock_keys) and
+        C(qumulo_allow_management_disruption), and the declaration
+        C(qumulo_rebuild), belong to the run that needs them. The role sets them in its own C(vars/main.yml), so a
+        value in C(group_vars), C(host_vars), a play's C(vars) or C(vars_files) is ignored. At its start, before
+        it changes anything, the role refuses a run whose inventory gives one a value, naming each variable and the
+        C(-e) that gives it, whatever the run gives: an inventory value is refused even when C(-e) gives the same name.
+        A value that lifts nothing passes, as C(docs/reference/variables.md) lists. Give each with C(-e) for the run
+        that needs it. The same check refuses a true
+        C(portal_pair_allow_data_loss) given with C(-e) or in the inventory, which a rebuild never takes, and a
+        any C(portal_pair_state) given with C(-e), V(absent) included, which would outrank the V(absent)
+        that the drain passes the portal_pair role and the V(present) that step 16 of the replay passes it; an
+        inventory value or a C(set_fact) reaches neither step, and passes. The check
+        runs when the role starts, and the edge_cache_resize role runs it at its own start when the run gives
+        C(edge_cache_resize_allow_rebuild), whatever route it then takes. A refusal of the preflight that names its option
+        C(ignore_drift) or C(acknowledge) ends with a sentence that names the C(-e) the role takes it as."
       - Under C(--check), predestroy predicts its changes, drains nothing and writes no record, a rebuild in one run stops
         before the reinstall, and a replay onto an UNCONFIGURED node stops after predicting the formation.
-      - Connects through the play's C(module_defaults) for C(group/qumulo.cluster.qumulo), as
-        C(playbooks/edge_predestroy.yml) and C(playbooks/edge_rebuild.yml) set them.
+      - Takes the play host's connection from its C(qumulo_*) variables, as any task that names no C(cluster) does. On a
+        play host with none of them, its tasks fail instead of taking the C(QUMULO_*) environment variables. The tasks
+        that read or write a portal's hub, or read a replication peer, name that host in C(cluster) and connect with its
+        C(qumulo_*) variables, and a play's C(module_defaults) for C(group/qumulo.cluster.qumulo) that sets connection
+        options other than C(request_timeout) and C(retry_timeout) is refused at the first such task. See
+        C(docs/reference/variables.md).
+      - The replay's rescue read of whether the edge formed takes the port, certificate setting and CA path from the
+        host's variables and the controller's C(QUMULO_*) variables only. One given through a play's C(module_defaults)
+        or an C(environment) keyword reaches the formation but not that read, which can then report that an edge that
+        formed did not, leaving its new UUID out of the report.
     author: Qumulo, Inc. (@Qumulo)
     options:
       edge_rebuild_phase:
@@ -78,16 +125,28 @@ argument_specs:
       edge_rebuild_allow_data_loss:
         description:
           - When the drain fails, force the deletion of the portal on both sides, losing the edge's writes that the hub has
-            not received; and delete without a drain a portal whose hub no inventory host names. In the replay, delete the
-            hub's DISCONNECTED record of an old edge no predestroy record shows drained.
+            not received, though a paused or suspended portal loses none, since the pause or the suspension drained the
+            edge; and delete without a drain a portal whose hub no inventory host names. In the replay, delete the
+            hub's DISCONNECTED record of an old edge no predestroy record shows drained, or, on a hub below Qumulo Core
+            7.10.3, where the collection takes DEGRADED as an edge the hub cannot reach, its DEGRADED record. An ACCEPTED
+            record that is paused or suspended needs no consent, since the pause or the suspension drained the old edge
+            into the hub. Qumulo Core 7.10.0.3 has no DISCONNECTED status, and its DEGRADED is also the status of an
+            old edge that is up and in trouble, as the refusal says.
+            The collection drains a portal only on a hub that runs Qumulo Core 7.10.3 or later, so on a hub below it the
+            phase stops before it deletes an accepted read-write portal, unless this is set, which deletes the portal
+            without the drain and records it as not drained and forced. Upgrading the hub and the edge to 7.10.3 or later
+            drains the portal instead.
+          - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
+            C(vars_files) is ignored, and the role refuses, at its start, a run whose inventory gives it. Give it with
+            C(-e edge_rebuild_allow_data_loss=true) for the run that needs it."
         type: bool
         default: false
       edge_rebuild_ad_leave:
         description:
-          - Leave the domain in predestroy. Only with C(qumulo_ad.join_user) and C(qumulo_ad.join_password) does the leave
-            delete the computer account, and only then does the record say the old edge left, which a replay with
-            C(qumulo_ad) needs.
-          - Defaults to whether C(qumulo_ad) is set.
+          - Leave the domain in predestroy. Only with C(qumulo_ad.join_user) and C(qumulo_ad.join_password), neither
+            empty nor null, does the leave delete the computer account, and only then does the record say the old edge
+            left, which a replay with C(qumulo_ad) needs.
+          - Defaults to whether C(qumulo_ad) is set and not null.
         type: bool
       edge_rebuild_nexus_deregister:
         description: Remove the edge's Nexus registration in predestroy, and with C(qumulo_nexus_api_token) retire its UUID.
@@ -97,13 +156,23 @@ argument_specs:
         description: Seconds to wait for the drain, and for each portal record to go.
         type: int
         default: 3600
+      edge_rebuild_pass_network_delay:
+        description:
+          - Seconds between the replay's reads of the new edge's network status while it waits for a frontend device to
+            show the HOST network that the tenant 1 pass wrote.
+          - At least 1. A smaller value is refused before the drain in a rebuild in one run, and before the formation in
+            a replay.
+        type: int
+        default: 5
       edge_rebuild_eula_accepted:
         description: Accept Qumulo's end user license agreement, which forming the edge needs. Required for the replay.
         type: bool
       edge_rebuild_admin_password:
         description:
           - The password of the new edge's C(admin) user, which the replay forms the edge with and connects as, until the
-            baseline changes it. Defaults to C(qumulo_api_password).
+            baseline changes it. Defaults to C(qumulo_api_password) while it is unset or null. An empty one is refused,
+            so leave it unset to use C(qumulo_api_password). The replay never takes it from C(QUMULO_API_PASSWORD), and
+            refuses a host that sets neither variable.
           - The replay never connects with C(qumulo_api_token) or another C(qumulo_api_username), which belong to the old
             edge.
         type: str
@@ -115,11 +184,17 @@ argument_specs:
         type: path
       edge_rebuild_ignore_drift:
         description:
-          - Rebuild although the edge holds tenants, tenant networks, shares, exports, quotas, policies, users, groups or
-            portal roots the inventory does not declare, or declares absent. They are lost. It also accepts a tenant 1
-            that the rebuilt edge gains, when the old edge lacks one, and a network the old edge holds in no tenant that
-            the rebuilt edge puts in tenant 1. It does not waive an inventory the replay would
-            refuse. State the replay cannot create again still needs O(edge_rebuild_acknowledge).
+          - Rebuild although the edge holds tenants, tenant networks, unbound networks, shares, exports, quotas,
+            policies, users, groups or portal roots the inventory does not declare, or declares absent. They are lost. A
+            network the old edge holds in no tenant is one of them when the inventory lists networks but not its id. A
+            portal that holds a declared spoke root and has a type that is neither V(read_write) nor the declared
+            C(qumulo_portal.type) is waived the same way. It also accepts a tenant 1 that the rebuilt edge gains, when the old edge lacks one,
+            and a network the old edge holds in no tenant that the rebuilt edge puts in tenant 1. It does not waive an
+            inventory the replay would refuse. State the replay cannot create again still needs
+            O(edge_rebuild_acknowledge).
+          - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
+            C(vars_files) is ignored, and the role refuses, at its start, a run whose inventory gives it. Give it with
+            C(-e edge_rebuild_ignore_drift=true) for the run that needs it."
         type: bool
         default: false
       edge_rebuild_acknowledge:
@@ -129,6 +204,9 @@ argument_specs:
             V(local_data), data outside the portal's spoke roots, which no drain moves to the hub, and the target
             directories of declared relationships the replay cannot rebuild from their sources. The report lists what
             each needs by hand.
+          - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
+            C(vars_files) is ignored, and the role refuses, at its start, a run whose inventory gives it. Give it with
+            C(-e) for the run that needs it, the areas separated by commas, as C(-e edge_rebuild_acknowledge=local_data,kmip)."
         type: list
         elements: str
         default: []
@@ -136,6 +214,9 @@ argument_specs:
         description:
           - Declares that the old edge is gone, for a replay with C(qumulo_ad) that finds no predestroy record of a domain
             leave. A join under the old name resets the computer account a live old edge still uses.
+          - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
+            C(vars_files) is ignored, and the role refuses, at its start, a run whose inventory gives it. Give it with
+            C(-e edge_rebuild_old_edge_destroyed=true) for the run that needs it."
         type: bool
         default: false
       edge_cache_resize_floor_bytes:
@@ -149,8 +230,10 @@ argument_specs:
         description:
           - With V(false), the replay connects to the new edge without verifying the factory certificate it serves, which
             nothing can verify (G-FACTORY-TLS), until the baseline installs C(qumulo_ssl) and verifies the edge from then on
-            with C(qumulo_ssl.ca_path_after), which it then needs. It applies to the new edge only; the hub stays
-            verified, and the certificate step turns verification back on. It is a variable of the edge host, as
+            with C(qumulo_ssl.ca_path_after), which it then needs; the certificate step turns verification back on. It
+            applies to the new edge only, and the hub stays verified, as a run that exports a non-empty
+            C(QUMULO_VALIDATE_CERTS) while the hub sets no C(qumulo_validate_certs) is refused at the hub's first task,
+            since an inventory with a hub holds two clusters. It is a variable of the edge host, as
             C(host_vars) set it.
         type: bool
         default: true

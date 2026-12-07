@@ -319,3 +319,34 @@ def test_a_negative_age_fails_before_any_request(fake_api, run_module):
     assert result["failed"] is True
     assert "max_age_days" in result["msg"]
     assert fake.log == []
+
+
+DENIED = {"error_class": "permission_denied_error", "description": "denied"}
+
+
+def test_a_lost_rotation_whose_read_back_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    expect_reads(fake, LOCAL, TEN_DAYS_AGO)
+    fake.expect("POST", ROTATE, raises=URLError(ConnectionResetError(104, "Connection reset by peer")))
+    fake.expect("GET", KEY_STORE, status=403, response=DENIED)
+
+    result = run_module(encryption_key_rotation, {**CONNECTION, "max_age_days": 7})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading back failed: GET" in result["msg"]
+    assert [e.method for e in writes(fake)] == ["POST"]
+
+
+def test_an_answered_rotation_whose_read_back_is_refused_fails_as_a_change_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    expect_reads(fake, LOCAL, TEN_DAYS_AGO)
+    fake.expect("POST", ROTATE, body={})
+    fake.expect("GET", KEY_STORE, status=403, response=DENIED)
+
+    result = run_module(encryption_key_rotation, {**CONNECTION, "max_age_days": 7})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "maybe_applied" not in result
+    assert "this task had already rotated the key" in result["msg"]

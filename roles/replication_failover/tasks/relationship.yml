@@ -38,7 +38,8 @@
              'steps': (replication_failover_results | selectattr('name', 'equalto', replication_failover_item.name)
                        | map(attribute='steps') | first | default([])) + replication_failover_steps_run,
              'plan': replication_failover_first.steps | map(attribute='text') | list,
-             'notes': (replication_failover_first.notes | default([]) + replication_failover_notes + replication_failover_answer.notes) | unique}] }}
+             'notes': (replication_failover_first.notes | default([]) + replication_failover_notes + replication_failover_answer.notes)
+                      | unique(case_sensitive=true)}] }}
     replication_failover_waiting: >-
       {{ replication_failover_waiting + ([{'name': replication_failover_item.name, 'target': replication_failover_item.entry.target,
          'relationship_id': replication_failover_answer.relationship_id}]

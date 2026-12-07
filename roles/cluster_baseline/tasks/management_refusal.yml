@@ -1,0 +1,27 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The rescue of a step whose module refuses a change that would cut the run off unless the task sets
+# allow_management_disruption, which the role sets from the run's flag. The module's text names its own option, which a
+# baseline operator never sets, so the role names the run's: the step's own wording where it has one, given in
+# cluster_baseline_refusal_ways as [the module's words, the role's], then cluster_baseline_flag_way. Any other failure
+# is passed on as it is. Each failed item of a loop gives its message, and the messages, which end without a period,
+# are joined as sentences. A loop with no_log keeps its items' messages, and this shows them on purpose: AnsibleModule
+# scrubs the values of no_log options, a password among them, from a module's message.
+- name: Fail as the step did, naming the run's flag where the module named its own option
+  ansible.builtin.fail:
+    msg: >-
+      {%- set failed = ansible_failed_result.results | default([]) | selectattr('failed', 'defined') | selectattr('failed')
+                       | selectattr('msg', 'defined') | map(attribute='msg') | list -%}
+      {%- set found = namespace(lines=[], text='') -%}
+      {%- for text in failed or [ansible_failed_result.msg | default('the step failed')] -%}
+        {%- set found.text = text -%}
+        {%- for module_way, role_way in cluster_baseline_refusal_ways
+                                        + [['set allow_management_disruption: true', cluster_baseline_flag_way]] -%}
+          {%- set found.text = found.text | replace('which would cut this play off from the cluster; ' ~ module_way,
+                                                    'which would cut this play off from the cluster; ' ~ role_way) -%}
+        {%- endfor -%}
+        {%- set found.lines = found.lines + [found.text] -%}
+      {%- endfor -%}
+      {{ found.lines | map('regex_replace', '[.]$', '') | join('. ')
+         if found.lines | length > 1 else found.lines | first }}

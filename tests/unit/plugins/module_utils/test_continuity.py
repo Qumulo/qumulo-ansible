@@ -11,11 +11,12 @@ host_routable_ip_addresses beside the declared HOST network's entry, which is as
 
 from __future__ import annotations
 
+import errno
 import socket
 
 import pytest
 from ansible_collections.qumulo.cluster.plugins.module_utils import continuity, network
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError, QumuloNotReady
 from ansible_collections.qumulo.cluster.plugins.module_utils.continuity import (
     NO_ADDRESS,
     NO_NETWORK,
@@ -388,8 +389,9 @@ def test_message_1_a_host_managed_cluster_with_no_frontend_network(in_role, text
 
 MESSAGE_2 = "This run removes network 1 (Default), which carries this play's connection. "
 ROLE_2 = (
-    "List it under the networks of a tenant in qumulo_tenants that is not state: absent, or set "
-    "qumulo_allow_management_disruption: true and qumulo_api_host_after to the address the play uses after the run."
+    "List it under the networks of a tenant in qumulo_tenants that is not state: absent, or pass "
+    "-e qumulo_allow_management_disruption=true on a run limited to this cluster and set qumulo_api_host_after to the "
+    "address the play uses after the run."
 )
 WITHOUT_1 = document(static(2, "finance", ["198.51.100.11-14"]), static(3, "eng", ["2001:db8::11-14"]))
 
@@ -705,5 +707,31 @@ def test_a_name_that_does_not_resolve_gives_no_address(monkeypatch):
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
 
     monkeypatch.setattr(continuity.socket, "getaddrinfo", unresolved)
+
+    assert continuity.api_host_addresses("nowhere.example.com") == []
+
+
+def test_a_resolver_that_fails_for_now_is_not_ready_rather_than_giving_no_address(monkeypatch):
+    """Review round 1 of PR 701 (hunt F8): EAI_AGAIN is the controller's resolver failing for now, which the client takes
+    as not ready, so a run that would pass on a retry is not refused as one whose name resolves to no address."""
+
+    def failing(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+
+    monkeypatch.setattr(continuity.socket, "getaddrinfo", failing)
+
+    with pytest.raises(QumuloNotReady, match="nowhere.example.com did not resolve on the controller for now"):
+        continuity.api_host_addresses("nowhere.example.com")
+
+
+@pytest.mark.parametrize("error", [OSError(errno.EINVAL, "Invalid argument"), socket.herror(1, "Unknown host")], ids=["OSError", "herror"])
+def test_a_resolver_failure_that_is_not_gaierror_gives_no_address(monkeypatch, error):
+    """Issue #640: getaddrinfo may raise a plain OSError, as for a name the resolver cannot take, which must not end the
+    module with a traceback."""
+
+    def failing(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(continuity.socket, "getaddrinfo", failing)
 
     assert continuity.api_host_addresses("nowhere.example.com") == []

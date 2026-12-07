@@ -54,8 +54,10 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options, except where a task names another cluster. Set them once for the play
-# with module_defaults for group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables. A task that names another cluster with cluster takes that
+# host's variables, and a header's connection options beside it are refused.
 - name: List every replication relationship of this cluster, as source, as target and to object storage
   qumulo.cluster.replication_info:
   register: replication
@@ -97,10 +99,9 @@ EXAMPLES = r"""
 - name: Fail unless the DR cluster holds its record of the relationship the edge reads
   # The two records share one shape, so their keys compare directly.
   qumulo.cluster.replication_info:
+    cluster: dr01
     relationship_id: "{{ relationship_id }}"
     side: target
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ dr01_connection }}"
   register: target_record
   failed_when: target_record.replication.relationship is none
 
@@ -206,6 +207,39 @@ replication:
           this cluster holds no record of that id on that side.
         - The only key gathered then.
       type: dict
+status:
+  description: >-
+    The HTTP status of a read answered with an error, by the cluster or by a reverse proxy or a load balancer at
+    O(api_host). The collection-wide return keys are listed in C(docs/reference/README.md).
+  returned: on a failure the cluster, or a proxy at O(api_host), answered with an HTTP error
+  type: int
+  sample: 503
+error_class:
+  description: The error class the cluster named for that read, or V(unknown).
+  returned: on a failure the cluster answered with an HTTP error
+  type: str
+  sample: unknown
+cluster_unanswered:
+  description: >-
+    V(true) when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from
+    one that refused. The C(replication_pair) role's wait for the source's record and its restore's polls and rounds,
+    and the C(replication_failover) role's polls by id and failback wait, poll past it through the
+    P(qumulo.cluster.polled_past#test) test; C(replication_failover)'s read of the source takes it for a source that is
+    down.
+  returned: on a failure because the cluster did not answer
+  type: bool
+  sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused. The C(replication_pair) role's wait for the source's record and its
+    restore's polls and rounds, and the C(replication_failover) role's polls by id and failback wait, poll past it
+    through the P(qumulo.cluster.polled_past#test) test; C(replication_failover)'s read of the source takes it for a
+    source that is down only with a RV(status) of 502, 503 or 504.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
 """
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import qumulo_module, run, run_info

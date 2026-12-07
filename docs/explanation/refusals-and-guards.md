@@ -107,8 +107,7 @@ Other guards follow the same rule:
   account in the domain, so a reused name would collide with another cluster's account. A target that holds a local
   user other than `admin` and `guest`, a domain join, a share or export other than the factory ones, or an S3 bucket or
   key is a cluster already in use, not a fresh one.
-- Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants through it on those releases, and a later Qumulo Core release may change it.
-  [`tenant`](../../plugins/modules/tenant.py) and `network_config` apply the continuity rule, and step 2 of the baseline
+- [`tenant`](../../plugins/modules/tenant.py) and `network_config` apply the continuity rule, and step 2 of the baseline
   applies it to every judged write of the run before the first write: a tenant create, a change of a REST or web UI
   switch, a delete, or a network write that would leave the network the play connects on in no tenant that serves REST,
   or leave no tenant. The rule is a guard because a write that breaks it cuts off the controller that made it, and the
@@ -130,13 +129,19 @@ loss. A consent is an option of the module that refused, so its name says what i
 
 - `allow_management_disruption` accepts a change that would cut the play off from the cluster.
   [`network_config`](../../plugins/modules/network_config.py) refuses a network document that drops the address in
-  `api_host` from the static or floating ranges. [`ssl_certificate`](../../plugins/modules/ssl_certificate.py) refuses a
-  chain that would not verify against `ca_path` for `api_host` when `validate_certs` is true. It checks by serving the
-  new chain to itself before installing it. [`local_user`](../../plugins/modules/local_user.py) refuses a password
-  change for the user the task connects as. In each case later tasks must connect differently, so each tells the play
-  how to go on: `network_config` needs `api_host_after`; after `ssl_certificate`, later tasks set `ca_path` to the new
-  chain's authority, which the baseline does from `qumulo_ssl.ca_path_after`; and `local_user` returns
-  `connection_password_changed: true` so that the play switches to the new password.
+  `api_host`, an IP address, from the static or floating ranges. The flag does not lift two refusals beside it: of a
+  document that drops any address of a name in `api_host` while `api_host_after` is unset, and of one that drops an
+  address of `api_host_after`, where the module reads its write back.
+  [`ssl_certificate`](../../plugins/modules/ssl_certificate.py) refuses a chain that would not verify against `ca_path`
+  for `api_host` when `validate_certs` is true. It checks by serving the new chain to itself before installing it.
+  [`local_user`](../../plugins/modules/local_user.py) refuses a password
+  change for, or the delete of, the user the task connects as. In each case later tasks must connect differently, so
+  each tells the play how to go on: `network_config` needs `api_host_after`; after `ssl_certificate`, later tasks set
+  `ca_path` to the new chain's authority, which the baseline does from `qumulo_ssl.ca_path_after`; and `local_user`
+  returns `connection_password_changed: true` after a password change so that the play switches to the new password.
+  A delete has nothing to hand over, so later tasks connect as another user, as the refusal says; the baseline, whose
+  later tasks need that connection, refuses the delete of the user it connects as whatever
+  `qumulo_allow_management_disruption` says.
   [`access_token`](../../plugins/modules/access_token.py) refuses to remove, disable or expire the token the task
   connects with, and, when it removed that token, reports `connection_token_changed` so that later tasks connect with a
   password or with the new token's `bearer_token`. [`role_member`](../../plugins/modules/role_member.py) refuses to
@@ -146,7 +151,8 @@ loss. A consent is an option of the module that refused, so its name says what i
   baseline, accepts a tenant or network write that the continuity rule would refuse, and skips the rule for the whole
   run. It does not lift the refusals that the cluster itself would make, the cloud refusal, the second tenant while a
   tenant holds a backend network, the delete of a tenant that holds a network, share or export, or a write that would
-  leave no tenant.
+  leave no tenant. A rebuild's preflight does not let a cut through on an edge that forms host-managed again ([Step 2 on
+  the edge the pass leaves](rebuilds.md#step-2-on-the-edge-the-pass-leaves)).
 - `allow_admin_password_change` accepts a change to the password of `admin`. The server also applies it to the operating
   system's console and SSH password of every node (G-ADMIN-OS), which is a larger change than one cluster user's
   password. [`playbooks/admin_password_rotate.yml`](../../playbooks/admin_password_rotate.yml) sets it for the run that
@@ -154,7 +160,25 @@ loss. A consent is an option of the module that refused, so its name says what i
 - `allow_data_loss` accepts a delete that discards writes. A DISCONNECTED portal cannot be drained, so deleting it
   discards the spoke writes the hub has not received, and on the hub a delete that is not forced never finishes.
   [`portal_hub`](../../plugins/modules/portal_hub.py) and [`portal_spoke`](../../plugins/modules/portal_spoke.py)
-  therefore fail before any request that changes the cluster until the operator accepts the loss.
+  therefore fail before any request that changes the cluster until the operator accepts the loss. Below Qumulo Core
+  7.10.3 `portal_hub` takes a DEGRADED hub portal as a spoke the hub cannot reach. Qumulo Core 7.10.0.3 has no
+  DISCONNECTED status and reads a spoke it cannot reach DEGRADED, as it reads a reachable spoke in trouble, so there
+  whether the spoke is lost is not known. A Qumulo Core 7.10.0.3 hub also reads a record DEGRADED for a few seconds
+  after a forced delete of a reachable spoke's portal, so below 7.10.3 `portal_hub`, without `allow_data_loss` and with
+  `wait`, first waits while the record reads DEGRADED: 60 seconds at most (`wait_timeout` if that is shorter) for a
+  record that is not DELETING, and `wait_timeout` for a DELETING one, counting only polls that read the record. If
+  it still reads DEGRADED, the module refuses it the same way and says that whether the spoke is lost is not known.
+  Without `wait`, or in check mode, it refuses at once.
+  A paused or suspended portal loses nothing to the forced delete, since the pause or the suspension drained the spoke
+  into the hub. Each side reads such a portal DISCONNECTED for a few seconds as the pause starts and as it settles, so
+  both modules, without `allow_data_loss` and with `wait`, first wait for a portal that reads paused or suspended to
+  stop reading DISCONNECTED, up to 60 seconds of polls that read the record (`wait_timeout` if that is shorter), and up to
+  `wait_timeout` for a record that is DELETING, as the hub's record reads after the spoke's delete. If it still reads
+  DISCONNECTED, they refuse it, saying that the other side may be lost and that a forced delete loses no spoke writes.
+  Without `wait`, or in check mode, they refuse at once. The wait keys on the type the portal reads: a portal still
+  PAUSING or SUSPENDING from read-write reads `read_only` within seconds of the change while the link is up, and
+  `read_write` with it down, so one that reads DISCONNECTED is refused at once, as any DISCONNECTED portal is. A settled
+  suspended hub record reads INACTIVE, not DISCONNECTED, so it does not produce this refusal.
   [`file_acl`](../../plugins/modules/file_acl.py) uses the same name for a path inside a spoke root: the spoke passes
   the write through to the hub, so it replaces the hub's ACL, which the hub's own inventory may declare, and the two
   would then undo each other. Declaring the ACL on the hub is the better answer where it is possible. The same name
@@ -165,9 +189,11 @@ loss. A consent is an option of the module that refused, so its name says what i
   the edge rebuild refuses it before the predestroy changes anything, in either form of the rebuild. With the flag, the
   baseline's step 20 applies the policy without the key and lists it in `cluster_baseline_policy_lock_key_hand_offs`.
   The loss it accepts is that the policy's snapshots are not locked until a later run sets the key: the key goes on once
-  it is registered with `security_key` and the baseline runs again. The roles set the flag `false` in their vars, which
-  outrank group_vars and host_vars, so a value in the inventory has no effect: give it with `-e`, for the run that needs
-  it. The edge rebuild's report lists each such policy.
+  it is registered with `security_key` and the baseline runs again. `cluster_baseline` and `edge_rebuild` set the flag
+  `false` in their vars, which outrank group_vars and host_vars, so a value in the inventory has no effect: give it with
+  `-e`, for the run that needs it. `cluster_baseline` and `edge_rebuild` also refuse, at their start, a run whose
+  inventory gives it, as the paragraphs after this list say. The edge rebuild's
+  report lists each such policy.
 - `allow_decrease` accepts lowering the capacity clamp. Lowering the clamp never shrinks the capacity already
   provisioned (G-CLAMP-SHRINK), so it cannot do what it looks like. [`capacity_clamp`](../../plugins/modules/capacity_clamp.py)
   refuses it, and even with the flag the cluster only stops provisioning more. To make an edge's cache smaller, rebuild
@@ -183,11 +209,46 @@ loss. A consent is an option of the module that refused, so its name says what i
 How long a consent lasts depends on what it names. A run-level flag, such as `qumulo_allow_management_disruption` in
 the baseline or `edge_rebuild_allow_data_loss` in a rebuild, applies to whatever that run meets. Left in the inventory
 it would apply to the next run as well, which may hold a different change that the operator never looked at, so it goes
-to the run that needs it with `-e`. An item-level consent names one object and stays with it while the decision stands:
-`allow_data_loss` on a `qumulo_file_acls` or `qumulo_s3_buckets` entry, or `allow_non_empty_target` on a replication
-entry. `allow_admin_password_change` comes out of the inventory afterwards because it accepts one change, not a
-standing state. [Run the playbooks from a pipeline](../how-to/pipeline.md) shows how a pipeline passes a run-level
-consent to a single job.
+to the run that needs it with `-e`.
+
+Some roles enforce that. `cluster_baseline`, `edge_rebuild`, `edge_cache_resize`, `portal_pair`, `replication_pair` and
+`replication_failover` set their consents in their own vars, which outrank group_vars and host_vars, so a value there
+has no effect. Anything a playbook sets closer to the role or during the run, such as `-e`, outranks them, so the
+consent still goes to the one run that gives it. [Run-level variables](../reference/variables.md#run-level-variables)
+lists which variables `cluster_baseline`, `edge_rebuild`, `edge_cache_resize`, `portal_pair`, `replication_pair` and
+`replication_failover` set.
+
+Limit a run that gives a consent with `-e` to the edge or cluster the consent is for (`-l`), or a consent reaches every
+host the play runs ([Precedence](../reference/variables.md#precedence)).
+
+Most of the roles that set their own consents also refuse, at their start, before they change anything, a run whose
+inventory gives one of theirs ([Run-level variables](../reference/variables.md#run-level-variables) says which, and
+which playbooks and settings the check covers or leaves out); the baseline does it before its guard reads the cluster,
+so an inventory that gives one is refused even when no cluster answers. An ignored value would otherwise pass
+unnoticed, and an operator who left a consent there would believe it still lifted the refusal. The playbooks hold the
+flags that belong to one run the same way. One start check, a task file of `cluster_baseline`, serves all of them, and
+the same section says what a playbook of your own that includes `cluster_baseline` with `tasks_from` a later task file
+gets. The refusal does not depend on what the run gives. An inventory value beside an `-e` of the same
+name would be neither used nor refused if the check read the variable as the run sees it, and it would stay in the
+inventory for the next run that gave no `-e`. So the check reads the inventory's own value, apart from `-e`
+([`stored_vars`](../../plugins/filter/stored_vars.yml)), and refuses it even when `-e` gives the same.
+`qumulo_replication_release` is the one of the baseline's that its vars hold null, as the vars of the second pass's
+license, restore and report plays do, because those plays read it at play level, where role vars do not reach, and the
+two reads must agree. So of those and `-e`, only `-e` gives a release: a value in a play's `vars` or `vars_files`, or in
+the inventory, has no effect. The baseline refuses it from the inventory, and so does the second pass in each edge's
+license play. The play of `replication_restore.yml` holds it null too, since the restore takes no release, and its
+start check refuses one the inventory gives; a non-empty release given to it with `-e` still refuses the run, since
+the restore reads it as a run that carries one. An empty list or an empty string, given with `-e` or stored, is no
+release: the baseline, the second pass and `replication_pair`'s restore read it so. `portal_pair` and
+`replication_pair` do not refuse: the baseline includes both, and a rebuild's drain `portal_pair`, partway through
+their runs, and a refusal at that point would stop a run that has already written, so the decommission of
+`portal_pair` refuses as if the consent were unset, and `replication_pair` refuses a release as if none were given.
+
+An item-level consent names one object and stays with it while the decision stands: `allow_data_loss` on a
+`qumulo_file_acls` or `qumulo_s3_buckets` entry, or `allow_non_empty_target` on a replication entry.
+`allow_admin_password_change` comes out of the inventory afterwards because it accepts one change, not a standing
+state. [Run the playbooks from a pipeline](../how-to/pipeline.md) shows how a pipeline passes a run-level consent to a
+single job.
 
 ### A declaration
 
@@ -203,7 +264,7 @@ inventory has to say which one applies: remove the variables, or take the area o
 [Terraform ownership](terraform-ownership.md) explains who owns what. For the areas that can be handed back,
 `qumulo_take_over_from_terraform` is the declaration.
 
-The continuity rule, which Qumulo's preview multitenancy REST API makes necessary, asks for two more declarations, because only the operator knows what lies between the play and the
+The continuity rule asks for two more declarations, because only the operator knows what lies between the play and the
 cluster. `qumulo_management_network` names the network a play behind NAT or a load balancer reaches the cluster on, and
 `qumulo_cluster_port` the port the cluster listens on for a play whose port a balancer or tunnel maps. Without them the
 collection refuses a write it cannot judge, and the message names the variable to set; a play at port 443 with no
@@ -244,14 +305,27 @@ one. Each check sits where a mistake would first become irreversible.
   with the join credentials stands in for the record, and the check comes before the drain.
 - The hub's record of the old UUID is deleted before the edge forms, so that a refusal leaves the node UNCONFIGURED
   and the replay can run again. A PENDING record holds no writes and goes at once, and so does a DELETING one whose
-  predestroy record shows the portal was drained. A DISCONNECTED one needs `edge_rebuild_allow_data_loss`. One the
-  hub still reaches means the old edge is up, and the replay stops.
+  predestroy record shows the portal was drained, and so does an ACCEPTED one that is paused or suspended, since the
+  pause or the suspension drained the old edge into the hub. A DISCONNECTED one needs `edge_rebuild_allow_data_loss`, and so does a
+  DEGRADED one on a hub below Qumulo Core 7.10.3, where the collection takes DEGRADED as an edge the hub cannot reach.
+  Qumulo Core 7.10.0.3 has no DISCONNECTED status and reads an old edge DEGRADED both when it cannot reach it and when
+  it reaches it in trouble; there the flag and the reader's check that the old edge is gone are the only guards. Any
+  other accepted record, such as an ACTIVE one, means the hub still reaches the old edge, so it is up, and the replay
+  stops. A suspended record is the exception: it reads ACCEPTED, suspended and INACTIVE whether the old edge is up or
+  down, so the replay deletes it whatever its status and says that it cannot tell a lost old edge from a live one, and
+  the check that the old edge is gone is the reader's.
 - The replay refuses an edge whose UUID is the one the inventory names as the old edge. Once `host_vars` holds the new
   UUID, a replay would retire the new edge in Nexus and report it as replaced. `playbooks/baseline.yml` finishes such
   an edge.
 - The replay takes neither `qumulo_replication_release` nor `qumulo_replication_restore`, because both belong to later
   runs. After the edge forms, its source directories are new and empty, and a relationship whose replica may be the only
-  copy of their data is held and reported, not overwritten.
+  copy of their data is held and reported, not overwritten. `edge_cache_resize` makes the same refusal on its rebuild
+  route, once it has read the edge and before the rebuild starts, so that it ends that edge's run and not the
+  playbook's for every later edge.
+- A rebuild takes no `portal_pair_state` given with `-e`, `absent` included. It would outrank the `absent` that the
+  drain passes `portal_pair` and the `present` that the replay's step 16 passes it, so the drain would pair the edge
+  where it should drain and delete the portal, or step 16 would decommission where it should pair the new edge. An
+  inventory value or a `set_fact` reaches neither step, so a rebuild passes it.
 
 The [`edge_rebuild`](../../roles/edge_rebuild/) role carries these checks. [Rebuilds](rebuilds.md) explains what a
 formation takes with it.

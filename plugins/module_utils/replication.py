@@ -16,6 +16,7 @@ table in specs/011-replication says what each row means and what lifts it.
 from __future__ import annotations
 
 import ipaddress
+import json
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -464,7 +465,7 @@ class Relationship(PollingResource):
                     return record
                 last = record
             if not self._pause():
-                seen = f"still {last['state']}" if last else "not answering"
+                seen = f"still {last['state']}" if last else self.waits.unread_reason()
                 raise QumuloError(f"{self.describe()} (id {relationship_id}) is {seen} after {self.timeout}s; waited for {goal}")
 
 
@@ -508,6 +509,36 @@ class RestoreForm:
     cluster_uuid: str
     license_rule: str
     ip_literal: bool
+
+
+def refuse_unknown_states(relationships=None, directories=None):
+    """Refuse what cluster_baseline's replication_states.yml refuses, in its words, for a module that reads inventory
+    entries without their host's argument check and may be called without that task file run first.
+
+    relationships and directories map each host to its qumulo_replication_relationships or qumulo_directories as the
+    module reads them, in the order the refusal names the hosts: the inventory's, as the task file names them. An entry
+    that is not a mapping is refused by host, variable and index, and so is a state set to anything but present or
+    absent, null included; a state left out reads as present.
+    """
+    shapes, found = [], {"qumulo_replication_relationships": [], "qumulo_directories": []}
+    for variable, entries_of in (("qumulo_replication_relationships", relationships), ("qumulo_directories", directories)):
+        for host, entries in (entries_of or {}).items():
+            for index, entry in enumerate(entries or []):
+                if not isinstance(entry, dict):
+                    shapes.append(f"{host}'s {variable}[{index}] is not a mapping")
+                elif "state" in entry and entry["state"] not in ("present", "absent"):
+                    found[variable].append(f"{_entry_name(variable, host, entry)} ({json.dumps(entry['state'])})")
+    fix = "; set state to present or absent on that host's entry; its own baseline refuses it too"
+    problems = shapes + [f"{variable} entries with a state other than present or absent: {', '.join(named)}{fix}" for variable, named in found.items() if named]
+    if problems:
+        raise QumuloError("; ".join(problems))
+
+
+def _entry_name(variable, host, entry):
+    """An entry as replication_states.yml names it in a refusal."""
+    if variable == "qumulo_directories":
+        return f"{host}:{entry.get('path') or '?'}"
+    return f"{host}:{entry.get('source_path') or '?'} to {entry.get('target') or '?'}"
 
 
 def declared_directories(target_path, directories):
@@ -624,7 +655,9 @@ def pair_plan(
     reasons = [entry["message"] for entry in plan.blocking] + consent + plan.failures
     if plan.lifting_nothing:
         reasons.append(_lifting_nothing_text(plan.lifting_nothing))
-    if held:
+    # A check the connection plugin refused never reached its cluster, so nothing it would have said can show a hold.
+    refused = any((check or {}).get("qumulo_connection_refused") for check in (source, target))
+    if held and not refused:
         plan.status = "held"
         sentence = _restore_sentence(restore, source, held)
         plan.restore_form = sentence is not None

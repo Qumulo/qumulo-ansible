@@ -2,23 +2,37 @@
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
 # The rebuild report's claim on replication_pair_claims_host's relationships,
-# read on the controller under replication_pair_claims_dir, the artifact
-# directory, by the qumulo.cluster.restore_report_claims filter, which says
-# what claims. The result joins replication_pair_report_claims, keyed by the
-# host: directory, the host's directory or "" when the artifact directory is
-# empty, as a host from no inventory file on disk has; report, the newest
-# report's file name or none; claimed, the claimed keys, normalized;
-# stamped, the key hashes of the restore stamps that name that report; and
-# records, the key hashes of the restore records there.
+# read on the controller by the qumulo.cluster.restore_report_claims filter,
+# which says what claims, under two directories: the host's restore directory,
+# replication_pair_claims_dir, where the restore keeps its records and its
+# stamps, and the edge_rebuild role's, where that role writes the rebuild
+# report and the baseline its stamp (pair.yml). The two differ when
+# replication_pair_artifact_dir is set to another directory. The edge_rebuild
+# role's directory comes first, so a report found in both is read where that
+# role wrote it. The result joins replication_pair_report_claims, keyed by the
+# host: directory, the host's directory under replication_pair_claims_dir or
+# "" when that is empty, as a host from no inventory file on disk has; report,
+# the newest report's file name or none; claimed, the claimed keys,
+# normalized; stamped, the key hashes of the restore stamps that name that
+# report; and records, the key hashes of the restore records under directory.
+
 - name: Read the report claim and the restore records of {{ replication_pair_claims_host }}
   ansible.builtin.set_fact:
     replication_pair_report_claims: >-
       {{ replication_pair_report_claims | default({}, true) | combine({replication_pair_claims_host:
            {'directory': replication_pair_claims_host_dir, 'records': replication_pair_claims_records}
-           | combine(replication_pair_claims_host_dir | qumulo.cluster.restore_report_claims)}) }}
+           | combine([replication_pair_claims_rebuild_host_dir, replication_pair_claims_host_dir] | select
+                     | unique(case_sensitive=true) | qumulo.cluster.restore_report_claims)}) }}
   vars:
     replication_pair_claims_host_dir: >-
       {{ (replication_pair_claims_dir ~ '/' ~ replication_pair_claims_host) if replication_pair_claims_dir | default('', true) | length > 0 else '' }}
+    # The edge_rebuild role's directory for the host, which that role refuses empty, so an empty one reads as unset.
+    replication_pair_claims_rebuild_dir: >-
+      {{ hostvars[replication_pair_claims_host].edge_rebuild_artifact_dir
+         if hostvars[replication_pair_claims_host].edge_rebuild_artifact_dir | default(none, true) is not none
+         else ansible_inventory_sources | qumulo.cluster.artifact_dir(hostvars[replication_pair_claims_host].inventory_file | default('')) }}
+    replication_pair_claims_rebuild_host_dir: >-
+      {{ (replication_pair_claims_rebuild_dir ~ '/' ~ replication_pair_claims_host) if replication_pair_claims_rebuild_dir | length > 0 else '' }}
     replication_pair_claims_records: >-
       {{ (query('ansible.builtin.fileglob', replication_pair_claims_host_dir ~ '/restore/*.yml') | map('basename')
           | select('match', '^[0-9a-f]{64}\.yml$') | map('regex_replace', '\.yml$', '') | sort | list)

@@ -1,6 +1,33 @@
 ---
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
+
+# The start check, run by path in this role's scope, where lookup('vars') reads this role's vars.
+- name: Refuse a consent the inventory gives, since it belongs to the run that needs it
+  ansible.builtin.include_tasks: "{{ role_path }}/../cluster_baseline/tasks/stored_consents.yml"
+  vars:
+    cluster_baseline_stored_consents: [edge_cache_resize_allow_rebuild]
+    cluster_baseline_stored_lists: {}
+    cluster_baseline_stored_unread: []
+    cluster_baseline_stored_host: edge
+    cluster_baseline_stored_reader: role
+
+# The rebuild route runs edge_rebuild, whose own start check would come only once the rebuild has started, and there
+# end the run for every later edge, though nothing has changed. Here it ends only this edge, and a check run, which
+# never takes the route, shows it too. include_role loads edge_rebuild's vars, which lookup('vars') must read.
+- name: Refuse a consent of the rebuild the inventory gives, when the run allows a rebuild
+  ansible.builtin.include_role:
+    name: qumulo.cluster.edge_rebuild
+    tasks_from: consents.yml
+  when: edge_cache_resize_allow_rebuild | bool
+
+# The argument check refuses an unset clamp, a required key, but passes a null one.
+- name: Refuse a null clamp
+  ansible.builtin.assert:
+    that: qumulo_capacity.clamp is not none
+    fail_msg: "{{ inventory_hostname }}: qumulo_capacity.clamp is set to null; set it to the target clamp, such as 4TB"
+    quiet: true
+
 - name: Read the edge's UUID, clamp, license cap, file system size and product type
   qumulo.cluster.cluster_info:
     gather_subset: [node, capacity, license, filesystem, product]
@@ -27,8 +54,11 @@
 - name: Choose the route to the target clamp
   qumulo.cluster.edge_cache_route:
     target: "{{ qumulo_capacity.clamp }}"
-    stored: "{{ edge_cache_resize_info.cluster.capacity_clamp }}"
-    license_cap: "{{ edge_cache_resize_info.cluster.license.usable_capacity_cap }}"
+    # An edge with no stored clamp or no license cap reads none, which the module reads left out as it reads null.
+    stored: "{{ omit if edge_cache_resize_info.cluster.capacity_clamp is none else edge_cache_resize_info.cluster.capacity_clamp }}"
+    license_cap: >-
+      {{ omit if edge_cache_resize_info.cluster.license.usable_capacity_cap is none
+         else edge_cache_resize_info.cluster.license.usable_capacity_cap }}
     total: "{{ edge_cache_resize_info.cluster.filesystem.total_size_bytes }}"
     unprotected_edge: "{{ edge_cache_resize_info.cluster.product.unprotected_edge }}"
     margin: "{{ omit if edge_cache_resize_margin_bytes is none else edge_cache_resize_margin_bytes }}"
@@ -39,6 +69,15 @@
   ansible.builtin.set_fact:
     edge_cache_resize_route: "{{ edge_cache_resize_plan.route }}"
     edge_cache_resize_rebuilding: false
+
+# The rebuild's preconditions refuse these too, but only once the rebuild has started, where the refusal would end the
+# run for every later edge. Only the rebuild route replays the edge, so only it refuses them, and before the route is
+# taken, so a check run shows it too.
+- name: Refuse a replication release or restore, which belong to later runs, on the rebuild route
+  ansible.builtin.include_role:
+    name: qumulo.cluster.edge_rebuild
+    tasks_from: later_runs.yml
+  when: edge_cache_resize_allow_rebuild | bool and edge_cache_resize_plan.route == 'rebuild'
 
 - name: Report the route and its inputs
   ansible.builtin.debug:
@@ -51,4 +90,4 @@
 
 - name: Take the route
   ansible.builtin.include_tasks: "{{ edge_cache_resize_plan.route }}.yml"
-  when: not edge_cache_resize_plan_only | bool
+  when: not (ansible_check_mode if edge_cache_resize_plan_only is none else edge_cache_resize_plan_only) | bool

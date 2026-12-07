@@ -45,8 +45,9 @@ Do this while both clusters work.
 - Check that the tenant serving each replication address has `replication_enabled`.
   The role applies the check the baseline applies at step 21 to each cluster a reverse makes the target, before its
   first write ([The replication address](../reference/troubleshooting.md#the-replication-address)).
-- Keep `edge01`'s connection variables in the inventory even while it is down.
-  The play reads `edge01`'s connection variables, and a failover sends `edge01` only reads and logins.
+- Keep both hosts' connection variables in the inventory, `qumulo_api_host` among them, `edge01`'s even while it is down.
+  The role refuses a run whose source or target host has no `qumulo_api_host` before any call, and a failover sends
+  `edge01` only reads and logins.
 - Use an account on both clusters that can make a replication target writable, reverse and reconnect a relationship,
   create and delete a snapshot of the target directory and read the differences between snapshots, since the
   reconnect compares the directory through a snapshot.
@@ -54,11 +55,13 @@ Do this while both clusters work.
   `PRIVILEGE_TENANT_READ`, and the network document of a target with two or more tenants, which needs
   `PRIVILEGE_NETWORK_READ`.
 - Finish a restore before a resync or a failback.
-  When you rebuilt `edge01` and its restore has not ended, its record is in
-  `<replication_failover_artifact_dir>/edge01/restore/`, a directory that defaults to the `edge_rebuild` role's
-  `edge_rebuild_artifact_dir`.
-  A resync or a failback refuses a relationship that has one, naming `playbooks/replication_restore.yml`, which
-  finishes it ([Restore a rebuilt edge's data from its replica](restore-replica.md)).
+  When you rebuilt `edge01` and its restore has not ended, its record is in `<dir>/edge01/restore/`,
+  where `<dir>` is one of the directories the role looks in.
+  Those are `replication_failover_artifact_dir`, `replication_pair_artifact_dir`, `edge_rebuild_artifact_dir` and
+  `artifacts` beside the inventory, and the role skips a variable that is null or empty.
+  A resync or a failback refuses a relationship that has a record in any of them, naming
+  `playbooks/replication_restore.yml`, which finishes it
+  ([Restore a rebuilt edge's data from its replica](restore-replica.md)).
   When you reconnected the relationship by hand instead,
   [remove the record](restore-replica.md#find-and-clear-restore-records-and-locks).
   A failover notes the record and goes on
@@ -107,7 +110,7 @@ Do this while both clusters work.
    ```
 
    Without `replication_failover_allow_data_loss=true`, a real run prints the plan and fails before it writes anything.
-   Pass the consent with `-e`: the role ignores a value in the inventory or a play's `vars`, so the next run, which may
+   Pass the consent with `-e`: the role refuses a run whose inventory gives it, and ignores one in a play's `vars`, so the next run, which may
    hold a relationship you never read, has to ask again.
    The run makes `dr01`'s copy writable and waits until its record reads DISCONNECTED, then prints this line:
 
@@ -156,7 +159,7 @@ Clients stay on `dr01`.
 
    The consent accepts that `edge01`'s directory becomes read-only under its clients.
    The run ends when both records read ESTABLISHED, within `replication_failover_wait_timeout` seconds for each wait
-   (default 1800).
+   (default 1800; [How long a role's wait takes](../explanation/authentication.md#how-long-a-roles-wait-takes) says what can stretch it).
    It does not wait for the first job: `dr01` then replicates the writes made during the failover to `edge01`, which
    takes as long as the data takes.
    The failback waits for that copy.
@@ -199,7 +202,7 @@ The relationship is turned around and both records read DISCONNECTED, and the ne
 `replication_failover_allow_newer_writes` names the inventory hosts whose directory a reconnect may discard writes
 from.
 It lifts the refusal only for a reconnect sent to a named host, and, like the other consents, it belongs on the command
-line of the one run: the role ignores it in the inventory.
+line of the one run: the role refuses a run whose inventory gives it, as it does for the other two consents.
 `-e replication_failover_allow_newer_writes=edge01` works too, and a list of names is split at commas, as in
 `-e replication_failover_allow_newer_writes=edge01,edge02`.
 A name matches a whole host name and never part of another.
@@ -308,37 +311,28 @@ Reconnect `dr01` in the declared direction by hand with
 [replication_reverse](../../plugins/modules/replication_reverse.py), once the source is back and the relationship reads
 as failed over, DISCONNECTED on both clusters.
 Run it against `dr01` and give it the relationship's id, read from `dr01`.
-The tasks on this page that read `cluster_baseline_connections` come after the play includes the baseline role's
-`connections.yml`, as the playbook does:
-
-```yaml
-- name: Record how to connect to edge01 and dr01
-  ansible.builtin.include_role:
-    name: qumulo.cluster.cluster_baseline
-    tasks_from: connections.yml
-  vars:
-    cluster_baseline_connection_hosts: [edge01, dr01]
-```
+Each task below names its cluster with `cluster`, the inventory host to act on, and takes the connection from that
+host's `qumulo_*` variables, as [The `cluster` option](../reference/variables.md#the-cluster-option) says.
+The play needs no `module_defaults` header, and a header that sets any connection option other than `request_timeout`
+and `retry_timeout` makes these tasks fail.
 
 The tasks:
 
 ```yaml
 - name: Find the failed-over relationship on dr01
   qumulo.cluster.replication_info:
+    cluster: dr01
     gather_subset: [target]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['dr01'] }}"
   register: dr01_records
 
 - name: Reconnect dr01 to edge01, discarding what clients wrote on dr01
   # Without allow_data_loss the module compares /replicas/edge01-projects with the recovery point and fails, naming
   # the changes, when it would discard any. With it, the reconnect is sent without comparing.
   qumulo.cluster.replication_reverse:
+    cluster: dr01
     relationship_id: "{{ (dr01_records.replication.target_relationships | selectattr('target_path', 'equalto', '/replicas/edge01-projects') | first).id }}"
     verb: reconnect
     allow_data_loss: true
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['dr01'] }}"
 ```
 
 Run the reconnect without `allow_data_loss` first to read what it would discard.
@@ -352,16 +346,14 @@ After a resync, `edge01` is the target and holds the only other copy of the fail
 When `dr01` is lost then, make `edge01`'s copy writable by hand, remove its record, and declare the relationship again.
 
 1. Make `edge01`'s directory writable from its last recovery point, with `replication_reverse` against `edge01`.
-   These tasks read `cluster_baseline_connections` too, so include `connections.yml` first as above:
 
    ```yaml
    - name: Make edge01's copy of the reversed relationship writable
      qumulo.cluster.replication_reverse:
+       cluster: edge01
        relationship_id: "{{ reversed_relationship_id }}"
        verb: make_writable
        allow_data_loss: true
-     module_defaults:
-       group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['edge01'] }}"
    ```
 
    `reversed_relationship_id` is the id of `edge01`'s target record, which `replication_info` lists with
@@ -372,12 +364,11 @@ When `dr01` is lost then, make `edge01`'s copy writable by hand, remove its reco
    ```yaml
    - name: Remove edge01's record of the relationship from the lost dr01
      qumulo.cluster.replication_target:
+       cluster: edge01
        source_cluster_uuid: "{{ hostvars['dr01'].qumulo_cluster_uuid }}"
        source_path: /replicas/edge01-projects
        target_path: /projects
        state: absent
-     module_defaults:
-       group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections['edge01'] }}"
    ```
 
 3. Declare the relationship again to the new `dr01`, as [Replicate a directory to another

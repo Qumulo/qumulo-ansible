@@ -1,0 +1,259 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# Step 2's checks that need only the inventory: they send the cluster no request and write nothing, so they refuse
+# before any step writes. roles/edge_rebuild runs this file too, in its predestroy phase before the drain and in its
+# preconditions before a replay forms the edge, where the old edge may be gone; it passes the user the replay's
+# baseline connects as, admin with a password.
+
+# The role's main entry point checks the consents, and the release's form, before its guard, and sets
+# cluster_baseline_consents_checked.
+- name: Check that the inventory gives no run-level consent, which belongs to the run that needs it
+  ansible.builtin.include_tasks: consents.yml
+  when: not cluster_baseline_consents_checked | default(false)
+
+# The argument check refuses a required key left out of its dict, but takes one set to null as present, so the role
+# refuses it here, before anything is written.
+- name: Check that no required key is set to null
+  ansible.builtin.assert:
+    that: cluster_baseline_null_keys | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: {{ cluster_baseline_null_keys | map('regex_replace', '$', ' is set to null') | join('; ') }}.
+      Each is required: set it, or leave its variable unset
+    quiet: true
+  vars:
+    cluster_baseline_null_keys: >-
+      {%- set found = namespace(names=[]) -%}
+      {%- for variable, keys in cluster_baseline_required_keys.items() -%}
+        {%- set value = lookup('ansible.builtin.vars', variable, default={}) -%}
+        {%- for key in keys if value is mapping and key in value and value[key] is none -%}
+          {%- set found.names = found.names + [variable ~ '.' ~ key] -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ found.names }}
+
+# The argument check takes these nested keys set to null, since the role gives them no default. Left out, each takes
+# the module's default, which is the permissive value: every host, every address, or false. A null is most often a key
+# left blank in YAML, so the role refuses it here rather than reading it as unset.
+- name: Check that no nested key whose module default is permissive is set to null
+  ansible.builtin.assert:
+    that: cluster_baseline_permissive_nulls | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: these nested keys are set to null: {{ cluster_baseline_permissive_nulls | join('; ') }}.
+      A null host_restrictions or address_ranges would take the module's default, which matches every host or address,
+      and a null read_only or require_privileged_port would read as false. Set each, or leave the key out where that
+      default is meant.
+    quiet: true
+  vars:
+    cluster_baseline_permissive_nulls: >-
+      {%- set found = namespace(places=[], lists=[('qumulo_nfs_exports', qumulo_nfs_exports | default([], true)),
+                                                  ('qumulo_smb_shares', qumulo_smb_shares | default([], true))]) -%}
+      {%- for tenant in qumulo_tenants | default([], true) -%}
+        {%- set found.lists = found.lists + [('qumulo_tenants[' ~ loop.index0 ~ '].nfs_exports', tenant.nfs_exports | default([], true)),
+                                             ('qumulo_tenants[' ~ loop.index0 ~ '].smb_shares', tenant.smb_shares | default([], true))] -%}
+      {%- endfor -%}
+      {%- for where, entries in found.lists -%}
+        {%- set exports = where.endswith('nfs_exports') -%}
+        {%- set nested = 'restrictions' if exports else 'network_permissions' -%}
+        {%- set keys = ['host_restrictions', 'read_only', 'require_privileged_port'] if exports else ['address_ranges'] -%}
+        {%- for entry in entries if entry is mapping -%}
+          {%- set place = where ~ '[' ~ loop.index0 ~ '] ' ~ (entry.export_path if exports else entry.share_name) -%}
+          {%- for inner in entry[nested] | default([], true) if inner is mapping -%}
+            {%- set position = nested ~ '[' ~ loop.index0 ~ '].' -%}
+            {%- for key in keys if key in inner and inner[key] is none -%}
+              {%- set found.places = found.places + [place ~ ' ' ~ position ~ key] -%}
+            {%- endfor -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ found.places }}
+
+# While qumulo_portal declares type paused or suspended, the portal holds entries under the spoke's roots, the ones on its
+# record included, which only the directories step knows; so step 2 leaves every mode to it then.
+- name: Check that no directory's mode or share's create mode is a number, or another value that is not a string
+  ansible.builtin.include_tasks: number_modes.yml
+  when: (qumulo_portal | default(none) or {}).type | default('read_write') not in ['paused', 'suspended']
+  vars:
+    cluster_baseline_mode_entries: >-
+      {%- set found = namespace(entries=[], lists=[('qumulo_smb_shares', qumulo_smb_shares | default([], true))]) -%}
+      {%- for entry in qumulo_directories | default([], true) if entry is mapping -%}
+        {%- set found.entries = found.entries + [['qumulo_directories ' ~ entry.path, 'mode', entry.mode | default(none)]] -%}
+      {%- endfor -%}
+      {%- for tenant in qumulo_tenants | default([], true) if tenant is mapping -%}
+        {%- set found.lists = found.lists + [('qumulo_tenants[' ~ loop.index0 ~ '].smb_shares', tenant.smb_shares | default([], true))] -%}
+      {%- endfor -%}
+      {%- for where, shares in found.lists -%}
+        {%- for share in shares if share is mapping -%}
+          {%- for key in ['default_file_create_mode', 'default_directory_create_mode'] -%}
+            {%- set found.entries = found.entries + [[where ~ ' ' ~ share.share_name, key, share[key] | default(none)]] -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ found.entries }}
+
+- name: Check that no declared area belongs to Terraform
+  ansible.builtin.include_tasks: ownership.yml
+
+- name: Check that no path declares both a mode and an ACL
+  ansible.builtin.include_tasks: mode_and_acl.yml
+  when: qumulo_file_acls | default(none) is not none and qumulo_directories | default(none) is not none
+
+- name: Check that no declared quota, snapshot policy or S3 bucket lies under a spoke root
+  ansible.builtin.include_tasks: spoke_paths.yml
+  when: qumulo_portal | default(none) is not none
+
+- name: Check that no keytab is declared to install beside a domain join
+  ansible.builtin.assert:
+    that: >-
+      qumulo_ad | default(none) is none or qumulo_kerberos | default(none) is none
+      or not (qumulo_kerberos.keytab | default(none) is not none or qumulo_kerberos.keytab_path | default(none) is not none)
+      or qumulo_kerberos.keytab_state | default('present') == 'absent'
+    fail_msg: >-
+      qumulo_kerberos declares a keytab to install and qumulo_ad a domain to join, and the cluster takes no keytab
+      while joined (G-KRB-AD); a joined cluster's Kerberos keys are its computer account's. Remove the keytab, or set
+      qumulo_kerberos.keytab_state to absent.
+    quiet: true
+
+# The argument spec requires each entry's name key but takes null or "" in it, which the checks after this one would
+# read as the string None or as no name; local_user and local_group would meet it only at step 13, after the earlier
+# steps had written.
+- name: Check that every local user and group has a name
+  vars:
+    cluster_baseline_unnamed_locals: >-
+      {%- set found = namespace(places=[]) -%}
+      {%- for variable, declared in [('qumulo_local_users', qumulo_local_users | default([], true)),
+                                     ('qumulo_local_groups', qumulo_local_groups | default([], true))] -%}
+        {%- for entry in declared -%}
+          {%- if entry.name | default(none) is none or entry.name | string | length == 0 -%}
+            {%- set found.places = found.places + [variable ~ '[' ~ loop.index0 ~ ']'] -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ found.places }}
+  ansible.builtin.assert:
+    that: cluster_baseline_unnamed_locals | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: these entries of qumulo_local_users and qumulo_local_groups have no name:
+      {{ cluster_baseline_unnamed_locals | join(', ') }}. Give each the name of the user or group it declares, or remove
+      it; in YAML, a name: with nothing after it is null.
+    quiet: true
+
+# local_user and local_group refuse these deletes from any connection, but only at step 13; the names are their
+# BUILT_IN_USERS and BUILT_IN_GROUPS in plugins/module_utils/auth.py, matched as they match them, under casefold().
+# Before the connecting-user check, which under edge_rebuild could otherwise name only admin.
+- name: Check that no built-in local user or group is declared absent
+  vars:
+    cluster_baseline_absent_built_ins: >-
+      {%- set found = namespace(places=[]) -%}
+      {%- for variable, declared, built_in in [('qumulo_local_users', qumulo_local_users | default([], true), ['admin', 'guest']),
+                                               ('qumulo_local_groups', qumulo_local_groups | default([], true), ['users', 'guests'])] -%}
+        {%- for entry in declared -%}
+          {%- if entry.state | default('present', true) == 'absent' and (entry.name | string).casefold() in built_in -%}
+            {%- set found.places = found.places + [variable ~ '[' ~ loop.index0 ~ '] ' ~ entry.name] -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ found.places }}
+  ansible.builtin.assert:
+    that: cluster_baseline_absent_built_ins | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: these entries declare a built-in local user or group absent, which the cluster never
+      deletes: {{ cluster_baseline_absent_built_ins | join(', ') }}. Remove each entry, or drop its state: absent.
+    quiet: true
+
+# The role carries a changed password over to its later tasks, but a deleted user leaves them nothing to connect as. A
+# token connection's user is known only from who-am-i, so this check leaves it to local_user's refusal at step 13, which
+# compares who-am-i's id. The user and the token are read as the plugin fills them from the host's variables, one the
+# host leaves unset from the controller's QUMULO_* variables; one given through an environment keyword is not seen
+# here, and a user this check misses falls through to that refusal. The names compare ignoring letter case; a login
+# name that misses, such as one qualified with the cluster's own name, falls through to it too.
+- name: Check that no local user declared absent is the user the play connects as
+  vars:
+    cluster_baseline_absent_connecting_users: >-
+      {{ [] if qumulo_api_token | default(none) | qumulo.cluster.connection_setting('uses_token', password=qumulo_api_password | default(none))
+         else qumulo_local_users | default([], true) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
+         | map(attribute='name')
+         | select('match', (qumulo_api_username | default(none) | qumulo.cluster.connection_setting('api_username') | regex_escape) ~ '$',
+                  ignorecase=true)
+         | list }}
+  ansible.builtin.assert:
+    that: cluster_baseline_absent_connecting_users | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: qumulo_local_users declares {{ cluster_baseline_absent_connecting_users | join(', ') }} absent,
+      and it is the user this play connects as, so every later request of the run would fail once it is deleted; delete
+      it from a run that connects as another user. qumulo_allow_management_disruption does not lift this.
+    quiet: true
+
+# The cluster keeps the names of local users and groups unique together, ignoring letter case, as observed on Qumulo
+# Core 7.10.3: a user and a group cannot share a name either. local_user and local_group find a name by its
+# casefold(), so two entries of one list would both apply to one user or group, and a user and a group would fail at
+# step 13 on the cluster's refusal, after the earlier steps had written.
+- name: Check that no two local users or groups have one name in any letter case
+  vars:
+    cluster_baseline_local_name_clashes: >-
+      {%- set entries = namespace(all=[]) -%}
+      {%- for variable, declared in [('qumulo_local_users', qumulo_local_users | default([], true)),
+                                     ('qumulo_local_groups', qumulo_local_groups | default([], true))] -%}
+        {%- for entry in declared -%}
+          {%- set entries.all = entries.all + [{'key': (entry.name | string).casefold(),
+                                                'place': variable ~ '[' ~ loop.index0 ~ '] ' ~ entry.name}] -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- set found = namespace(clashes=[]) -%}
+      {%- for key, claimants in entries.all | groupby('key') if claimants | length > 1 -%}
+        {%- set found.clashes = found.clashes + [claimants | map(attribute='place') | join(' and ')] -%}
+      {%- endfor -%}
+      {{ found.clashes }}
+  ansible.builtin.assert:
+    that: cluster_baseline_local_name_clashes | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: the cluster keeps the names of local users and groups unique together, ignoring letter
+      case, so each of these sets of entries claims one name: {{ cluster_baseline_local_name_clashes | join('; ') }}.
+      Keep one entry for each name. The role never changes the letter case of an existing user or group: to change
+      it, declare the old name absent in one run and the new one present in the next, which gives it a new id.
+    quiet: true
+
+# Step 21's check of the same entries, which names the host and the entry, where the key check below would refuse such
+# a state first with the argument check's message, which names neither. Step 21 runs it again, for its second entry
+# point too.
+- name: Refuse a state step 21 refuses on the targets' directories and on the relationships into each target
+  ansible.builtin.include_tasks: replication_states.yml
+  vars:
+    cluster_baseline_states_into: false
+    cluster_baseline_states_targets_of: ["{{ inventory_hostname }}"]
+    cluster_baseline_states_into_targets: true
+
+# Step 21's check, in replication.yml, of the target path of each relationship the host declares present, as its
+# target host declares it: repeated here so that it refuses before any step writes, with step 21's message, and before
+# the key check below refuses a key the entry does not take with the argument check's message, which names neither the
+# relationship nor the entry. The state check above has refused an entry that is not a mapping, or a state other than
+# present or absent.
+- name: Refuse a target path that its target host declares with a key other than path, as step 21 does
+  ansible.builtin.assert:
+    that: cluster_baseline_target_path_keys == []
+    fail_msg: "{{ inventory_hostname }}: {{ cluster_baseline_target_path_keys | join('; ') }}"
+    quiet: true
+  vars:
+    cluster_baseline_target_path_keys: >-
+      {%- set found = namespace(problems=[]) -%}
+      {%- for entry in qumulo_replication_relationships | default([], true) | select('mapping')
+            if entry.state | default('present', true) == 'present' -%}
+        {%- set target_name = entry.target | default('', true) -%}
+        {%- set path = (entry.target_path | default('', true) | string | regex_replace('/+$', '')) or '/' -%}
+        {%- if target_name is string and target_name in hostvars and path != '/' -%}
+          {%- set declared = hostvars[target_name].qumulo_directories | default([], true) | select('mapping')
+                | selectattr('path', 'defined') | rejectattr('path', 'none')
+                | selectattr('path', 'regex', '^' ~ (path | regex_escape) ~ '/*$') | list -%}
+          {%- set attributes = declared | map('dict2items') | flatten | rejectattr('key', 'in', ['path', 'state']) | map(attribute='key') | list
+                + (['state: absent'] if declared | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent') | list else []) -%}
+          {%- if attributes -%}
+            {%- set found.problems = found.problems + [inventory_hostname ~ ':' ~ entry.source_path | default('?', true) ~ ' to ' ~ target_name
+                  ~ ':' ~ path ~ ': ' ~ target_name ~ ' declares the target path with ' ~ (attributes | unique(case_sensitive=true) | join(', '))
+                  ~ '; declare it path only, since replication sets its attributes from the source'] -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ found.problems }}
+
+- name: Check the keys of the hub's and the replication targets' variables that the run hands to a role
+  ansible.builtin.include_tasks: other_hosts_keys.yml

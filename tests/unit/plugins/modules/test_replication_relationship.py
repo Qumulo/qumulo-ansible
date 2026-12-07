@@ -174,6 +174,7 @@ def expect_delete(fake, record, snapshots_before=(), snapshots_after=()):
     """One record's delete, between the snapshot lists the task reads before and after its deletes."""
     fake.expect("GET", SNAPSHOTS, response={"entries": list(snapshots_before), "paging": {"next": ""}})
     fake.expect("GET", source_route(record["id"]), response=configuration(record), etag=ETAG)
+    fake.expect("GET", status_route(record["id"]), response=record)
     fake.expect("DELETE", source_route(record["id"]), if_match=ETAG)
     if snapshots_before:
         fake.expect("GET", SNAPSHOTS, response={"entries": list(snapshots_after), "paging": {"next": ""}})
@@ -366,6 +367,62 @@ def test_a_412_retry_leaves_another_writer_s_change_to_an_undeclared_key(fake_ap
 
     assert result["changed"] is True, result.get("msg")
     assert result["relationship"]["replication_enabled"] is False
+
+
+def test_the_diff_after_a_412_retry_that_writes_shows_another_writer_s_change_as_before(fake_api, run_module, fake_clock):
+    """Another writer's replication_enabled is in the re-read the retry was built on, so the diff does not show it as the task's."""
+    fake = fake_api()
+    fake.expect("GET", STATUSES, response=[status()])
+    fake.expect("GET", source_route(REL_ID), response=configuration(status()), etag='"A"')
+    fake.expect("PATCH", source_route(REL_ID), body={"target_address": FLOATING}, if_match='"A"', status=412, response=HASH_MISMATCH)
+    fake.expect("GET", source_route(REL_ID), response=configuration(status(replication_enabled=False)), etag='"B"')
+    fake.expect("PATCH", source_route(REL_ID), body={"target_address": FLOATING}, if_match='"B"')
+    fake.expect("GET", status_route(REL_ID), response=status(address=FLOATING, replication_enabled=False))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "target_address": FLOATING}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"] == {
+        "before": {"relationship": described(status(replication_enabled=False)), "records": []},
+        "after": {"relationship": described(status(address=FLOATING, replication_enabled=False)), "records": []},
+    }
+
+
+def test_the_diff_after_a_412_whose_re_read_already_holds_the_change_shows_no_change(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    fake.expect("GET", STATUSES, response=[status()])
+    fake.expect("GET", source_route(REL_ID), response=configuration(status()), etag='"A"')
+    fake.expect("PATCH", source_route(REL_ID), body={"replication_enabled": False}, if_match='"A"', status=412, response=HASH_MISMATCH)
+    fake.expect("GET", source_route(REL_ID), response=configuration(status(replication_enabled=False)), etag='"B"')
+    fake.expect("GET", status_route(REL_ID), response=status(replication_enabled=False))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "replication_enabled": False}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["diff"]["before"] == result["diff"]["after"] == {"relationship": described(status(replication_enabled=False)), "records": []}
+
+
+def test_the_diff_before_takes_its_settings_from_the_configuration_read_and_its_status_from_the_first_read(fake_api, run_module):
+    """Without a 412 the PATCH is built on a new read of the configuration, so another writer's replication_enabled is in the before.
+
+    The configuration holds no status, so the before keeps the job state of the status list and the after that of the read-back.
+    """
+    fake = fake_api()
+    fake.expect("GET", STATUSES, response=[status()])
+    fake.expect("GET", source_route(REL_ID), response=configuration(status(replication_enabled=False)), etag='"A"')
+    fake.expect("PATCH", source_route(REL_ID), body={"target_address": FLOATING}, if_match='"A"')
+    fake.expect("GET", status_route(REL_ID), response=status(address=FLOATING, replication_enabled=False, job_state="REPLICATION_RUNNING"))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "target_address": FLOATING}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"] == {
+        "before": {"relationship": described(status(replication_enabled=False)), "records": []},
+        "after": {"relationship": described(status(address=FLOATING, replication_enabled=False, job_state="REPLICATION_RUNNING")), "records": []},
+    }
 
 
 def test_check_mode_predicts_the_create_and_writes_nothing(fake_api, run_module):
@@ -626,6 +683,38 @@ def test_a_lost_create_that_listing_cannot_find_fails_without_sending_it_again(f
     assert "no new record" in result["msg"] and "G-REPL-ONESHOT" in result["msg"]
 
 
+FORBIDDEN = {"error_class": "permission_denied_error", "description": "test"}
+
+
+def test_a_lost_create_whose_listing_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    expect_checks(fake)
+    fake.expect("POST", SOURCES, raises=ConnectionResetError())
+    fake.expect("GET", STATUSES, status=403, response=FORBIDDEN)
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back failed: GET" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert writes(fake) == [("POST", SOURCES)]
+
+
+def test_a_reconciled_lost_create_whose_record_read_is_refused_fails_as_changed_with_the_reads_status(fake_api, run_module):
+    """The listing found the new record, so the create took effect; the read of the record fails."""
+    fake = fake_api()
+    expect_checks(fake)
+    fake.expect("POST", SOURCES, raises=ConnectionResetError())
+    fake.expect("GET", STATUSES, response=[pending()])
+    fake.expect("GET", status_route(NEW_ID), status=403, response=FORBIDDEN)
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert "this task had already created" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+
+
 def test_a_lost_create_that_listing_finds_twice_fails_naming_both(fake_api, run_module):
     fake = fake_api()
     expect_checks(fake)
@@ -762,6 +851,17 @@ def test_a_file_just_deleted_does_not_count_though_the_aggregates_still_do(fake_
     assert (result["source_empty"], result["source_files"], result["source_bytes"]) == (True, 1, 8192), result.get("msg")
 
 
+def test_a_source_listed_from_an_object_bridge_is_counted_from_the_same_aggregates_fields(fake_api, run_module):
+    """7.11.0 adds bridge_listing to the aggregates, on the directory and on each child; the counts ignore it."""
+    fake = fake_api()
+    child = {"name": "a.txt", "type": "FS_FILE_TYPE_FILE", "id": "40", "num_files": "1", "capacity_usage": "4096", "bridge_listing": "LISTED"}
+    expect_checks(fake, aggregate={**aggregates(files=1, capacity=8192), "bridge_listing": "LISTED", "files": [child]})
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS}, check_mode=True)
+
+    assert (result["source_empty"], result["source_files"], result["source_bytes"]) == (False, 1, 8192), result.get("msg")
+
+
 def test_the_walk_stops_at_the_first_object_and_counts_links_and_other_objects(fake_api, run_module):
     fake = fake_api()
     expect_checks(
@@ -796,6 +896,7 @@ def test_a_create_that_reaches_another_cluster_is_deleted_at_once_and_fails(fake
     fake.expect("POST", SOURCES, body=create_body(), response=configuration(wrong))
     fake.expect("GET", status_route(NEW_ID), response=wrong)
     fake.expect("GET", source_route(NEW_ID), response=configuration(wrong), etag=ETAG)
+    fake.expect("GET", status_route(NEW_ID), response=wrong)
     fake.expect("DELETE", source_route(NEW_ID), if_match=ETAG)
 
     result = run_module(replication_relationship, {**CONNECTION, **ARGS})
@@ -815,6 +916,7 @@ def test_a_changed_peer_is_untouched_when_the_new_create_reaches_the_wrong_clust
     fake.expect("POST", SOURCES, body=create_body(), response=configuration(wrong))
     fake.expect("GET", status_route(NEW_ID), response=wrong)
     fake.expect("GET", source_route(NEW_ID), response=configuration(wrong), etag=ETAG)
+    fake.expect("GET", status_route(NEW_ID), response=wrong)
     fake.expect("DELETE", source_route(NEW_ID), if_match=ETAG)
 
     result = run_module(replication_relationship, {**CONNECTION, **ARGS, "recreate_changed_peer": True})
@@ -953,6 +1055,7 @@ def test_create_false_deletes_only_previous_uuid_records_at_the_declared_address
     fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
     for record in (at_address, unreachable):
         fake.expect("GET", source_route(record["id"]), response=configuration(record), etag=ETAG)
+        fake.expect("GET", status_route(record["id"]), response=record)
         fake.expect("DELETE", source_route(record["id"]), if_match=ETAG)
 
     result = run_module(
@@ -1049,6 +1152,7 @@ def test_with_both_releases_one_create_replaces_both_ended_records(fake_api, run
     fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
     for record in (first, second):
         fake.expect("GET", source_route(record["id"]), response=configuration(record), etag=ETAG)
+        fake.expect("GET", status_route(record["id"]), response=record)
         fake.expect("DELETE", source_route(record["id"]), if_match=ETAG)
     releases = [f"dr01:/replicas/edge01-projects@{REL_ID}:O3", f"dr01:/replicas/edge01-projects@{OLD_ID}:O3"]
 
@@ -1301,6 +1405,7 @@ def test_absent_also_deletes_records_of_previous_target_uuids_in_any_state(fake_
     fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
     for record in records[:2]:
         fake.expect("GET", source_route(record["id"]), response=configuration(record), etag=ETAG)
+        fake.expect("GET", status_route(record["id"]), response=record)
         fake.expect("DELETE", source_route(record["id"]), if_match=ETAG)
 
     result = run_module(replication_relationship, {**CONNECTION, **ARGS, "previous_target_cluster_uuids": [OLD_TARGET_UUID], "state": "absent"})
@@ -1341,6 +1446,7 @@ def test_absent_treats_a_delete_answered_404_as_done(fake_api, run_module):
     fake.expect("GET", STATUSES, response=[status()])
     fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
     fake.expect("GET", source_route(REL_ID), response=configuration(status()), etag=ETAG)
+    fake.expect("GET", status_route(REL_ID), response=status())
     fake.expect("DELETE", source_route(REL_ID), status=404, response={"error_class": "relationship_manager_relationship_not_found_error"})
 
     result = run_module(replication_relationship, {**CONNECTION, **ARGS, "state": "absent"})
@@ -1353,6 +1459,7 @@ def test_a_lost_delete_is_reconciled_by_reading(fake_api, run_module):
     fake.expect("GET", STATUSES, response=[status()])
     fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
     fake.expect("GET", source_route(REL_ID), response=configuration(status()), etag=ETAG)
+    fake.expect("GET", status_route(REL_ID), response=status())
     fake.expect("DELETE", source_route(REL_ID), raises=ConnectionResetError())
     fake.expect("GET", status_route(REL_ID), status=404, response={"error_class": "relationship_manager_relationship_not_found_error"})
 
@@ -1367,6 +1474,7 @@ def test_a_lost_delete_of_a_record_still_there_fails(fake_api, run_module):
     fake.expect("GET", STATUSES, response=[status()])
     fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
     fake.expect("GET", source_route(REL_ID), response=configuration(status()), etag=ETAG)
+    fake.expect("GET", status_route(REL_ID), response=status())
     fake.expect("DELETE", source_route(REL_ID), raises=ConnectionResetError())
     fake.expect("GET", status_route(REL_ID), response=status())
 
@@ -1374,6 +1482,22 @@ def test_a_lost_delete_of_a_record_still_there_fails(fake_api, run_module):
 
     assert result["failed"] is True
     assert result["maybe_applied"] is True
+
+
+def test_a_lost_delete_whose_read_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", STATUSES, response=[status()])
+    fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
+    fake.expect("GET", source_route(REL_ID), response=configuration(status()), etag=ETAG)
+    fake.expect("GET", status_route(REL_ID), response=status())
+    fake.expect("DELETE", source_route(REL_ID), raises=ConnectionResetError())
+    fake.expect("GET", status_route(REL_ID), status=403, response=FORBIDDEN)
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "state": "absent"})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back failed: GET" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
 
 
 def test_absent_in_check_mode_predicts_the_deletes_and_writes_nothing(fake_api, run_module):
@@ -1404,7 +1528,8 @@ def test_a_failure_after_the_create_reports_what_the_task_had_done(fake_api, run
     expect_create(fake, create_body(), pending())
     fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
     fake.expect("GET", source_route(OLD_ID), response=configuration(old), etag=ETAG)
-    fake.expect("DELETE", source_route(OLD_ID), if_match=ETAG, status=412, response={"error_class": "replication_source_relationship_hash_mismatch_error"})
+    fake.expect("GET", status_route(OLD_ID), response=old)
+    fake.expect("DELETE", source_route(OLD_ID), if_match=ETAG, status=403, response={"error_class": "unknown"})
 
     result = run_module(replication_relationship, {**CONNECTION, **ARGS, "recreate_changed_peer": True})
 
@@ -1434,3 +1559,212 @@ def test_the_create_sends_no_if_match(fake_api, run_module):
     result = run_module(replication_relationship, {**CONNECTION, **ARGS})
 
     assert result["changed"] is True, result.get("msg")
+
+
+# A declared setting another writer changed after the module's first read (#479)
+
+
+def test_a_declared_setting_another_writer_changed_after_the_first_read_is_patched_too(fake_api, run_module):
+    """The first read shows replication_enabled true, as the task declares; another client sets it false before the
+    configuration read the PATCH is built on."""
+    fake = fake_api()
+    fake.expect("GET", STATUSES, response=[status()])
+    fake.expect("GET", source_route(REL_ID), response=configuration(status(replication_enabled=False)), etag=ETAG)
+    fake.expect("PATCH", source_route(REL_ID), body={"target_address": FLOATING, "replication_enabled": True}, if_match=ETAG)
+    fake.expect("GET", status_route(REL_ID), response=status(address=FLOATING))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "target_address": FLOATING, "replication_enabled": True}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"]["before"]["relationship"]["replication_enabled"] is False
+    assert result["diff"]["after"]["relationship"]["replication_enabled"] is True
+
+
+def test_a_412_retry_patches_a_declared_setting_another_writer_changed_since_the_first_read(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    fake.expect("GET", STATUSES, response=[status()])
+    fake.expect("GET", source_route(REL_ID), response=configuration(status()), etag='"A"')
+    fake.expect("PATCH", source_route(REL_ID), body={"target_address": FLOATING}, if_match='"A"', status=412, response=HASH_MISMATCH)
+    fake.expect("GET", source_route(REL_ID), response=configuration(status(replication_enabled=False)), etag='"B"')
+    fake.expect("PATCH", source_route(REL_ID), body={"target_address": FLOATING, "replication_enabled": True}, if_match='"B"')
+    fake.expect("GET", status_route(REL_ID), response=status(address=FLOATING))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "target_address": FLOATING, "replication_enabled": True})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert fake_clock.sleeps == [0.5]
+
+
+def test_a_patch_carries_only_a_declared_setting_that_matched_at_the_first_read_when_the_rest_is_already_made(fake_api, run_module):
+    """Another client has already moved the address the first read showed differing, and set replication_enabled false."""
+    fake = fake_api()
+    fake.expect("GET", STATUSES, response=[status()])
+    fake.expect("GET", source_route(REL_ID), response=configuration(status(address=FLOATING, replication_enabled=False)), etag=ETAG)
+    fake.expect("PATCH", source_route(REL_ID), body={"replication_enabled": True}, if_match=ETAG)
+    fake.expect("GET", status_route(REL_ID), response=status(address=FLOATING))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "target_address": FLOATING, "replication_enabled": True})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+
+
+def test_a_failure_after_the_patch_names_the_settings_the_patch_carried(fake_api, run_module):
+    """The PATCH carries replication_enabled alone, since another client already moved the address; the leftover's delete
+    then fails, and the failure says what the task had changed."""
+    fake = fake_api()
+    ended = status(OLD_ID, state="ENDED")
+    fake.expect("GET", STATUSES, response=[ended, status()])
+    fake.expect("GET", source_route(REL_ID), response=configuration(status(address=FLOATING, replication_enabled=False)), etag=ETAG)
+    fake.expect("PATCH", source_route(REL_ID), body={"replication_enabled": True}, if_match=ETAG)
+    fake.expect("GET", status_route(REL_ID), response=status(address=FLOATING))
+    fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
+    fake.expect("GET", source_route(OLD_ID), response=configuration(ended), etag=ETAG)
+    fake.expect("GET", status_route(OLD_ID), response=ended)
+    fake.expect("DELETE", source_route(OLD_ID), if_match=ETAG, status=403, response={"error_class": "permission_denied_error", "description": "denied"})
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "target_address": FLOATING, "replication_enabled": True})
+
+    assert result["failed"] is True
+    assert result["changed"] is True
+    assert result["msg"].endswith("; this task had already changed replication_enabled")
+
+
+# A 412 on a record's DELETE reads the record again, checks it is still one the task deletes, and deletes again (#489).
+ETAG_AGAIN = '"ncbMsB"'
+ABSENT = {**CONNECTION, **ARGS, "state": "absent"}
+
+
+def expect_delete_412(fake, record, again):
+    """The first DELETE of record answered 412, then the re-read of its configuration and status, again."""
+    fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
+    fake.expect("GET", source_route(record["id"]), response=configuration(record), etag=ETAG)
+    fake.expect("GET", status_route(record["id"]), response=record)
+    fake.expect("DELETE", source_route(record["id"]), if_match=ETAG, status=412, response=HASH_MISMATCH)
+    fake.expect("GET", source_route(record["id"]), response=configuration(again), etag=ETAG_AGAIN)
+    fake.expect("GET", status_route(record["id"]), response=again)
+
+
+def test_absent_deletes_a_record_another_client_changed_after_a_412(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    record = status()
+    fake.expect("GET", STATUSES, response=[record])
+    expect_delete_412(fake, record, status(replication_enabled=False))
+    fake.expect("DELETE", source_route(REL_ID), if_match=ETAG_AGAIN)
+
+    result = run_module(replication_relationship, ABSENT)
+
+    assert result["changed"] is True, result.get("msg")
+    assert [record["id"] for record in result["deleted"]] == [REL_ID]
+
+
+def test_absent_refuses_a_record_whose_reread_after_a_412_reaches_another_target(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    record = status()
+    fake.expect("GET", STATUSES, response=[record])
+    expect_delete_412(fake, record, status(uuid=UNKNOWN_UUID))
+
+    result = run_module(replication_relationship, ABSENT)
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        f"source record {REL_ID} was changed by another client after this task read it, and is now {REL_ID} (ESTABLISHED, to {UNKNOWN_UUID} at "
+        f"{ADDRESS}:3712), which this task does not delete; re-run the task"
+    )
+    assert not result.get("changed")
+    assert writes(fake) == [("DELETE", source_route(REL_ID))]
+
+
+def test_absent_takes_a_record_gone_on_its_reread_after_a_412_as_done(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    fake.expect("GET", STATUSES, response=[status()])
+    fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
+    fake.expect("GET", source_route(REL_ID), response=configuration(status()), etag=ETAG)
+    fake.expect("GET", status_route(REL_ID), response=status())
+    fake.expect("DELETE", source_route(REL_ID), if_match=ETAG, status=412, response=HASH_MISMATCH)
+    fake.expect("GET", source_route(REL_ID), status=404, response={"error_class": "relationship_manager_relationship_not_found_error"})
+
+    result = run_module(replication_relationship, ABSENT)
+
+    assert result["changed"] is False, result.get("msg")
+    assert result["notes"] == [f"source record {REL_ID} was already gone"]
+
+
+def test_a_changed_peer_moved_off_the_declared_address_after_a_412_is_not_deleted(fake_api, run_module, fake_clock):
+    """Beside a match, a changed peer is replaced only at the declared address or of a previous UUID."""
+    fake = fake_api()
+    old = status(OLD_ID, uuid=OLD_TARGET_UUID)
+    fake.expect("GET", STATUSES, response=[old, status()])
+    expect_delete_412(fake, old, status(OLD_ID, uuid=OLD_TARGET_UUID, address=NAT))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "blackout_windows": [WINDOW], "blackout_window_timezone": "America/Los_Angeles"})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"source record {OLD_ID} was changed by another client after this task read it")
+
+
+def test_create_false_does_not_delete_a_previous_uuid_record_moved_off_the_declared_address_after_a_412(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    old = status(OLD_ID, uuid=OLD_TARGET_UUID)
+    fake.expect("GET", STATUSES, response=[old])
+    expect_delete_412(fake, old, status(OLD_ID, uuid=OLD_TARGET_UUID, address=NAT))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "create": False, "previous_target_cluster_uuids": [OLD_TARGET_UUID]})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"source record {OLD_ID} was changed by another client after this task read it")
+
+
+# The cluster's ETag for a source record covers only its configuration, so the record's status is read just before the
+# first DELETE too, and the caller's test runs on it (#489).
+
+
+def test_create_false_does_not_delete_a_previous_uuid_record_moved_off_the_declared_address_since_the_list(fake_api, run_module):
+    fake = fake_api()
+    old = status(OLD_ID, uuid=OLD_TARGET_UUID)
+    fake.expect("GET", STATUSES, response=[old])
+    fake.expect("GET", SNAPSHOTS, response={"entries": [], "paging": {"next": ""}})
+    fake.expect("GET", source_route(OLD_ID), response=configuration(old), etag=ETAG)
+    fake.expect("GET", status_route(OLD_ID), response=status(OLD_ID, uuid=OLD_TARGET_UUID, address=NAT))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "create": False, "previous_target_cluster_uuids": [OLD_TARGET_UUID]})
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"source record {OLD_ID} was changed by another client after this task read it")
+    assert writes(fake) == []
+
+
+def test_a_create_that_reached_another_cluster_is_not_withdrawn_once_its_status_shows_the_declared_target(fake_api, run_module):
+    fake = fake_api()
+    expect_checks(fake)
+    wrong = pending(uuid=UNKNOWN_UUID)
+    fake.expect("POST", SOURCES, body=create_body(), response=configuration(wrong))
+    fake.expect("GET", status_route(NEW_ID), response=wrong)
+    fake.expect("GET", source_route(NEW_ID), response=configuration(wrong), etag=ETAG)
+    fake.expect("GET", status_route(NEW_ID), response=pending())
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS})
+
+    assert result["failed"] is True
+    assert result["changed"] is True
+    assert result["msg"].startswith(f"source record {NEW_ID} was changed by another client after this task read it")
+    assert "; this task had already created " in result["msg"]
+    assert writes(fake) == [("POST", SOURCES)]
+
+
+def test_a_record_a_create_replaces_that_another_client_moved_after_a_412_fails_as_changed(fake_api, run_module, fake_clock):
+    """The create took effect, so the refusal of the old record's delete names it and reports a change."""
+    fake = fake_api()
+    old = status(OLD_ID, uuid=OLD_TARGET_UUID)
+    expect_checks(fake, records=[old])
+    expect_create(fake, create_body(), pending())
+    expect_delete_412(fake, old, status(OLD_ID, uuid=OLD_TARGET_UUID, address=NAT))
+
+    result = run_module(replication_relationship, {**CONNECTION, **ARGS, "recreate_changed_peer": True})
+
+    assert result["failed"] is True
+    assert result["changed"] is True
+    assert result["msg"].startswith(f"source record {OLD_ID} was changed by another client after this task read it")
+    assert f"(id {NEW_ID})" in result["msg"].split("; this task had already created ")[1]

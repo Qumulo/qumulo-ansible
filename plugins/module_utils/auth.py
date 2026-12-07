@@ -12,9 +12,17 @@ from typing import ClassVar
 
 from ansible_collections.qumulo.cluster.plugins.module_utils import kerberos
 from ansible_collections.qumulo.cluster.plugins.module_utils.access_tokens import access_tokens_subset
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, Route, term_warning
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import (
+    QumuloApiError,
+    QumuloDeleted,
+    QumuloError,
+    QumuloMaybeApplied,
+    Route,
+    after_writes,
+    term_warning,
+)
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import SubsetUnavailable
-from ansible_collections.qumulo.cluster.plugins.module_utils.continuity import connecting_user, require_continuity
+from ansible_collections.qumulo.cluster.plugins.module_utils.continuity import is_connecting_user, require_continuity
 from ansible_collections.qumulo.cluster.plugins.module_utils.dirsvc import JOINED, find_ad_objects, not_joined, parse_ad_term, read_ad
 from ansible_collections.qumulo.cluster.plugins.module_utils.identity import (
     IdentityResolver,
@@ -25,7 +33,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.identity import (
     parse_trustee,
     render,
 )
-from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Action, Current, Resource
+from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Action, Current, Resource, not_confirmed, note_reconciled, read_after_lost
 from ansible_collections.qumulo.cluster.plugins.module_utils.saml import read_saml
 
 USERS = Route("/v1/users/", ("GET", "POST"))
@@ -61,8 +69,22 @@ def _wire_number(value):
     return "" if value is None else str(value)
 
 
+def same_name(a, b):
+    """Whether two local user or group names name the same one: the cluster keeps them unique under Unicode case folding."""
+    return a is not None and b is not None and a.casefold() == b.casefold()
+
+
 def find_by_name(entries, name):
-    return next((entry for entry in entries if entry["name"] == name), None)
+    return next((entry for entry in entries if same_name(entry["name"], name)), None)
+
+
+def _name_to_send(read, wanted):
+    """The name a write sends: the attempt's read's spelling of wanted, so a letter case another writer gave it stands."""
+    return read if same_name(read, wanted) else wanted
+
+
+def _built_in(name, built_in):
+    return any(same_name(name, entry) for entry in built_in)
 
 
 def normalize_user(user, group_names):
@@ -86,10 +108,11 @@ class LocalGroup(Resource):
     def __init__(self, module, client):
         super().__init__(module, client)
         self.name = self.params["name"]
-        if self.params["state"] == "absent" and self.name in BUILT_IN_GROUPS:
+        if self.params["state"] == "absent" and _built_in(self.name, BUILT_IN_GROUPS):
             raise QumuloError(f"'{self.name}' is a built-in group, which the cluster never deletes")
         self._users = None
         self._primary = []  # names of members whose primary group this is; the server owns those edges
+        self._named = []  # the cluster's names for the users the task's members names
 
     def describe(self):
         return f"local group '{self.name}'"
@@ -105,68 +128,143 @@ class LocalGroup(Resource):
     def normalize(self, current):
         return normalize_group(current.data["group"], current.data["members"])
 
+    def same(self, key, a, b):
+        if key == "name":
+            return same_name(a, b)
+        if key == "members" and not self.params["purge"]:
+            # Without purge, a, the group's members, need only include b, the members the task wants.
+            return {name.casefold() for name in b or []} <= {name.casefold() for name in a or []}
+        return super().same(key, a, b)
+
     def desired(self, before):
         gid = self.params.get("gid")
-        after = {"name": self.name, "gid": before.get("gid") if gid is None else gid, "members": list(before.get("members", []))}
+        held = list(before.get("members", []))
+        after = {"name": before.get("name", self.name), "gid": before.get("gid") if gid is None else gid, "members": held}
         wanted = self.params.get("members")
         if wanted is not None:
-            keep = set(self._primary) if self.params["purge"] else set(after["members"])
-            after["members"] = sorted(set(wanted) | keep)
-            self._check_users(set(after["members"]) - set(before.get("members", [])))
+            keep = set(self._primary) if self.params["purge"] else set(held)
+            self._named = sorted(self._member_names(wanted, held))
+            after["members"] = sorted(set(self._named) | keep)
         return after
 
+    def _member_names(self, wanted, held):
+        """The cluster's names for the users wanted names: a member's as the group's read shows it, another user's as the
+        list of users shows it."""
+        members = {name.casefold(): name for name in held}
+        new = [name for name in wanted if name.casefold() not in members]
+        return {members[name.casefold()] for name in wanted if name.casefold() in members} | self._check_users(new)
+
+    def declared(self, after):
+        declared = {"name": after["name"], **{key: after[key] for key in ("gid", "members") if self.params.get(key) is not None}}
+        if "members" in declared and not self.params["purge"]:
+            # The other members after holds are a copy of the first read, which another writer may change before the read-back.
+            declared["members"] = self._named
+        return declared
+
     def create(self, after):
-        group = self.client.post(GROUPS, body={"name": self.name, "gid": _wire_number(after["gid"])}).data
-        self._add(group["id"], after["members"])
+        self.unsent = [f"add {name}" for name in after["members"]]
+        try:
+            group_id = self.client.post(GROUPS, body={"name": after["name"], "gid": _wire_number(after["gid"])}).data["id"]
+        except QumuloMaybeApplied as lost:
+            group_id = self.carry_on_after(lost, lambda: self._listed_with_gid(after["gid"]))["id"]
+        self._members(group_id, after["members"], [], [f"created {self.describe()}"])
 
     def update(self, current, after, keys):
+        done, adding, removing = [], [], []
+        if "members" in keys:
+            before = {member["name"] for member in current.data["members"]}
+            adding, removing = sorted(set(after["members"]) - before), sorted(before - set(after["members"]))
+        self.unsent = [*(f"add {name}" for name in adding), *(f"remove {name}" for name in removing)]
         if "gid" in keys:
-            seen = {}
 
             def build(data):
                 if _number(data.get("gid")) == after["gid"]:
-                    seen["group"] = data
                     return None
-                return {"id": current.id, "name": self.name, "gid": _wire_number(after["gid"])}
+                return {"id": current.id, "name": _name_to_send(data["name"], after["name"]), "gid": _wire_number(after["gid"])}
 
-            # After a 412, the re-read may show another writer already set the gid; then nothing is written.
-            if self.client.read_modify_write(GROUP, build, method="PUT", params={"id": current.id}) is None and keys == ["gid"]:
-                self.wrote = False
-                self.reread = normalize_group(seen["group"], current.data["members"])
-        if "members" in keys:
-            before = {member["name"] for member in current.data["members"]}
-            self._add(current.id, sorted(set(after["members"]) - before))
-            self._remove(current.id, sorted(before - set(after["members"])))
+            try:
+                # After a 412, the re-read may show another writer already set the gid; then nothing is written.
+                if self.client.read_modify_write(GROUP, build, method="PUT", params={"id": current.id}) is not None:
+                    done.append(f"set the gid to {after['gid']}")
+            except QumuloMaybeApplied as lost:
+                self.carry_on_after(lost, lambda: _number(self.client.get(GROUP, params={"id": current.id}).data.get("gid")) == after["gid"])
+                done.append(f"set the gid to {after['gid']}")
+        self._members(current.id, adding, removing, done)
+        self.wrote = bool(done)
+
+    def _listed_with_gid(self, gid):
+        """The group as the list of groups shows it, when it has gid; else None."""
+        group = find_by_name(self.client.get(GROUPS).data, self.name)
+        return group if group is not None and _number(group.get("gid")) == gid else None
+
+    def settle(self, after):
+        observed = super().settle(after)
+        if not self.wrote:
+            # Another writer made every change the task asks for since the first read, so the read-back, with any other
+            # change made since, is the state before the task.
+            self.reread = observed
+        return observed
 
     def delete(self, current):
         self.client.delete(GROUP, params={"id": current.id})
 
     def _users_by_name(self):
+        """The users by their casefolded names."""
         if self._users is None:
-            self._users = {user["name"]: user for user in self.client.get(USERS).data}
+            self._users = {user["name"].casefold(): user for user in self.client.get(USERS).data}
         return self._users
 
     def _check_users(self, names):
+        """The cluster's names for the users names names. In check mode, a name no user has stays as written."""
         if not names:
-            return
-        missing = sorted(set(names) - set(self._users_by_name()))
-        for name in missing:
+            return set()
+        users, found = self._users_by_name(), set()
+        for name in sorted({name.casefold(): name for name in names}.values()):
+            user = users.get(name.casefold())
+            if user is not None:
+                found.add(user["name"])
+                continue
             if not self.module.check_mode:
                 raise QumuloError(f"{self.describe()}: local user '{name}' does not exist; create it with qumulo.cluster.local_user first")
             self.notes.append(f"local user '{name}' does not exist yet; an earlier task is expected to create it")
+            found.add(name)
+        return found
 
-    def _add(self, group_id, names):
-        for name in names:
+    def _members(self, group_id, adding, removing, done):
+        """Add adding and remove removing, appending each write that took to done; a failure names done. A member another
+        writer added or removed since the read is not written again, nor one whose user it deleted."""
+        if not adding and not removing:
+            return
+        with after_writes(done):
+            users = self._users_by_name()  # read here first after a gid PUT when the task only removes members
+        for name, add in [*((name, True) for name in adding), *((name, False) for name in removing)]:
+            self.sending()
+            user = users.get(name.casefold())
+            if user is None:
+                continue  # a member to remove whose user another writer deleted since the read
             try:
-                self.client.post(GROUP_MEMBERS, params={"id": group_id}, body={"member_id": self._users_by_name()[name]["id"]})
-            except QumuloApiError as e:
-                if not e.is_("auth_user_already_in_group_error"):  # added by another writer since the read
-                    raise
+                with after_writes(done):
+                    if not self._write_member(group_id, user["id"], add):
+                        continue
+            except QumuloMaybeApplied as lost:
+                self.carry_on_after(lost, lambda user_id=user["id"], add=add: self._holds(group_id, user_id) == add)
+            done.append(f"{'added' if add else 'removed'} {name}")
 
-    def _remove(self, group_id, names):
-        users = self._users_by_name()
-        for name in names:
-            self.client.delete(GROUP_MEMBER, params={"id": group_id, "member_id": users[name]["id"]})
+    def _write_member(self, group_id, user_id, add):
+        """Add or remove one member; False when another writer had already done so since the read."""
+        try:
+            if add:
+                self.client.post(GROUP_MEMBERS, params={"id": group_id}, body={"member_id": user_id})
+            else:
+                self.client.delete(GROUP_MEMBER, params={"id": group_id, "member_id": user_id})
+        except QumuloApiError as e:
+            if not e.is_("auth_user_already_in_group_error" if add else "auth_user_not_in_group_error"):
+                raise
+            return False
+        return True
+
+    def _holds(self, group_id, user_id):
+        return any(member["id"] == user_id for member in self.client.get(GROUP_MEMBERS, params={"id": group_id}).data)
 
 
 class LocalUser(Resource):
@@ -176,9 +274,10 @@ class LocalUser(Resource):
     def __init__(self, module, client):
         super().__init__(module, client)
         self.name = self.params["name"]
-        if self.params["state"] == "absent" and self.name in BUILT_IN_USERS:
+        if self.params["state"] == "absent" and _built_in(self.name, BUILT_IN_USERS):
             raise QumuloError(f"'{self.name}' is a built-in user, which the cluster never deletes")
         self._groups = None
+        self._user_id = None  # the existing user's id, which is compared with who-am-i's to find the connecting user
         self.connection_changed = False  # the task would change the password of the user it connects as
         self.connection_password_written = False  # and it did, so later tasks must connect with the new one
 
@@ -189,15 +288,19 @@ class LocalUser(Resource):
         user = find_by_name(self.client.get(USERS).data, self.name)
         if self._groups is None:
             self._groups = self.client.get(GROUPS).data
+        self._user_id = None if user is None else user["id"]
         return None if user is None else Current(user["id"], user)
 
     def normalize(self, current):
         return normalize_user(current.data, {group["id"]: group["name"] for group in self._groups})
 
+    def same(self, key, a, b):
+        return same_name(a, b) if key == "name" else super().same(key, a, b)
+
     def desired(self, before):
         creating = not before
         after = {
-            "name": self.name,
+            "name": before.get("name", self.name),
             "primary_group": self._primary_group(before),
             "uid": self._option("uid", before),
             "home_directory": self._option("home_directory", before) or None,
@@ -215,20 +318,21 @@ class LocalUser(Resource):
 
     def _primary_group(self, before):
         name = self.params.get("primary_group") or before.get("primary_group") or DEFAULT_PRIMARY_GROUP
-        if find_by_name(self._groups, name) is not None:
-            return name
+        group = find_by_name(self._groups, name)
+        if group is not None:
+            return group["name"]
         if not self.module.check_mode:
             raise QumuloError(f"{self.describe()}: local group '{name}' does not exist; create it with qumulo.cluster.local_group first")
         self.notes.append(f"local group '{name}' does not exist yet; an earlier task is expected to create it")
         return Pending(name)
 
     def _check_password_change(self):
-        if self.name == "admin" and not self.params["allow_admin_password_change"]:
+        if same_name(self.name, "admin") and not self.params["allow_admin_password_change"]:
             raise QumuloError(
                 "changing the password of admin also changes the console and SSH password of every node (G-ADMIN-OS); "
                 "set allow_admin_password_change: true to do it"
             )
-        if self.name == connecting_user(self.client):
+        if is_connecting_user(self.client, self._user_id):
             require_continuity(
                 self.params,
                 f"local user '{self.name}' is the user this task connects as, and its password would change",
@@ -238,7 +342,7 @@ class LocalUser(Resource):
 
     def _body(self, after):
         return {
-            "name": self.name,
+            "name": after["name"],
             "primary_group": find_by_name(self._groups, after["primary_group"])["id"],
             "uid": _wire_number(after["uid"]),
             "home_directory": after["home_directory"],
@@ -247,14 +351,40 @@ class LocalUser(Resource):
     def create(self, after):
         self.client.post(USERS, body={**self._body(after), "password": after["password"]})
 
+    def declared(self, after):
+        # desired() reads an empty primary_group as unset, so it is not declared either.
+        options = [key for key in ("uid", "home_directory", "password") if self.params.get(key) is not None]
+        if self.params.get("primary_group"):
+            options.append("primary_group")
+        return {"name": after["name"], **{key: after[key] for key in options}}
+
     def update(self, current, after, keys):
         password = after["password"] if "password" in keys else None
-        body = {"id": current.id, **self._body(after), "password": password}
-        self.client.read_modify_write(USER, lambda data: body, method="PUT", params={"id": current.id})
+        declared = self.declared(after)
+        wanted = {key: value for key, value in self._body(after).items() if key in declared and key != "name"}
+
+        def build(data):
+            if not self.left_to_write(self.normalize(Current(current.id, data)), after):
+                return None
+            # The PUT replaces the whole user, so the options the task leaves unset go back as the latest read holds them.
+            stored = {key: data.get(key) for key in ("primary_group", "uid", "home_directory")}
+            return {"id": current.id, "name": _name_to_send(data["name"], after["name"]), **stored, **wanted, "password": password}
+
+        # The read before an attempt, the first or a re-read after a 412, may already show every option the task sets; then
+        # nothing is written.
+        self.wrote = self.client.read_modify_write(USER, build, method="PUT", params={"id": current.id}) is not None
         if password is not None and self.connection_changed:
             self.connection_password_written = True
             if not self.client.params.get("api_token"):
                 self.client.params["api_password"] = password  # a later login in this run uses the new password
+
+    def check_delete(self, current):
+        if is_connecting_user(self.client, current.id):
+            require_continuity(
+                self.params,
+                f"local user '{self.name}' is the user this task connects as, and the task would delete it",
+                "connect later tasks as another user",
+            )
 
     def delete(self, current):
         self.client.delete(USER, params={"id": current.id})
@@ -306,6 +436,7 @@ class RoleMember:
             parse_trustee(spec)  # a bare name fails here, before any request
         self.identities = IdentityResolver(client, check_mode=module.check_mode)
         self.notes = []
+        self.answers = {}  # auth_id -> the cluster's 400 to a write _write took as another client's, for _converge to show
 
     def run(self):
         removing = self.params["state"] == "absent" or (self.params["purge"] and not self.params["members"])
@@ -335,7 +466,11 @@ class RoleMember:
         after = self.members([*(ident for auth_id, ident in current.items() if auth_id not in remove), *add])
         changed = bool(add or remove)
         if changed and not self.module.check_mode:
-            after = self._apply(add, remove)
+            after, changed = self._apply(add, [current[auth_id] for auth_id in remove])
+            if not changed:
+                # Another client made every write the task asks for since its read, so the read-back is the state before
+                # the task too.
+                before = after
         return self._result(changed, before, after)
 
     def _removed(self):
@@ -358,29 +493,84 @@ class RoleMember:
         return result
 
     def _check_continuity(self, removed):
-        me = None
         for ident in removed:
-            if ident.get("domain") != "LOCAL":
-                continue
-            me = me or connecting_user(self.client)
-            if ident.get("name") == me:
+            # who-am-i's id is the connecting principal's auth_id, which keys the members, an AD user's included.
+            if is_connecting_user(self.client, ident["auth_id"]):
                 require_continuity(
                     self.params,
-                    f"the task would remove {me}, the user this task connects as, from {self.role}",
+                    f"the task would remove {ident.get('name') or ident['auth_id']}, the user this task connects as, from {self.role}",
                     "connect later tasks as a user that keeps the privileges they need",
                 )
 
     def _apply(self, add, remove):
-        for ident in add:
-            self.client.post(ROLE_MEMBERS, params={"role": self.role}, body={"auth_id": ident["auth_id"]})
-        for auth_id in remove:
-            self.client.delete(ROLE_MEMBER, params={"role": self.role, "auth_id": auth_id})
-        current = role_members(self.client, self.role)
+        """Assign the identities add and remove those of remove, then read the members back; returns the members read
+        and whether the task made any of the writes.
+
+        An assignment the cluster answers as a duplicate, or a removal as of no member, is another client's write since
+        the task's read, so it is not the task's. A write whose answer was lost is settled by reading the members, and
+        the writes after it that the same read shows another client already made are dropped: when the read shows the
+        lost write took, the rest are sent, since they were never sent before; otherwise the task fails, naming them.
+        """
+        pending = [*((True, ident) for ident in add), *((False, ident) for ident in remove)]
+        done, current = [], None  # current: the members as read after the last write, when that read was its settling
+        while pending:
+            assigning, ident = pending.pop(0)
+            try:
+                with after_writes(done):
+                    wrote = self._write(assigning, ident)
+                current = None
+            except QumuloMaybeApplied as lost:
+                current = read_after_lost(lost, self._writes(pending), lambda: role_members(self.client, self.role))
+                took = (ident["auth_id"] in current) == assigning
+                pending = [(a, i) for a, i in pending if (i["auth_id"] in current) != a]  # less those the read shows made
+                # With writes after it, the lost write's own member decides; the task's last is held to the whole change.
+                converge = self._converge(add, remove, current) if not took or not pending else ""
+                if converge:
+                    raise not_confirmed(lost, converge, self._writes(pending)) from None
+                note_reconciled(self.notes)
+                wrote = True
+            if wrote:
+                done.append(f"{'assigned' if assigning else 'removed'} {render(ident)}")
+        if current is None:
+            with after_writes(done):
+                current = role_members(self.client, self.role)
+        converge = self._converge(add, remove, current)
+        if converge:
+            raise QumuloError(converge, changed=bool(done))
+        return self.members(current.values()), bool(done)
+
+    def _write(self, assigning, ident):
+        """Assign or remove one identity; False when another client had already done so since the task's read."""
+        try:
+            if assigning:
+                self.client.post(ROLE_MEMBERS, params={"role": self.role}, body={"auth_id": ident["auth_id"]})
+            else:
+                self.client.delete(ROLE_MEMBER, params={"role": self.role, "auth_id": ident["auth_id"]})
+        except QumuloApiError as e:
+            if not e.is_("duplicate_member_error" if assigning else "no_such_member_error"):
+                raise
+            self.answers[ident["auth_id"]] = f"HTTP {e.status} {e.error_class}: {e.description}"
+            return False
+        return True
+
+    @staticmethod
+    def _writes(pending):
+        """The writes pending plans, named as a failure lists them."""
+        return [f"{'assign' if assigning else 'remove'} {render(ident)}" for assigning, ident in pending]
+
+    def _converge(self, add, remove, current):
+        """Why current, the role's members as read, does not show every assignment and removal of the task; "" when it does.
+
+        It ends with what the cluster answered a write of those that _write took as another client's, which the read
+        contradicts.
+        """
         missing = [ident for ident in add if ident["auth_id"] not in current]
-        left = [auth_id for auth_id in remove if auth_id in current]
-        if missing or left:
-            raise QumuloError(f"role '{self.role}' did not converge: {len(missing)} not assigned, {len(left)} not removed", changed=True)
-        return self.members(current.values())
+        left = [ident for ident in remove if ident["auth_id"] in current]
+        if not missing and not left:
+            return ""
+        answers = [self.answers[ident["auth_id"]] for ident in (*missing, *left) if ident["auth_id"] in self.answers]
+        answered = f" (the cluster answered {'; '.join(answers)})" if answers else ""
+        return f"role '{self.role}' did not converge: {len(missing)} not assigned, {len(left)} not removed{answered}"
 
     @staticmethod
     def members(identities):
@@ -547,7 +737,11 @@ class Role(Resource):
         if found is None:
             return None
         if self.params["state"] == "absent":
-            self._check_no_members(found[0])
+            try:
+                self._check_no_members(found[0])
+            except RoleMissing:  # another client deleted the role since the list was read, which state: absent wants
+                self.notes.append(self.already_gone_note())
+                return None
         return Current(found[0], found[1])
 
     def _check_no_members(self, name):
@@ -569,7 +763,7 @@ class Role(Resource):
         after = {
             "name": before.get("name", self.name),
             "description": self._option("description", before, ""),
-            "privileges": sorted(self._option("privileges", before, [])),
+            "privileges": sorted(set(self._option("privileges", before, []))),
         }
         keys = self.changes(before, after, creating=not before)
         if self.built_in and keys:
@@ -577,6 +771,9 @@ class Role(Resource):
         if "privileges" in keys and after["privileges"]:
             self._check_privileges(after["privileges"])
         return after
+
+    def declared(self, after):
+        return {key: after[key] for key in ("description", "privileges") if self.params.get(key) is not None}
 
     def _option(self, name, before, default):
         value = self.params.get(name)
@@ -596,19 +793,26 @@ class Role(Resource):
 
     def update(self, current, after, keys):
         def build(data):
-            seen = normalize_role(current.id, data)
-            changed = self.changes(seen, after, creating=False)
-            if not changed:
-                self.reread = seen
-                return None
-            return {key: after[key] for key in changed}
+            return {key: after[key] for key in self.left_to_write(normalize_role(current.id, data), after)} or None
 
-        # After a 412, the re-read may show another writer already made the change; then nothing is written.
-        self.wrote = self.client.read_modify_write(ROLE, build, method="PATCH", params={"name": current.id}) is not None
+        # After a 412, the re-read may show another writer already set every option the task sets; then nothing is written.
+        # A role that does not exist reads as http_not_found_error, as a missing route does (QUIRK-030), and every
+        # supported release has the route, so a 404 to that read, or to the PATCH and the read after it, is a role
+        # deleted since the task's read.
+        self.wrote = self.client.read_modify_write(ROLE, build, method="PATCH", params={"name": current.id}, missing_route_is_deleted=True) is not None
 
     def delete(self, current):
-        etag = self.client.get(ROLE, params={"name": current.id}).etag
-        self.client.delete(ROLE, params={"name": current.id}, if_match=etag)
+        def check(data):
+            try:
+                self._check_no_members(current.id)  # another client may have added a member since fetch() read them
+            except RoleMissing as e:
+                raise QumuloDeleted(str(e)) from None
+            self.reread = normalize_role(current.id, data)
+
+        first = self.client.get(ROLE, params={"name": current.id})
+        # The role's name is its id, which a PATCH cannot change, and a change to its description or privileges does not
+        # stop the retry. A missing role reads as http_not_found_error (QUIRK-030), as in update().
+        self.client.delete_if_match(ROLE, check, params={"name": current.id}, first=first, missing_route_is_deleted=True)
 
 
 class AuthCacheClear(Action):

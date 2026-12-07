@@ -41,7 +41,7 @@ Anything else that connects with that user's token loses access then, until it h
          api_password: "{{ qumulo_api_password | default('') }}"
          api_token: "{{ qumulo_api_token | default('') }}"
          validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-         ca_path: "{{ qumulo_ca_path | default(omit) }}"
+         ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
          expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
      tasks:
        - name: Rotate the token this play connects with

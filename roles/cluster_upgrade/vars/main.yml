@@ -1,0 +1,22 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# cluster_upgrade_artifact_dir as the role reads it, a null taking the default as an unset one does: the edge_rebuild
+# role's default expression, as cluster_upgrade_artifact_dir's default is.
+cluster_upgrade_artifact_root: >-
+  {{ ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default('')) if cluster_upgrade_artifact_dir is none
+     else cluster_upgrade_artifact_dir }}
+# This host's restore lock, one file under each directory its restore takes it under: replication_pair_artifact_dir,
+# edge_rebuild_artifact_dir and artifacts beside the inventory, a null or empty one read as unset, as
+# playbooks/upgrade.yml's upgrade_locks, whose take this role renews.
+cluster_upgrade_restore_locks: >-
+  {{ [replication_pair_artifact_dir | default(none, true), edge_rebuild_artifact_dir | default(none, true),
+      ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default(''))]
+     | select | map('regex_replace', '(?<=.)/+$', '') | unique(case_sensitive=true)
+     | product([inventory_hostname ~ '/restore/lock']) | map('join', '/') | list }}
+
+# The seconds each poll of a wait gets beyond its delay before the wait ends by the clock, which runs out once every
+# poll its retries allow has had its delay and this much more. A poll of a cluster that answers takes about a second, so
+# such a wait ends by its retries as it did before the clock, while a poll whose connection hangs, up to
+# request_timeout, cannot stretch the wait past the clock (#655).
+cluster_upgrade_poll_allowance: 10

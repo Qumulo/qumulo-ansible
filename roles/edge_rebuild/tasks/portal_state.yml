@@ -1,0 +1,17 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# A rebuild passes portal_pair a portal_pair_state twice, in its include's vars: absent at the drain and present at the
+# replay's portal step, step 16. consents.yml includes this once with each, as item and in the include's vars, so
+# portal_pair_state here is the value that portal_pair would read at that step. Only -e outranks an include's vars, so
+# any -e differs from one of the two and is refused, while an inventory value or a set_fact passes.
+- name: Refuse a portal_pair_state given with -e, which outranks the one the rebuild passes portal_pair
+  ansible.builtin.assert:
+    that: portal_pair_state == item
+    fail_msg: >-
+      {{ inventory_hostname }}: the run gives -e portal_pair_state={{ 'null' if portal_pair_state is none else portal_pair_state }},
+      which a rebuild never takes: it outranks the absent that the rebuild's drain passes portal_pair and the present
+      that the replay's portal step, step 16, passes it, so the drain would pair the edge where it should drain and
+      delete the portal, or step 16 would decommission where it should pair the new edge. Remove it from the command
+      line.
+    quiet: true

@@ -2,21 +2,22 @@
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
 # meta/argument_specs.yml documents each variable.
-replication_pair_target_port: 3712
 replication_pair_target_directories: []
-replication_pair_target_capacity: null
-replication_pair_release: []
 replication_pair_previous_target_uuids: []
 replication_pair_previous_source_uuids: []
 replication_pair_inventory_cluster_uuids: []
 replication_pair_source_path_pending: false
-replication_pair_target_gone: false
-replication_pair_strict_capacity: false
 replication_pair_on_held: fail
 replication_pair_check_pass: false
 replication_pair_wait_timeout: 600
-replication_pair_source_host: ""
+# The restore entry point's timeouts, named for the restore as its argument spec documents them.
+replication_restore_wait_timeout: 86400  # noqa: var-naming[no-role-prefix]
+replication_restore_reverse_timeout: 300  # noqa: var-naming[no-role-prefix]
+replication_restore_reconnect_timeout: 1800  # noqa: var-naming[no-role-prefix]
+replication_restore_resume_window: 86400  # noqa: var-naming[no-role-prefix]
+replication_restore_poll_delay: 30  # noqa: var-naming[no-role-prefix]
 # The edge_rebuild role's directory, as the inventory sets it or as that role
 # defaults it, since the restore's files sit beside its rebuild reports.
 replication_pair_artifact_dir: >-
-  {{ edge_rebuild_artifact_dir | default(ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default(''))) }}
+  {{ edge_rebuild_artifact_dir if edge_rebuild_artifact_dir | default(none) is not none
+     else ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default('')) }}

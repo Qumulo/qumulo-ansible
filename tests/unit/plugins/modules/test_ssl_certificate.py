@@ -162,8 +162,7 @@ def test_old_certificate_still_served_at_the_deadline_fails_reporting_the_change
     result = run_module(ssl_certificate, {**CONNECTION, "certificate": CA_SHAPED, "private_key": KEY, "wait_timeout": 10})
 
     assert (result["failed"], result["changed"]) == (True, True)
-    assert "edge01.example.com:8000 still serves" in result["msg"]
-    assert "after 10s" in result["msg"]
+    assert f"installed the certificate, but it is not served after 10s: edge01.example.com:8000 serves {sha(BARE_LEAF)}" in result["msg"]
 
 
 def test_chain_that_does_not_verify_for_api_host_needs_allow_management_disruption(fake_api, run_module, monkeypatch, verifies):
@@ -268,3 +267,38 @@ def test_probe_addresses_take_api_port_unless_they_name_a_port(fake_api, run_mod
 
     assert result["changed"] is False, result.get("msg")
     assert served.calls == [address]
+
+
+def test_a_lost_put_whose_certificate_is_never_served_fails_as_maybe_applied(fake_api, run_module, monkeypatch, verifies):
+    fake = fake_api()
+    fake.expect("PUT", CERTIFICATE, raises=URLError(ConnectionResetError(104, "Connection reset by peer")))
+    Served(monkeypatch, {"edge01.example.com:8000": [BARE_LEAF]})
+
+    result = run_module(ssl_certificate, {**CONNECTION, "certificate": CA_SHAPED, "private_key": KEY, "wait_timeout": 10})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "may or may not have been applied" in result["msg"]
+    assert f"the new certificate is not served after 10s: edge01.example.com:8000 serves {sha(BARE_LEAF)}" in result["msg"]
+    assert "installed the certificate" not in result["msg"]
+    assert result["served"] == {"edge01.example.com:8000": sha(BARE_LEAF)}
+    assert KEY not in json.dumps(result)
+    assert len(writes(fake)) == 1
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["answered", "lost"])
+def test_a_certificate_not_served_names_each_stale_address_with_what_it_serves(fake_api, run_module, monkeypatch, verifies, lost):
+    fake = fake_api()
+    if lost:
+        fake.expect("PUT", CERTIFICATE, raises=URLError(ConnectionResetError(104, "Connection reset by peer")))
+    else:
+        fake.expect("PUT", CERTIFICATE)
+    Served(monkeypatch, {"edge01.example.com:8000": [BARE_LEAF], "10.0.0.5:443": [BARE_LEAF, OSError("timed out")]})
+
+    result = run_module(
+        ssl_certificate, {**CONNECTION, "certificate": CA_SHAPED, "private_key": KEY, "probe": ["edge01.example.com", "10.0.0.5:443"], "wait_timeout": 10}
+    )
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result.get("maybe_applied") is (True if lost else None)
+    assert f"not served after 10s: 10.0.0.5:443 is unreachable (timed out), edge01.example.com:8000 serves {sha(BARE_LEAF)}" in result["msg"]
+    assert "still serves" not in result["msg"]

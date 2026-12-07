@@ -74,8 +74,8 @@ options:
         For a name the node has cached, the server answers 500 C(network_timeout_error) after about a minute. The client
         never sends a 500 again. If that answer comes within O(request_timeout) the task fails with it at once. With the
         default O(request_timeout) of 60 seconds it usually does not, so the client sends the find again until
-        O(retry_timeout) is spent and the task fails with the message that the address is unreachable for O(retry_timeout) seconds, with a reason that ends
-        in "timed out".
+        O(retry_timeout) is spent and the task fails with the message that the address is unreachable at the end of its
+        retry limit, O(retry_timeout) seconds, with a reason that ends in "timed out".
       - The cluster caches a miss of a local name for about a minute, and creating the name does not lift it (QUIRK-017).
         A local name looked up just before it is created stays unresolvable for about a minute, to every module that
         resolves it.
@@ -188,8 +188,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Read the identity configuration
   qumulo.cluster.identity_info:
   register: identity

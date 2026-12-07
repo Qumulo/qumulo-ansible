@@ -73,8 +73,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # The keytab is a standalone KDC's, for a cluster outside Active Directory; a cluster joined to a domain takes none.
 # The file lookup decrypts a file encrypted with ansible-vault. Make one with
 #   mkdir -p files
@@ -158,21 +159,20 @@ diff:
       sample: "changed, not shown: keys"
 status:
   description: The HTTP status of a request the cluster answered with an error, such as a refused keytab PUT.
-  returned: on a failure the cluster answered with an HTTP error, except when turning
-    use_alt_security_identities_mapping back on failed
+  returned: on a failure the cluster answered with an HTTP error
   type: int
   sample: 400
 error_class:
   description: The error class of a request the cluster answered with an error, such as a refused keytab PUT.
-  returned: on a failure the cluster answered with an HTTP error, except when turning
-    use_alt_security_identities_mapping back on failed
+  returned: on a failure the cluster answered with an HTTP error
   type: str
   sample: keytab_parse_error
 maybe_applied:
   description:
-    - True when a write was sent and the connection was lost, and the read-back did not confirm it. The writes are the
-      keytab's PUT or DELETE, and the settings PUT that turns use_alt_security_identities_mapping back on; nothing is
-      read back after that PUT. The module fails with C(changed) true.
+    - True when a write was sent and the connection was lost, or a gateway answered with HTTP 502 or 504, and reading
+      back did not confirm it or failed. The writes are the keytab's PUT or DELETE, and the settings PUT that turns
+      use_alt_security_identities_mapping back on, which is the one write that fails at once, since nothing is read back
+      after it. The module fails with C(changed) true.
   returned: on such a failure
   type: bool
   sample: true
@@ -180,14 +180,14 @@ expected:
   description:
     - The entries the module wrote, when the read-back after the write held others. Both this and RV(observed) are
       empty when only the keys differ.
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {entries: [{principal: nfs/edge01.corp.example.com@CORP.EXAMPLE.COM, version: 3, enctype: KERBEROS_ENCRYPTION_TYPE_AES256_CTS_HMAC_SHA1_96}]}
 observed:
   description: The entries the cluster returned on that read-back.
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {entries: [{principal: nfs/edge01.corp.example.com@CORP.EXAMPLE.COM, version: 2, enctype: KERBEROS_ENCRYPTION_TYPE_AES256_CTS_HMAC_SHA1_96}]}
 """

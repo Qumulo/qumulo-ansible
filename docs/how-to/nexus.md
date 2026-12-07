@@ -86,28 +86,26 @@ edge needs a new one.
      nexus_join_key: "{{ vault_nexus_join_key | default('') }}"
    ```
 
-A host that declares its own `qumulo_monitoring` ignores the group's, so put `nexus_join_key` inside that dict, as an
-encrypted value
+A host that declares its own `qumulo_monitoring` ignores the group's, so put `nexus_join_key` inside that dict, as a
+reference to the host's `vault_nexus_join_key`
 ([Keep secrets out of the inventory](store-secrets.md#encrypt-a-value-inside-a-dict-or-a-list-item)).
 
 ```yaml
-# inventory/host_vars/edge01.yml
+# inventory/host_vars/edge01.yml, beside the vault_nexus_join_key of step 2
 qumulo_monitoring:
   enabled: true
   nexus:
     nexus_enabled: true
     nexus_capability_remote_support: true
-  nexus_join_key: !vault |
-    $ANSIBLE_VAULT;1.1;AES256
-    ...
+  nexus_join_key: "{{ vault_nexus_join_key }}"
 ```
 
 ### Register with an API token
 
 With a token, the registration mints a single-use join key for each cluster, so no key is kept in the inventory.
 
-1. Encrypt the token, giving `qumulo_nexus_api_token` at the variable name prompt, and paste the output into the group
-   file.
+1. Encrypt the token, giving `vault_qumulo_nexus_api_token` at the variable name prompt, and paste the output into
+   the group file, with a line that sets `qumulo_nexus_api_token` to refer to it.
 
    ```sh
    ansible-vault encrypt_string --prompt
@@ -115,9 +113,10 @@ With a token, the registration mints a single-use join key for each cluster, so 
 
    ```yaml
    # inventory/group_vars/qumulo_clusters.yml
-   qumulo_nexus_api_token: !vault |
+   vault_qumulo_nexus_api_token: !vault |
      $ANSIBLE_VAULT;1.1;AES256
      ...
+   qumulo_nexus_api_token: "{{ vault_qumulo_nexus_api_token }}"
    ```
 
 2. When the token's user belongs to more than one Nexus organization, say which one the cluster joins.
@@ -178,7 +177,7 @@ Save this as `nexus-check.yml` in the project directory; its header is the one i
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Read the Nexus connection and registration
@@ -205,6 +204,13 @@ If registration fails, or the status stays `PENDING_REGISTRATION`, a join key ma
 A join key in the inventory is always tried before the token.
 [Troubleshooting](../reference/troubleshooting.md#a-change-that-may-or-may-not-have-been-applied) lists the message
 for a registration whose answer was lost.
+
+When a read of the registration status fails after a write that took effect, the task fails with `changed: true` and
+a message that ends with what it had already done, such as `this task had already stored the join key, sent rotate`
+([the messages](../reference/troubleshooting.md#a-failure-after-a-write-that-took-effect)).
+After a rotate whose answer was lost, the message is the one the paragraph above links to.
+Run `nexus-check.yml` as above: at `REGISTERED`, a rerun changes nothing; at `PENDING_REGISTRATION`, go on as the
+previous paragraph says.
 
 ## Variants
 
@@ -264,7 +270,7 @@ listing it as decommissioned.
          api_password: "{{ qumulo_api_password | default('') }}"
          api_token: "{{ qumulo_api_token | default('') }}"
          validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-         ca_path: "{{ qumulo_ca_path | default(omit) }}"
+         ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
          expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
      tasks:
        - name: Retire the UUID the edge had before its rebuild

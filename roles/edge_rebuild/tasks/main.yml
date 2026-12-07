@@ -1,6 +1,10 @@
 ---
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
+
+- name: Refuse a consent the inventory gives, since it belongs to the run that needs it
+  ansible.builtin.include_tasks: consents.yml
+
 # In a rebuild in one run, preconditions.yml checks what the replay needs from
 # the inventory before the predestroy phase drains anything. What only the new
 # edge can show, its state and its certificate, the replay checks once the
@@ -9,8 +13,8 @@
   ansible.builtin.assert:
     that:
       - edge_rebuild_phase | default('') in ['predestroy', 'replay', 'all']
-      - edge_rebuild_phase != 'all' or edge_rebuild_reinstall_tasks is defined
-      - edge_rebuild_artifact_dir | length > 0
+      - edge_rebuild_phase != 'all' or edge_rebuild_reinstall_tasks | default(none) is not none
+      - edge_rebuild_artifact_root | length > 0
     fail_msg: >-
       {{ inventory_hostname }}: edge_rebuild_phase must be predestroy, replay or all, and all needs
       edge_rebuild_reinstall_tasks, the tasks file that reinstalls the edge between the two phases. A host that comes
@@ -26,7 +30,7 @@
 - name: Name this run's artifacts
   ansible.builtin.set_fact:
     edge_rebuild_stamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
-    edge_rebuild_host_dir: "{{ edge_rebuild_artifact_dir }}/{{ inventory_hostname }}"
+    edge_rebuild_host_dir: "{{ edge_rebuild_artifact_root }}/{{ inventory_hostname }}"
 
 - name: Check what the replay needs before anything changes
   ansible.builtin.include_tasks: preconditions.yml

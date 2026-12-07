@@ -214,7 +214,7 @@ def test_a_lost_create_of_a_disabled_key_that_took_is_noted_and_the_key_disabled
 
     assert not result.get("failed"), result.get("msg")
     assert result["security_key"]["enabled"] is False
-    assert "the create was confirmed by reading back after a lost connection" in result["notes"]
+    assert result["notes"] == ["write reconciled after a lost connection"]  # the note of role_member and local_group (#637)
 
 
 def test_a_lost_create_of_a_disabled_key_that_did_not_take_fails_as_maybe_applied(fake_api, run_module, keys):
@@ -228,6 +228,22 @@ def test_a_lost_create_of_a_disabled_key_that_did_not_take_fails_as_maybe_applie
 
     assert result["failed"] is True
     assert result["maybe_applied"] is True
+    assert result["msg"].endswith("; not sent after the lost write: set enabled; run the task again")
+    assert "PATCH /v1/file-system/security/keys/2" not in writes(fake)
+
+
+def test_a_lost_create_of_a_disabled_key_whose_read_fails_names_the_patch_never_sent(fake_api, run_module, keys):
+    """As role_member's and local_group's: the failed read names the write the task did not send (#637)."""
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, status=404, response=MISSING)
+    fake.expect("POST", "/v1/file-system/security/keys/", raises=ConnectionResetError())
+    fake.expect("GET", KEY_PATH, status=500, response=error("internal_error"))  # retry_timeout 0: asked once
+
+    result = run(run_module, private_key=keys["legal"].pem, enabled=False, retry_timeout=0)
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "; reading back failed: " in result["msg"]
+    assert result["msg"].endswith("; not sent after the lost write: set enabled; run the task again")
     assert "PATCH /v1/file-system/security/keys/2" not in writes(fake)
 
 
@@ -366,7 +382,7 @@ def test_a_lost_replace_with_a_new_comment_that_took_is_noted_and_the_comment_pa
 
     assert not result.get("failed"), result.get("msg")
     assert result["security_key"]["comment"] == "2027"
-    assert "the replace was confirmed by reading back after a lost connection" in result["notes"]
+    assert result["notes"] == ["write reconciled after a lost connection"]
 
 
 def test_a_lost_replace_with_a_new_comment_that_did_not_take_sends_no_patch(fake_api, run_module, keys):
@@ -381,6 +397,7 @@ def test_a_lost_replace_with_a_new_comment_that_did_not_take_sends_no_patch(fake
 
     assert result["failed"] is True
     assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on comment, public_key; not sent after the lost write: set comment; run the task again")
     assert "PATCH /v1/file-system/security/keys/2" not in writes(fake)
 
 
@@ -391,7 +408,7 @@ def test_a_patch_refused_after_a_replace_fails_as_changed_naming_the_replace(fak
     fake.expect("GET", "/v1/file-system/security/keys/2/key-replacement-challenge", response={"challenge": CHALLENGE})
     fake.expect("POST", "/v1/file-system/security/keys/2/replace", body=ANY, if_match=ETAG, response=stored(keys["new"]))
     fake.expect("GET", "/v1/file-system/security/keys/2", response=stored(keys["new"]), etag='"AgAAAA"')
-    fake.expect("PATCH", "/v1/file-system/security/keys/2", status=412, response=error("db_revision_mismatch_error"))
+    fake.expect("PATCH", "/v1/file-system/security/keys/2", status=403, response=error("api_access_denied_error"))
 
     result = run(run_module, private_key=keys["new"].pem, old_private_key=keys["legal"].pem, comment="2027")
 
@@ -427,6 +444,8 @@ def test_a_lost_replace_whose_read_back_fails_fails_as_changed_and_maybe_applied
     assert result["changed"] is True
     assert result["maybe_applied"] is True
     assert "reading back failed" in result["msg"]
+    assert result["msg"].endswith("; not sent after the lost write: set comment; run the task again")
+    assert (result["status"], result["error_class"]) == (500, "internal_error")
     assert "PATCH /v1/file-system/security/keys/2" not in writes(fake)
 
 
@@ -563,6 +582,21 @@ def test_a_key_nothing_uses_is_deleted_by_its_id(fake_api, run_module, keys):
     assert result["diff"]["before"]["public_key"] == keys["legal"].public_key
 
 
+def test_a_key_another_client_deleted_before_its_usages_were_read_is_already_absent(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("GET", "/v1/file-system/security/keys/2/usages?limit=1000", status=404, response=MISSING)
+    fake.expect("GET", KEY_PATH, status=404, response=MISSING)
+
+    result = run(run_module, state="absent", diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["security_key"]) == (False, {})
+    assert result["notes"] == ["another client deleted key legal-hold after this task read it"]
+    assert result["diff"] == {"before": {}, "after": {}}
+    assert writes(fake) == []
+
+
 def test_a_missing_key_is_already_absent(fake_api, run_module):
     fake = fake_api()
     fake.expect("GET", KEY_PATH, status=404, response=MISSING)
@@ -626,3 +660,304 @@ def test_removal_with_a_private_key_in_the_task_needs_no_openssl(fake_api, run_m
 
     assert not result.get("failed"), result.get("msg")
     assert result["changed"] is False
+
+
+# Another writer
+
+
+def test_the_read_back_ignores_another_writers_disable_when_the_task_sets_only_the_comment(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", "/v1/file-system/security/keys/2", body={"comment": "holds"}, if_match=ETAG, response=stored(keys["legal"], comment="holds"))
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"], comment="holds", disabled=True), etag='"AwAAAA"')
+
+    result = run(run_module, comment="holds")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["security_key"]["enabled"] is False
+
+
+def test_a_lost_patch_is_reconciled_when_another_writer_changed_the_comment(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"], disabled=True), etag=ETAG)
+    fake.expect("PATCH", "/v1/file-system/security/keys/2", body={"disabled": False}, if_match=ETAG, raises=ConnectionResetError())
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"], comment="moved"), etag='"AwAAAA"')
+
+    result = run(run_module, enabled=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert result["security_key"]["comment"] == "moved"
+
+
+def test_a_lost_patch_that_did_not_apply_fails_as_maybe_applied_on_enabled_alone(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"], disabled=True), etag=ETAG)
+    fake.expect("PATCH", "/v1/file-system/security/keys/2", body={"disabled": False}, if_match=ETAG, raises=ConnectionResetError())
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"], comment="moved", disabled=True), etag='"AwAAAA"')
+
+    result = run(run_module, enabled=True)
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on enabled")
+
+
+def test_a_lost_comment_patch_that_did_not_apply_fails_as_maybe_applied_on_the_comment(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", "/v1/file-system/security/keys/2", body={"comment": "holds"}, if_match=ETAG, raises=ConnectionResetError())
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag='"AwAAAA"')
+
+    result = run(run_module, comment="holds")
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on comment")
+
+
+# The PATCH of the comment or enabled alone reads the key again after a 412 and retries (#489). The replace, and the
+# PATCHes after a create or a replace, are sent once: another client changed the key, and the task says so.
+PRECONDITION_FAILED = error("db_revision_mismatch_error")
+KEY_ID_PATH = "/v1/file-system/security/keys/2"
+
+
+def test_a_412_on_the_comment_reads_again_and_keeps_another_writers_disable(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", KEY_ID_PATH, response=stored(keys["legal"], disabled=True), etag='"AgAAAA"')
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match='"AgAAAA"', response=stored(keys["legal"], comment="holds", disabled=True))
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"], comment="holds", disabled=True), etag='"AwAAAA"')
+
+    result = run(run_module, diff=True, public_key=keys["legal"].public_key, comment="holds")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["security_key"]["enabled"] is False
+    assert result["diff"]["before"]["enabled"] is False
+
+
+def test_a_412_whose_reread_already_holds_the_comment_writes_nothing_more(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", KEY_ID_PATH, response=stored(keys["legal"], comment="holds"), etag='"AgAAAA"')
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"], comment="holds"), etag='"AgAAAA"')
+
+    result = run(run_module, comment="holds")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert writes(fake) == [f"PATCH {KEY_ID_PATH}"]
+
+
+def test_a_412_on_every_attempt_fails_with_the_412_and_no_change(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+    for etag in ('"AgAAAA"', '"AwAAAA"'):
+        fake.expect("GET", KEY_ID_PATH, response=stored(keys["legal"]), etag=etag)
+        fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=etag, status=412, response=PRECONDITION_FAILED)
+
+    result = run(run_module, comment="holds")
+
+    assert result["failed"] is True
+    assert (result["status"], result["error_class"]) == (412, "db_revision_mismatch_error")
+    assert not result.get("changed")
+    assert len(writes(fake)) == 3
+
+
+def test_a_412_whose_reread_finds_the_key_deleted_fails_as_deleted(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", KEY_ID_PATH, status=404, response=MISSING)
+
+    result = run(run_module, comment="holds")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(
+        "key legal-hold was deleted by another client after this task read it, so the task's write to it was not applied; re-run the task "
+        "(HTTP 404 fs_change_lock_key_store_no_such_key_error"
+    )
+    assert not result.get("changed")
+
+
+def test_a_412_whose_reread_shows_the_key_renamed_writes_nothing(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", KEY_ID_PATH, response={**stored(keys["legal"]), "name": "legal-hold-2026"}, etag='"AgAAAA"')
+
+    result = run(run_module, comment="holds")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "key legal-hold was renamed to 'legal-hold-2026' by another client after this task read it, so the task's write to it was not applied; re-run the task"
+    )
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_whose_reread_shows_another_public_key_writes_nothing(fake_api, run_module, keys):
+    """Another client replaced the key the task declares; the collection does not write over that change."""
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", KEY_ID_PATH, response=stored(keys["other"]), etag='"AgAAAA"')
+
+    result = run(run_module, public_key=keys["legal"].public_key, comment="holds")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "key legal-hold had its public key replaced by another client after this task read it, so the task's write to it was not applied; re-run the task"
+    )
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_whose_reread_shows_the_key_enabled_checks_its_usages_before_disabling_it(fake_api, run_module, keys):
+    """The first read showed the key disabled, so no usage was read; another client enabled it, and a policy uses it."""
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"], disabled=True), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", KEY_ID_PATH, response=stored(keys["legal"]), etag='"AgAAAA"')
+    fake.expect("GET", f"{KEY_ID_PATH}/usages?limit=1000", response=usages(("snapshot_policy", "1")))
+
+    result = run(run_module, comment="holds", enabled=False)
+
+    assert result["failed"] is True
+    assert result["msg"] == "key legal-hold cannot be disabled while it is used by snapshot_policy 1, which the cluster refuses"
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_replace_fails_saying_nothing_was_written(fake_api, run_module, keys):
+    """Nothing: neither the public key nor the comment the PATCH after the replace would have set."""
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("GET", f"{KEY_ID_PATH}/key-replacement-challenge", response={"challenge": CHALLENGE})
+    fake.expect("POST", f"{KEY_ID_PATH}/replace", body=ANY, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+
+    result = run(run_module, private_key=keys["new"].pem, old_private_key=keys["legal"].pem, comment="2027")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "another client changed key legal-hold after this task read it, so nothing was written; run the task again (HTTP 412 db_revision_mismatch_error: test)"
+    )
+    assert (result["status"], result["error_class"]) == (412, "db_revision_mismatch_error")
+    assert not result.get("changed")
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_patch_after_a_replace_fails_as_changed_saying_what_was_done(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("GET", f"{KEY_ID_PATH}/key-replacement-challenge", response={"challenge": CHALLENGE})
+    fake.expect("POST", f"{KEY_ID_PATH}/replace", body=ANY, if_match=ETAG, response=stored(keys["new"]))
+    fake.expect("GET", KEY_ID_PATH, response=stored(keys["new"]), etag='"AgAAAA"')
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "2027"}, if_match='"AgAAAA"', status=412, response=PRECONDITION_FAILED)
+
+    result = run(run_module, private_key=keys["new"].pem, old_private_key=keys["legal"].pem, comment="2027")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "another client changed key legal-hold after this task replaced its public key, so the task's change of comment was not "
+        "applied; run the task again (HTTP 412 db_revision_mismatch_error: test)"
+    )
+    assert result["changed"] is True
+    assert len(writes(fake)) == 2
+
+
+def test_a_412_on_the_patch_after_a_create_fails_as_changed_saying_the_key_is_not_disabled(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, status=404, response=MISSING)
+    fake.expect("POST", "/v1/file-system/security/keys/", body=ANY, response=stored(keys["legal"]))
+    fake.expect("GET", KEY_ID_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"disabled": True}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+
+    result = run(run_module, private_key=keys["legal"].pem, enabled=False)
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "another client changed key legal-hold after this task registered it, so the key was not disabled; run the task again "
+        "(HTTP 412 db_revision_mismatch_error: test)"
+    )
+    assert result["changed"] is True
+    assert len(writes(fake)) == 2
+
+
+def test_a_412_whose_reread_shows_another_public_key_writes_nothing_though_the_task_gives_none(fake_api, run_module, keys):
+    """A task that sets only the comment does not retry onto key material another client replaced in the window."""
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"comment": "holds"}, if_match=ETAG, status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", KEY_ID_PATH, response=stored(keys["other"]), etag='"AgAAAA"')
+
+    result = run(run_module, comment="holds")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("key legal-hold had its public key replaced by another client after this task read it")
+    assert not result.get("changed")
+    assert len(writes(fake)) == 1
+
+
+# A 404 on the replace, on the PATCH after a create or a replace, or on their reads, whose read of the key by its id
+# answers 404 too, says another client deleted the key (#489). The three are still sent once.
+GONE = f"(HTTP 404 fs_change_lock_key_store_no_such_key_error: {MISSING['description']})"
+
+
+@pytest.mark.parametrize("answered_404", ["challenge", "replace"])
+def test_a_key_deleted_before_the_replace_fails_as_deleted_with_no_change(fake_api, run_module, keys, answered_404):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    if answered_404 == "challenge":
+        fake.expect("GET", f"{KEY_ID_PATH}/key-replacement-challenge", status=404, response=MISSING)
+    else:
+        fake.expect("GET", f"{KEY_ID_PATH}/key-replacement-challenge", response={"challenge": CHALLENGE})
+        fake.expect("POST", f"{KEY_ID_PATH}/replace", body=ANY, if_match=ETAG, status=404, response=MISSING)
+    fake.expect("GET", KEY_ID_PATH, status=404, response=MISSING)
+
+    result = run(run_module, private_key=keys["new"].pem, old_private_key=keys["legal"].pem)
+
+    assert result["failed"] is True
+    assert (
+        result["msg"]
+        == f"key legal-hold was deleted by another client after this task read it, so the task's write to it was not applied; re-run the task {GONE}"
+    )
+    assert not result.get("changed")
+
+
+@pytest.mark.parametrize("answered_404", ["read", "patch"])
+def test_a_key_deleted_after_the_replace_fails_as_changed_saying_what_was_done(fake_api, run_module, keys, answered_404):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("GET", f"{KEY_ID_PATH}/key-replacement-challenge", response={"challenge": CHALLENGE})
+    fake.expect("POST", f"{KEY_ID_PATH}/replace", body=ANY, if_match=ETAG, response=stored(keys["new"]))
+    if answered_404 == "patch":
+        fake.expect("GET", KEY_ID_PATH, response=stored(keys["new"]), etag='"AgAAAA"')
+        fake.expect("PATCH", KEY_ID_PATH, body={"comment": "2027"}, if_match='"AgAAAA"', status=404, response=MISSING)
+    fake.expect("GET", KEY_ID_PATH, status=404, response=MISSING)
+
+    result = run(run_module, private_key=keys["new"].pem, old_private_key=keys["legal"].pem, comment="2027")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "key legal-hold was deleted by another client after this task replaced its public key, so the task's change of comment was not "
+        f"applied; re-run the task {GONE}"
+    )
+    assert result["changed"] is True
+
+
+def test_a_key_deleted_before_the_patch_after_a_create_fails_as_changed_saying_the_key_is_not_disabled(fake_api, run_module, keys):
+    fake = fake_api()
+    fake.expect("GET", KEY_PATH, status=404, response=MISSING)
+    fake.expect("POST", "/v1/file-system/security/keys/", body=ANY, response=stored(keys["legal"]))
+    fake.expect("GET", KEY_ID_PATH, response=stored(keys["legal"]), etag=ETAG)
+    fake.expect("PATCH", KEY_ID_PATH, body={"disabled": True}, if_match=ETAG, status=404, response=MISSING)
+    fake.expect("GET", KEY_ID_PATH, status=404, response=MISSING)
+
+    result = run(run_module, private_key=keys["legal"].pem, enabled=False)
+
+    assert result["failed"] is True
+    assert result["msg"] == f"key legal-hold was deleted by another client after this task registered it, so the key was not disabled; re-run the task {GONE}"
+    assert result["changed"] is True

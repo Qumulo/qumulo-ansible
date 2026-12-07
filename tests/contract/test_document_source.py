@@ -19,7 +19,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils import client as cl
 
 HERE = Path(__file__).resolve().parent
 CONTRACT_TESTS = HERE / "test_openapi_contract.py"
-CONNECTION_VARIABLES = [option["fallback"][1][0] for option in conftest.connection_argument_spec().values()]
+CONNECTION_VARIABLES = [option["fallback"][1][0] for option in conftest.connection_argument_spec().values() if "fallback" in option]
 # Text that only the document holds; none of it may reach a test run's output.
 CANARIES = ("/v9/canary-only-in-the-document", "CanaryOnlyInTheDocument", "canary description only in the document")
 REQUIRED_CANARY = "canary_required_only_in_the_document"

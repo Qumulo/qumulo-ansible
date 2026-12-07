@@ -3,25 +3,46 @@
 # SPDX-License-Identifier: MIT
 # One move of sync.yml's wait: the target's source records, read every 5 seconds until the recovery point of each
 # waiting relationship on it is set and differs from replication_failover_moved_past, {id: recovery point}, within what
-# is left of replication_failover_sync_timeout. A job that reports an error does not end the wait, since a later
-# attempt can succeed while the error still shows (spec 011, research R19); a wait that runs out names it.
+# is left of replication_failover_sync_timeout. A job that reports an error does not end the wait, since a later attempt
+# can succeed while the error still shows (spec 011, research R19); a wait that runs out names it. A read that gets no
+# answer, a cluster that is not ready and a server error are polled past, as while a node restarts; any other failed
+# read ends the wait at once. Each read is sent once, with retry_timeout 0, since the wait owns the timing. The waits
+# also end by the clock, once every poll replication_failover_sync_timeout allows has had its delay and
+# replication_failover_poll_allowance more since they began: a poll whose connection hangs cannot stretch them past
+# that, and none whose polls take under 10 seconds on average, as an answering cluster's do, ends sooner than its
+# retries would.
 - name: Fix the recovery points this move waits past
   ansible.builtin.set_fact:
     replication_failover_sync_past: "{{ replication_failover_moved_past }}"
 
 - name: Wait until every recovery point moves, on {{ replication_failover_sync_target }}
   qumulo.cluster.replication_info:
+    cluster: "{{ replication_failover_sync_target }}"
     gather_subset: [source]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_failover_connections[replication_failover_sync_target] }}"
+    retry_timeout: 0
   register: replication_failover_sync_read
-  until: replication_failover_sync_lagging | length == 0
+  until: >-
+    (replication_failover_sync_read.replication is not defined and replication_failover_sync_read is not qumulo.cluster.polled_past)
+    or replication_failover_sync_lagging | length == 0
+    or replication_failover_sync_started | qumulo.cluster.seconds_since
+       >= (replication_failover_sync_timeout | int / 5) | round(0, 'ceil') * (5 + replication_failover_poll_allowance | int)
   retries: >-
-    {{ [((replication_failover_sync_timeout | int
-          - (now(utc=true) - (replication_failover_sync_started | to_datetime('%Y-%m-%dT%H:%M:%SZ'))).total_seconds()) / 5)
-        | round(0, 'ceil') | int, 0] | max }}
+    {{ [((replication_failover_sync_timeout | int - replication_failover_sync_started | qumulo.cluster.seconds_since) / 5) | round(0, 'ceil') | int, 0]
+       | max }}
   delay: 5
   failed_when: false
+
+# A read the wait polls past ends it only at its timeout, once its retries or its clock have run out.
+- name: Fail when the recovery points could not be read
+  ansible.builtin.fail:
+    msg: >-
+      The failback's wait could not read the recovery points on {{ replication_failover_sync_target }}
+      {{- (' within ' ~ replication_failover_sync_timeout ~ ' seconds; its last read failed') if replication_failover_sync_ran_out else '' }}:
+      {{ replication_failover_sync_read.msg | default('no message') }}. Nothing was sent;
+      {{ 'run again to resume.' if replication_failover_sync_ran_out else 'fix what it names, then run again to resume.' }}
+  when: replication_failover_sync_read.replication is not defined
+  vars:
+    replication_failover_sync_ran_out: "{{ replication_failover_sync_read is qumulo.cluster.polled_past }}"
 
 - name: Fail when a recovery point did not move in time
   ansible.builtin.fail:

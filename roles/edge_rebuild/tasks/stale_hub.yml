@@ -3,56 +3,91 @@
 # SPDX-License-Identifier: MIT
 # Keyed on the old edge's UUID, never on a name, which the hub's portals need
 # not keep unique.
-- name: Record how to connect to the hub
-  ansible.builtin.include_role:
-    name: qumulo.cluster.cluster_baseline
-    tasks_from: connections.yml
-  vars:
-    cluster_baseline_connection_hosts: ["{{ qumulo_portal.hub }}"]
-
 - name: Read the hub's portals
   qumulo.cluster.portal_info:
+    cluster: "{{ qumulo_portal.hub }}"
     gather_subset: [hubs]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections[qumulo_portal.hub] }}"
   register: edge_rebuild_hub_side
 
 # A DELETING record lost its spoke portal already. When any predestroy record
 # of the old edge shows that portal was drained first, the hub holds every
-# write the old edge made, and forcing the record's delete loses nothing.
+# write the old edge made, and forcing the record's delete loses nothing. The
+# record is {} when the hub holds none.
 - name: Find the hub's record of the old edge
   ansible.builtin.set_fact:
     edge_rebuild_stale_hub: >-
       {{ edge_rebuild_hub_side.portals.hubs | selectattr('spoke_cluster_uuid', 'equalto', edge_rebuild_previous_uuid)
-         | first | default(none) }}
+         | first | default({}) }}
     edge_rebuild_stale_hub_drained: >-
-      {{ cluster_baseline_connections[qumulo_portal.hub].expected_cluster_uuid | lower in edge_rebuild_drained_hubs | default([]) }}
+      {{ hostvars[qumulo_portal.hub].qumulo_cluster_uuid | default('', true) | lower in edge_rebuild_drained_hubs | default([]) }}
+
+# Qumulo Core 7.10.0.3 has no DISCONNECTED status: its hub reads a spoke it
+# cannot reach DEGRADED, as it reads a reachable spoke in trouble. Below 7.10.3
+# the collection takes DEGRADED as unreachable. The release is the gate
+# portal.disconnected in plugins/module_utils/version.py, by which portal_hub
+# forces the delete of a DEGRADED record; tools/tests keeps the two the same.
+- name: Read the hub's version
+  qumulo.cluster.cluster_info:
+    cluster: "{{ qumulo_portal.hub }}"
+    gather_subset: [version]
+  register: edge_rebuild_stale_hub_version
+  when: edge_rebuild_stale_hub | length > 0
+
+- name: Keep the status the hub reads an edge it cannot reach with
+  ansible.builtin.set_fact:
+    edge_rebuild_unreachable_status: >-
+      {{ 'DISCONNECTED' if edge_rebuild_stale_hub_version.cluster.version | regex_replace('[A-Z]$', '') is version('7.10.3', '>=')
+         else 'DEGRADED' }}
+  when: edge_rebuild_stale_hub | length > 0
+
+# A pause or a suspension drained the old edge into the hub before it settled
+# ACCEPTED (specs/005-portal-pairing, Paused and suspended portals, Decision 5),
+# so deleting such a record loses nothing. A pause or a suspension still under
+# way drains nothing while the hub cannot reach the edge (R13).
+- name: Note whether the hub's record of the old edge is a settled pause or suspension
+  ansible.builtin.set_fact:
+    edge_rebuild_stale_hub_paused: >-
+      {{ edge_rebuild_stale_hub | length > 0 and edge_rebuild_stale_hub.state == 'ACCEPTED'
+         and edge_rebuild_stale_hub.type in ['paused', 'suspended'] }}
 
 # A record the hub still sees connected belongs to an old edge that is still up.
+# DISCONNECTED is never connected, on any release, as portal_hub takes it. A
+# suspended record reads INACTIVE whether or not the hub reaches the edge
+# (R13), so no read tells a lost suspended edge from a live one.
 - name: Refuse to delete the portal of an old edge that is still up
   ansible.builtin.assert:
     that: >-
-      edge_rebuild_stale_hub is none or edge_rebuild_stale_hub.state in ['PENDING', 'DELETING']
-      or edge_rebuild_stale_hub.status == 'DISCONNECTED'
+      edge_rebuild_stale_hub | length == 0 or edge_rebuild_stale_hub.state in ['PENDING', 'DELETING']
+      or edge_rebuild_stale_hub.status in ['DISCONNECTED', edge_rebuild_unreachable_status]
+      or (edge_rebuild_stale_hub_paused | bool and edge_rebuild_stale_hub.type == 'suspended')
     fail_msg: >-
       {{ inventory_hostname }}: the hub {{ qumulo_portal.hub }} still reaches the old edge
       {{ edge_rebuild_previous_uuid }} through its portal ({{ edge_rebuild_stale_hub.state | default('') }},
       {{ edge_rebuild_stale_hub.status | default('') }}). Run the predestroy phase on the old edge first; or, if the old
-      edge is already destroyed, wait until the hub reports its portal DISCONNECTED and run the replay again.
+      edge is already destroyed, wait until the hub reports its portal {{ edge_rebuild_unreachable_status | default('') }}
+      and run the replay again.
     quiet: true
 
 - name: Stop, unless losing the old edge's undrained writes is allowed
   ansible.builtin.assert:
     that: >-
-      edge_rebuild_stale_hub is none or edge_rebuild_stale_hub.state == 'PENDING'
+      edge_rebuild_stale_hub | length == 0 or edge_rebuild_stale_hub.state == 'PENDING'
       or (edge_rebuild_stale_hub.state == 'DELETING' and edge_rebuild_stale_hub_drained | bool)
-      or edge_rebuild_allow_data_loss | bool
+      or edge_rebuild_stale_hub_paused | bool or edge_rebuild_allow_data_loss | bool
     fail_msg: >-
       {{ inventory_hostname }}: the hub {{ qumulo_portal.hub }} still holds the {{ edge_rebuild_stale_hub.state | default('') }}
       and {{ edge_rebuild_stale_hub.status | default('') }} portal of the old edge {{ edge_rebuild_previous_uuid }}, and
       no predestroy record shows it was drained, so the writes the old edge made that the hub had not received are lost.
-      Set edge_rebuild_allow_data_loss to delete the record.
+      {{ edge_rebuild_degraded_note ~ ' '
+         if edge_rebuild_stale_hub.status | default('') == 'DEGRADED' and edge_rebuild_unreachable_status | default('') == 'DEGRADED'
+         else '' }}Pass -e edge_rebuild_allow_data_loss=true on a run limited to this edge (-l {{ inventory_hostname }}) to delete the record.
     quiet: true
+  vars:
+    edge_rebuild_degraded_note: >-
+      The hub runs Qumulo Core {{ edge_rebuild_stale_hub_version.cluster.version | default('') }}, below 7.10.3, where
+      the collection takes DEGRADED as an edge the hub cannot reach (Qumulo Core 7.10.0.3 has no DISCONNECTED status and
+      reads DEGRADED both for an edge the hub cannot reach and for one it reaches that is in trouble), so check that the
+      old edge is gone.
 
 - name: Say why deleting a DELETING record loses nothing
   ansible.builtin.debug:
@@ -60,20 +95,39 @@
       {{ inventory_hostname }}: the hub's record of {{ edge_rebuild_previous_uuid }} is DELETING, and the predestroy
       record shows the old edge was drained before its portal was deleted, so forcing the record's delete loses nothing
   when:
-    - edge_rebuild_stale_hub is not none
+    - edge_rebuild_stale_hub | length > 0
     - edge_rebuild_stale_hub.state == 'DELETING'
     - edge_rebuild_stale_hub_drained | bool
+
+- name: Say why deleting a paused or suspended record loses nothing
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: the hub's record of {{ edge_rebuild_previous_uuid }} is ACCEPTED and
+      {{ edge_rebuild_stale_hub.type }}, and the {{ {'paused': 'pause', 'suspended': 'suspension'}[edge_rebuild_stale_hub.type] }}
+      drained the old edge into the hub before it settled, so deleting the record loses nothing
+  when: edge_rebuild_stale_hub_paused | bool
+
+- name: Say that a suspended old edge that is still up drops its own record
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: the hub reads a suspended portal INACTIVE whether or not it reaches the old edge
+      {{ edge_rebuild_previous_uuid }}, so the replay cannot tell that the old edge is gone; if it is still up, its own
+      record of the portal drops once it next reaches the hub, and its baseline or the qumulo.cluster.portal_pair role
+      pairs it again
+  when:
+    - edge_rebuild_stale_hub_paused | bool
+    - edge_rebuild_stale_hub.type == 'suspended'
+    - edge_rebuild_stale_hub.status not in ['DISCONNECTED', edge_rebuild_unreachable_status]
 
 # A PENDING record was never accepted, so it holds no writes, and its forced
 # delete is the fast path (G-PORTAL-STALE).
 - name: Delete the hub's record of the old edge
   qumulo.cluster.portal_hub:
+    cluster: "{{ qumulo_portal.hub }}"
     spoke_cluster_uuid: "{{ edge_rebuild_previous_uuid }}"
     state: absent
     allow_data_loss: true
     wait_timeout: "{{ edge_rebuild_drain_timeout }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections[qumulo_portal.hub] }}"
   throttle: 1
   register: edge_rebuild_stale_hub_deleted
-  when: edge_rebuild_stale_hub is not none
+  when: edge_rebuild_stale_hub | length > 0

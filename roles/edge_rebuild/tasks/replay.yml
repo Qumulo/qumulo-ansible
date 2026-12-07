@@ -1,7 +1,7 @@
 ---
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
-# The play's module_defaults read these inventory variables, so the switches
+# Each task's connection reads these inventory variables, so the switches
 # set them under their own names. A new edge has one user, admin, with the
 # password it forms with; a token or another user the inventory connects with
 # belongs to the old edge.
@@ -10,13 +10,13 @@
 - name: Note whether admin's password on the new edge differs from the inventory's
   ansible.builtin.set_fact:
     edge_rebuild_admin_password_changed: >-
-      {{ edge_rebuild_admin_password is defined and edge_rebuild_admin_password != qumulo_api_password | default('') }}
+      {{ edge_rebuild_admin_password | default(none) is not none and edge_rebuild_admin_password != qumulo_api_password | default('') }}
   no_log: true
 
 - name: Connect to the new edge as admin, with the password it forms with
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
     qumulo_api_username: admin
-    qumulo_api_password: "{{ edge_rebuild_admin_password | default(qumulo_api_password) }}"
+    qumulo_api_password: "{{ edge_rebuild_new_password }}"
     qumulo_api_token: ""
   no_log: true
 
@@ -38,26 +38,29 @@
   ansible.builtin.include_tasks: refresh_inventory.yml
   when: edge_rebuild_phase == 'all'
 
-# The inventory's qumulo_management_network wins, unless it is null, as the
-# baseline reads it; without it, the network the predestroy preflight found
+# The inventory's qumulo_management_network wins, unless it is null or "", as
+# the baseline reads it; without it, the network the predestroy preflight found
 # the play reaching the old edge on, which a tenant 1 pass of two or more HOST
 # networks leaves step 2 no other way to place, while the play still reaches
 # the edge at the address the preflight found it by. Every report reads it.
+# It is kept as the network key of a dict, where a null or a number keeps its
+# type on ansible-core 2.16, which renders a value written as a template of
+# its own as text, a null as "".
 - name: Take the management network from the inventory, or from the predestroy record
   ansible.builtin.set_fact:
-    edge_rebuild_management_network: >-
-      {{ qumulo_management_network if qumulo_management_network | default(none) is not none
-         else edge_rebuild_previous.management_network | default(none)
-              if edge_rebuild_previous.management_api_host | default(none) == qumulo_api_host | default(none)
-              else none }}
+    edge_rebuild_management: >-
+      {{ {'network': qumulo_management_network if qumulo_management_network | default(none) not in [none, '']
+                     else edge_rebuild_previous.management_network | default(none)
+                          if edge_rebuild_previous.management_api_host | default(none) == qumulo_api_host | default(none)
+                          else none} }}
 
 # A Terraform-formed edge: Terraform's output, through the inventory, names the
 # new edge. The old UUID again means the inventory names no new edge.
 - name: Take the inventory's UUID as the new edge's, when it is not the old one
   ansible.builtin.set_fact:
     edge_rebuild_inventory_uuid: >-
-      {{ qumulo_cluster_uuid | default('') | lower
-         if qumulo_cluster_uuid | default('') | lower != edge_rebuild_previous_uuid else '' }}
+      {{ qumulo_cluster_uuid | default('', true) | lower
+         if qumulo_cluster_uuid | default('', true) | lower != edge_rebuild_previous_uuid else '' }}
 
 - name: Check that the edge is newly formed or unconfigured, and holds nothing yet
   block:
@@ -66,7 +69,7 @@
         mode: rebuilt
         # A typed UUID wins over the inventory's.
         new_cluster_uuid: >-
-          {{ qumulo_new_cluster_uuid if qumulo_new_cluster_uuid is defined else (edge_rebuild_inventory_uuid or omit) }}
+          {{ qumulo_new_cluster_uuid if qumulo_new_cluster_uuid | default(none) is not none else (edge_rebuild_inventory_uuid or omit) }}
         cluster_name: "{{ qumulo_cluster_name }}"
       register: edge_rebuild_guard
   rescue:
@@ -81,7 +84,7 @@
           ('. The inventory names no edge but the old one, ' ~ edge_rebuild_previous_uuid ~ ': if Terraform formed the
             new edge, save its output again where the inventory source reads it (docs/how-to/edge-rebuild.md, A
             Terraform-formed edge), or give qumulo_new_cluster_uuid')
-          if qumulo_new_cluster_uuid is not defined and edge_rebuild_inventory_uuid == ''
+          if qumulo_new_cluster_uuid | default(none) is none and edge_rebuild_inventory_uuid == ''
              and 'set new_cluster_uuid' in ansible_failed_result.msg | default('') else '' }}
 
 # Once host_vars holds the new UUID, the inventory names the new edge as the
@@ -109,9 +112,14 @@
          if edge_rebuild_last_report_file else {} }}
 
 # Before the edge forms, so a refusal leaves the node UNCONFIGURED.
+- name: Refuse a declared paused or suspended portal on a hub below 7.11.0
+  ansible.builtin.include_tasks: type_gate.yml
+  when: qumulo_portal | default(none) is not none and qumulo_portal.type | default('read_write') in ['paused', 'suspended']
+
+# Before the edge forms, so a refusal leaves the node UNCONFIGURED.
 - name: Delete the hub's record of the old edge
   ansible.builtin.include_tasks: stale_hub.yml
-  when: qumulo_portal is defined
+  when: qumulo_portal | default(none) is not none
 
 # Keyed on the old UUID, so before the edge forms: a formation that fails
 # then leaves no old UUID behind in Nexus.
@@ -120,9 +128,9 @@
     cluster_uuid: "{{ edge_rebuild_previous_uuid }}"
     allow_connected: true
     nexus_api_token: "{{ qumulo_nexus_api_token }}"
-    nexus_api_url: "{{ qumulo_nexus_api_url | default(omit) }}"
+    nexus_api_url: "{{ omit if qumulo_nexus_api_url | default(none) is none else qumulo_nexus_api_url }}"
   register: edge_rebuild_previous_retired
-  when: qumulo_nexus_api_token | default('') | length > 0
+  when: qumulo_nexus_api_token | default('', true) | length > 0
 
 - name: Form the edge
   when: edge_rebuild_guard.state == 'UNCONFIGURED'
@@ -134,13 +142,17 @@
         eula_accepted: "{{ edge_rebuild_eula_accepted | bool }}"
       register: edge_rebuild_formed
   rescue:
-    # The node state needs no login, so it answers whatever failed after the create.
+    # The node state needs no login, so it answers whatever failed after the create. It is read on the port, and with
+    # the certificate setting and CA path, that the plugin fills from the host's variables, a setting the host leaves
+    # unset from the controller's QUMULO_* variables. One given through module_defaults or an environment keyword is not
+    # seen here, so a create that used it may be read elsewhere and reported as not formed.
     - name: Read whether the edge formed before the failure
       ansible.builtin.uri:
         url: >-
-          https://{{ ('[' ~ qumulo_api_host ~ ']') if ':' in qumulo_api_host else qumulo_api_host }}:{{ qumulo_api_port | default(8000) }}/v1/node/state
-        validate_certs: "{{ qumulo_validate_certs | default(true) | bool }}"
-        ca_path: "{{ qumulo_ca_path | default(omit) }}"
+          https://{{ ('[' ~ qumulo_api_host ~ ']') if ':' in qumulo_api_host else qumulo_api_host
+          }}:{{ qumulo_api_port | default(none) | qumulo.cluster.connection_setting('api_port') }}/v1/node/state
+        validate_certs: "{{ qumulo_validate_certs | default(none) | qumulo.cluster.connection_setting('validate_certs') }}"
+        ca_path: "{{ qumulo_ca_path | default(none) | qumulo.cluster.connection_setting('ca_path') | default(omit, true) }}"
       register: edge_rebuild_node_state
       failed_when: false
       check_mode: false
@@ -185,7 +197,7 @@
 - name: Add the old UUID to the edge's previous UUIDs
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
     qumulo_previous_cluster_uuids: >-
-      {{ (qumulo_previous_cluster_uuids | default([]) | map('lower') | list + [edge_rebuild_previous_uuid]) | unique
+      {{ (qumulo_previous_cluster_uuids | default([], true) | map('lower') | list + [edge_rebuild_previous_uuid]) | unique(case_sensitive=true)
          | reject('equalto', qumulo_cluster_uuid) | list }}
 
 - name: Keep the new UUID before anything else can fail
@@ -210,19 +222,24 @@
 # address stays in tenant 1 through the pass. It is the baseline's step, so a
 # failure there is reported as the baseline's. It declares no shares, exports
 # or factory defaults, whose references to the other tenants it could not
-# resolve; the baseline applies them.
+# resolve; the baseline applies them. It leaves qumulo_api_host_after unset,
+# by nulling the role's own cluster_baseline_api_host_after, which a -e of
+# qumulo_api_host_after cannot outrank: the newly formed edge holds no address
+# the pass's write could drop, and network_config would move the play to that
+# address after the write, so the baseline would start there, where only its
+# own step 3 may bring it up.
 - name: Bring the new edge to its baseline and pair it with its hub again, then write the rebuild report
   block:
     - name: Read the new edge's tenants, for the tenant 1 pass
       qumulo.cluster.tenant_info:
       register: edge_rebuild_formed_tenants
-      when: qumulo_tenants is defined
+      when: qumulo_tenants | default(none) is not none
 
     - name: Read the new edge's network document, for the tenant 1 pass
       qumulo.cluster.network_info:
         gather_subset: [document]
       register: edge_rebuild_formed_network
-      when: qumulo_tenants is defined
+      when: qumulo_tenants | default(none) is not none
 
     - name: Plan the tenant 1 pass
       ansible.builtin.set_fact:
@@ -230,7 +247,7 @@
           {{ qumulo_tenants | qumulo.cluster.tenancy_first_pass(edge_rebuild_formed_tenants.tenants,
                                                                edge_rebuild_formed_network.network.document,
                                                                qumulo_network | default(none)) }}
-      when: qumulo_tenants is defined
+      when: qumulo_tenants | default(none) is not none
 
     - name: Write tenant 1's own networks first, or every listed network when it holds none, with the baseline's tenancy step
       when: edge_rebuild_first_pass | default({}) != {}
@@ -252,7 +269,11 @@
             qumulo_smb_shares: []
             qumulo_nfs_exports: []
             qumulo_factory_defaults: {}
-            qumulo_management_network: "{{ edge_rebuild_management_network }}"
+            qumulo_management_network: "{{ edge_rebuild_management.network }}"
+            cluster_baseline_api_host_after: null
+
+        - name: Wait until the new edge's network status shows the pass's HOST network, which the baseline's step 2 reads
+          ansible.builtin.include_tasks: pass_network.yml
 
     # A check run writes nothing, so the baseline would read the edge without tenant 1's networks and predict the
     # refusal the pass prevents.
@@ -271,14 +292,24 @@
         - ansible_check_mode
         - edge_rebuild_first_pass | default({}) != {}
 
+    # The pass ran the baseline's tenancy step, whose reads of the formed edge would stand in the report for the
+    # baseline's own if the baseline failed before its step 2; the report keeps only the baseline's (#569). A pass that
+    # fails never gets here, and the report keeps no reads without the note that the pass finished.
+    - name: Forget the tenant 1 pass's reads of the edge, and note that the pass finished
+      ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+        cluster_baseline_tenants: null
+        cluster_baseline_network_read: null
+        edge_rebuild_pass_finished: true
+      when: edge_rebuild_first_pass | default({}) != {}
+
     - name: Bring the new edge to its baseline and pair it with its hub again
       ansible.builtin.include_role:
         name: qumulo.cluster.cluster_baseline
       vars:
         cluster_baseline_guard: false
         cluster_baseline_replication_on_held: report
-        cluster_baseline_artifact_dir: "{{ edge_rebuild_artifact_dir }}"
-        qumulo_management_network: "{{ edge_rebuild_management_network }}"
+        cluster_baseline_artifact_dir: "{{ edge_rebuild_artifact_root }}"
+        qumulo_management_network: "{{ edge_rebuild_management.network }}"
 
     - name: Note that the baseline finished
       ansible.builtin.set_fact:

@@ -40,8 +40,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Show a banner before login and log idle sessions out after half an hour
   qumulo.cluster.web_ui_settings:
     login_banner: Authorized use only. Activity is logged.
@@ -102,12 +103,14 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options that read back differently.
-  returned: when the cluster did not converge on what was written
+  description: The values the read-back had to show, for the options that read back differently.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 observed:
   description: The values the cluster holds for the same options.
-  returned: when the cluster did not converge on what was written
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 """
 

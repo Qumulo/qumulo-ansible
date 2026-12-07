@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.acl import check_not_write_only, share_rights
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, Response, Route
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import NOT_OFFERED_STATUS
 from ansible_collections.qumulo.cluster.plugins.module_utils.files import canonical_mode, canonical_path
 from ansible_collections.qumulo.cluster.plugins.module_utils.identity import IdentityResolver, parse_trustee, render
@@ -155,6 +155,9 @@ class SmbShare(Resource):
             after["permissions"] = before["permissions"]  # the same entries; report them as the cluster names them
         return after
 
+    def declared(self, after):
+        return {key: after[key] for key in ("share_name", *self.wanted)}
+
     def same(self, key, a, b):
         if key == "permissions" and a is not None and b is not None:
             return len(a) == len(b) and all(
@@ -177,13 +180,37 @@ class SmbShare(Resource):
         self.client.post(SHARES, body={"share_name": self.name, **tenant, **self._body(after, after)})
 
     def update(self, current, after, keys):
-        # No tenant move: tenant_id is read-only, so a PATCH never carries it.
+        def build(data):
+            self._check_still_named(data, current.data)
+            changed = self.left_to_write(self.normalize(Current(data["id"], data)), after)
+            return self._body(after, changed) if changed else None
+
+        # No tenant move: tenant_id is read-only here, so the module never sends it.
         self.client.memo.pop("smb_shares", None)
-        self.client.patch(SHARE, params={"id": current.id}, body=self._body(after, keys), if_match=current.etag)
+        # After a 412, the re-read may show another writer already set every option the task sets; then nothing is written.
+        first = Response(200, current.data, current.etag)
+        self.wrote = self.client.read_modify_write(SHARE, build, method="PATCH", params={"id": current.id}, first=first) is not None
+
+    def _check_still_named(self, data, first, write="write to it"):
+        """Refuse a read, the first or a re-read after a 412, that shows the share under another name than the task's, or in
+        another tenant than the task's, or than the first read's when the task names none."""
+        if data["share_name"].casefold() != self.name.casefold():
+            raise self.moved_by_another_client(f"was renamed to '{data['share_name']}'", write)
+        # A PATCH takes tenant_id, so another client can move it: before the first write too, between the list and the
+        # read by id, which only the task's tenant shows.
+        expected = first["tenant_id"] if self.tenant_id is None else self.tenant_id
+        if data["tenant_id"] != expected:
+            raise self.moved_by_another_client("was moved to another tenant", write)
 
     def delete(self, current):
+        def check(data):
+            self._check_still_named(data, current.data, "delete")
+            self.reread = self.normalize(Current(data["id"], data))
+
+        self._check_still_named(current.data, current.data, "delete")
         self.client.memo.pop("smb_shares", None)
-        self.client.delete(SHARE, params={"id": current.id}, if_match=current.etag)
+        # A share delete removes no data, so another client's change to its options does not stop the retry.
+        self.client.delete_if_match(SHARE, check, params={"id": current.id}, first=Response(200, current.data, current.etag))
 
 
 SESSIONS = Route("/v1/smb/sessions/", ("GET",))

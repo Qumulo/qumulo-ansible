@@ -11,9 +11,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from ansible.module_utils.testing import patch_module_args
 from ansible_collections.qumulo.cluster.plugins.module_utils import upgrade_fleet
 from ansible_collections.qumulo.cluster.plugins.modules import upgrade_report
+from ansible_collections.qumulo.cluster.tests.unit.compat import patch_module_args
 
 IMAGE = "https://images.example.com/qumulo/qumulo_core_7.11.0.qimg"
 SIGNED = IMAGE + "?X-Amz-Credential=AKIAEXAMPLE&X-Amz-Signature=0f1e2d3c4b5a"
@@ -69,7 +69,7 @@ def result(phases=None, *, version="7.10.3", build=OLD, to=("7.11.0", None), **f
         "ready": None,
         "prepared": False,
         "commit_sent": False,
-        "reboot": {"mode": "rolling", "set_size": None, "seconds": None},
+        "reboot": {"mode": "rolling", "seconds": None},
         "waiver": None,
         "status": {"state": "UPGRADE_STATE_PREPARED", "settings": {"install_path": IMAGE}},
         "invocation": INVOCATION,
@@ -95,7 +95,7 @@ def rebooted(seconds=2400):
         version="7.11.0",
         build=NEW,
         to=("7.11.0", NEW),
-        reboot={"mode": "rolling", "set_size": None, "seconds": seconds},
+        reboot={"mode": "rolling", "seconds": seconds},
     )
 
 
@@ -144,7 +144,7 @@ def test_each_hosts_outcome_times_and_reboot(run_module):
         "prepare_seconds": 1200,
         "commit_started": "2026-11-04T17:10:00+00:00",
         "downtime_seconds": 40.5,
-        "reboot": {"mode": "rolling", "set_size": None, "seconds": 2400},
+        "reboot": {"mode": "rolling", "seconds": 2400},
         "commit_sent": True,
         "committed": True,
         "outcome": "rebooted",
@@ -155,7 +155,7 @@ def test_each_hosts_outcome_times_and_reboot(run_module):
 
 
 def test_a_software_only_upgrade_is_committed_with_no_reboot(run_module):
-    software = {"upgrade_type": "SOFTWARE_ONLY", "reboot": {"mode": "none", "set_size": None, "seconds": None}}
+    software = {"upgrade_type": "SOFTWARE_ONLY", "reboot": {"mode": "none", "seconds": None}}
     results = {"zdr01": [{**prepared(), **software}, {**committed("17:00:00", "17:05:00", downtime=12.0), **software}]}
 
     entry = report(run_module, results)["hosts"]["zdr01"]
@@ -164,7 +164,7 @@ def test_a_software_only_upgrade_is_committed_with_no_reboot(run_module):
         "committed",
         True,
         "SOFTWARE_ONLY",
-        {"mode": "none", "set_size": None, "seconds": None},
+        {"mode": "none", "seconds": None},
     )
 
 
@@ -284,14 +284,14 @@ def test_a_first_prepare_kept_for_a_second_that_failed_again_is_failed_with_the_
     assert (entry["outcome"], entry["message"]) == ("failed", "zdr01: the prepare timed out ...")
 
 
-def test_the_reboots_mode_and_set_size_come_from_the_commit_and_only_the_seconds_from_its_wait(run_module):
+def test_the_reboots_mode_comes_from_the_commit_and_only_the_seconds_from_its_wait(run_module):
     """Step 7's wait reads the mode back after the fact, and a cluster that rebooted every node reads it as rolling."""
-    commit = {**committed("17:00:00", "17:05:00"), "reboot": {"mode": "all", "set_size": None, "seconds": None}}
-    wait = {**rebooted(600), "reboot": {"mode": "rolling", "set_size": None, "seconds": 600}}
+    commit = {**committed("17:00:00", "17:05:00"), "reboot": {"mode": "all", "seconds": None}}
+    wait = {**rebooted(600), "reboot": {"mode": "rolling", "seconds": 600}}
 
     entry = report(run_module, {"zdr01": [prepared(), ready(), commit, wait]})["hosts"]["zdr01"]
 
-    assert entry["reboot"] == {"mode": "all", "set_size": None, "seconds": 600}
+    assert entry["reboot"] == {"mode": "all", "seconds": 600}
 
 
 def test_a_component_that_started_split_and_that_the_hop_does_not_close_stays_split(run_module):

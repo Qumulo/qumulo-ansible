@@ -1,0 +1,59 @@
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+---
+DOCUMENTATION:
+  name: spoke_root
+  short_description: The portal spoke root that a path is, or lies under
+  version_added: 0.2.0
+  author: Qumulo, Inc. (@Qumulo)
+  description:
+    - Gives the first of the spoke roots that the path is, or lies under, as the list names it, or null when the path
+      lies outside every one. A path lies under a root when the root is a leading part of the path that ends at a
+      slash, so V(/data/a) lies under V(/data) and V(/database) does not.
+    - Repeated slashes and trailing slashes in the path and in the roots do not count, and the comparison is case
+      sensitive. A root that is empty, or only slashes, matches no path.
+    - The C(cluster_baseline) role uses it to refuse a quota, snapshot policy or S3 bucket in a spoke root (G-SPOKE-PATHS),
+      and to skip the entries that a paused or suspended spoke refuses under its roots (G-PAUSED-SPOKE-ROOTS).
+  options:
+    _input:
+      description:
+        - The path on the spoke cluster.
+        - A value that is not a string fails the filter.
+      type: str
+      required: true
+    roots:
+      description:
+        - The spoke roots, such as the C(spoke_root) of each entry of C(qumulo_portal.roots), as paths on the spoke.
+        - A null or empty list matches no path. A root that is not a string fails the filter.
+      type: list
+      elements: str
+      required: true
+
+EXAMPLES: |
+  - name: Name the spoke root that each declared quota lies in
+    ansible.builtin.debug:
+      msg: "{{ item.path }} is in the spoke root {{ item.path | qumulo.cluster.spoke_root(spoke_roots) }}"
+    loop: "{{ qumulo_quotas }}"
+    when: item.path | qumulo.cluster.spoke_root(spoke_roots)
+    vars:
+      spoke_roots: "{{ qumulo_portal.roots | map(attribute='spoke_root') | list }}"
+
+  - name: Fail when a directory is declared in a spoke root
+    # A root matches at a slash, so /data/a is in /data and /database is not; trailing slashes do not count.
+    ansible.builtin.assert:
+      that: >-
+        qumulo_directories | map(attribute='path') | map('qumulo.cluster.spoke_root', spoke_roots)
+        | select | list | length == 0
+      fail_msg: A directory is declared in a spoke root.
+    vars:
+      spoke_roots: "{{ qumulo_portal.roots | map(attribute='spoke_root') | list }}"
+
+RETURN:
+  _value:
+    description:
+      - The first root of the list that the path is or lies under, written as the list gives it, with its slashes as
+        they are.
+      - Null when the path lies outside every root.
+    returned: always
+    type: str
+    sample: /edge/data

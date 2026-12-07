@@ -27,6 +27,9 @@ description:
   - V(refused) for any other unmet condition that nothing lifts, a check that failed for another reason, a release
     entry that lifts nothing in this run, and O(allow_non_empty_target) for a target directory the target host does not
     declare.
+  - A check the connection plugin refused, whose result carries C(qumulo_connection_refused) true, never reached its
+    cluster, so what it would have said cannot show a hold. The relationship is V(refused), never V(held), whatever
+    the other check holds.
   - A source row O3 (an ENDED record of the key with no live one) appears on the target's check as row O5. That O5 entry
     is left out of RV(unmet), and RV(target_release) gives the target's passes each release entry that names O3 with O5
     added.
@@ -127,6 +130,7 @@ EXAMPLES = r"""
 
 - name: Check the target side of the relationship without writing
   qumulo.cluster.replication_target:
+    cluster: dr01
     source_cluster_uuid: "{{ hostvars['edge01'].qumulo_cluster_uuid }}"
     source_path: /projects
     target_path: /replicas/edge01-projects
@@ -134,8 +138,6 @@ EXAMPLES = r"""
     relationship_id: "{{ source_check.relationship.id | default(omit) }}"
     directory_pending: true
     source_empty: "{{ source_check.source_empty | default(omit) }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ dr01_connection }}"
   check_mode: true
   register: target_check
   failed_when: false
@@ -179,6 +181,7 @@ EXAMPLES = r"""
   # The consent goes to both sides: allow_non_empty_directory lifts the target check's row O1, and the plan's
   # allow_non_empty_target adds a refusal when the target host does not declare the directory.
   qumulo.cluster.replication_target:
+    cluster: dr01
     source_cluster_uuid: "{{ hostvars['edge01'].qumulo_cluster_uuid }}"
     source_path: /projects
     target_path: /replicas/edge01-projects
@@ -187,8 +190,6 @@ EXAMPLES = r"""
     directory_pending: true
     source_empty: "{{ source_check.source_empty | default(omit) }}"
     allow_non_empty_directory: true
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ dr01_connection }}"
   check_mode: true
   register: consent_target_check
   failed_when: false

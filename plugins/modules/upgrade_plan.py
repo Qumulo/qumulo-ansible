@@ -21,8 +21,7 @@ description:
     source.
   - Any refusal stops the whole plan. The module then fails with every refusal's message, and still returns RV(plan). The
     refusals come from the inventory and the reads alone, such as a limited release without the waiver
-    (G-UPGRADE-LETTER), a reboot set size above the configured tolerance (G-UPGRADE-COUNT), or a commit record a commit
-    that did not finish left (G-UPGRADE-RECORD).
+    (G-UPGRADE-LETTER) or a commit record a commit that did not finish left (G-UPGRADE-RECORD).
   - Each warning, such as an unlicensed edge's (G-UPGRADE-LICENSE), is also printed, and none stops the run.
   - Each host's images reach the module through the filter C(qumulo.cluster.redact_images), so no field of the result
     holds a URL's query string or user information. The module has no C(no_log) option, so host names, releases and
@@ -40,10 +39,13 @@ options:
         configured_node_failures, remaining_node_failures}), C(license_state), C(unprotected_edge), C(live_hub_portals),
         C(live_spoke_portals) and C(unavailable_subsets).
       - From its variables, C(target), C(images), already through C(qumulo.cluster.redact_images), C(reboot),
-        C(reboot_set_size), C(maintenance_windows), C(window_timezone), C(after) and C(allow_limited_release), its
+        C(maintenance_windows), C(window_timezone), C(after) and C(allow_limited_release), its
         C(qumulo_upgrade_*) variables; C(cluster_kind), its C(qumulo_cluster_kind); C(portal_hub), its
-        C(qumulo_portal.hub); and C(relationships), its C(qumulo_replication_relationships).
+        C(qumulo_portal.hub); and C(relationships), its C(qumulo_replication_relationships), where an entry that is not a
+        mapping, or whose C(state) is set and is neither V(present) nor V(absent), null included, fails the module.
       - C(commit_record), C({path, text}) when the host's commit record is on disk.
+      - C(restore_locks), the paths of the restore lock the run takes for the host, one under each directory the host's
+        restore takes its own under. Without it, every lock of a host the run locks is left to the lock step.
       - Required unless O(window) is given.
     type: list
     elements: dict
@@ -73,6 +75,12 @@ options:
       peer:
         description: The wait for the portals, the role's C(cluster_upgrade_peer_timeout); 1800 when unset.
         type: int
+      poll_delay:
+        description:
+          - The delay between step 1's reads, the role's C(cluster_upgrade_poll_delay); 30 when unset.
+          - The lease counts each of step 1's two waits at its clock, every read its timeout allows given this delay and
+            10 seconds more.
+        type: int
   forks:
     description: The play's C(forks), by which each hop's lease counts its batches.
     type: int
@@ -94,9 +102,23 @@ options:
       - Each record, and each C(live) lock on a host the run does not lock itself, is a warning (W1) for each host the
         plan moves or reboots among the hosts it names. A record names its edge (C(host)), its key's C(target_host) and
         every target of the edge's C(present) relationships. A lock names its host and that host's C(present) targets.
-        A lock that is C(gone) or C(expired) is not a warning.
+        A lock that is C(gone) or C(expired) is not a warning. A run locks its host under each of its directories, so
+        the scan lists its lock once for each; the plan groups the live locks by run (host, holder, controller and
+        process) and counts each run once, for the warning and the refusal alike. It compares paths as the kernel
+        resolves them, after it expands environment variables and C(~), so a symbolic link and its target are one file.
+      - When the directory where that restore keeps its records is not the first of the edge's C(restore_locks)
+        directories, the command a W1 gives for the restore carries C(-e replication_pair_artifact_dir=<that
+        directory>), quoted for the shell when it holds a character the shell treats specially, such as a space, a quote
+        or C($). For a record that directory is the one the record is under; for a lock it is the lock's
+        C(artifact_dir) or, for a lock that names none, the first of the edge's directories when the run holds a lock
+        there (then no C(-e)), else a directory of the run's locks outside the edge's list, else the earliest directory
+        of the list that holds one.
+      - A C(live) lock on a host the run locks itself is not a warning but a refusal (F22). A run that holds a lock at
+        any of the host's C(restore_locks) is the lock step's. A run whose locks are all away from them, such as one a
+        restore took under an earlier setting of its directory, is the refusal in RV(plan.lock_elsewhere), once for the
+        run, since the run's take does not see it. A host given no C(restore_locks) leaves every lock of it to the lock
+        step.
     type: dict
-    default: {}
     suboptions:
       records:
         description: The records, each read for C(host), C(path) and C(key).
@@ -104,8 +126,8 @@ options:
         elements: dict
         default: []
       locks:
-        description: The locks, each read for C(host), C(path), C(holder), C(pid), C(controller), C(lease_expiry) and
-          C(liveness).
+        description: The locks, each read for C(host), C(path), C(holder), C(pid), C(controller), C(start_time),
+          C(lease_expiry) and C(liveness).
         type: list
         elements: dict
         default: []
@@ -133,21 +155,18 @@ seealso:
 notes:
   - "API: none."
   - "Registers: G-UPGRADE-PATH, an upgrade path cannot be read ahead; G-UPGRADE-LETTER, a letter release as a source;
-    G-UPGRADE-COUNT, a reboot count checked late; G-UPGRADE-RECORD, the commit records it decides;
-    G-UPGRADE-LICENSE, the unlicensed edge it warns about."
+    G-UPGRADE-RECORD, the commit records it decides; G-UPGRADE-LICENSE, the unlicensed edge it warns about."
 """
 
 EXAMPLES = r"""
-# edge01_connection holds the connection options, such as {api_host: edge01.example.com, api_username: admin,
-# api_password: "{{ vault_edge01_password }}"}.
+# edge01 is an inventory host: the read below takes its connection from the host's qumulo_* variables, through cluster.
 # upgrade_plan takes no connection options. In a play over many hosts every host computes the same plan, so run_once
 # keeps it to one run, and delegate_to: localhost puts that run on the controller.
 - name: Read an edge's version and upgrade status for the plan
   # The plan sends nothing; these reads are its input. The upgrade subset gives the status and the protection.
   qumulo.cluster.cluster_info:
+    cluster: edge01
     gather_subset: [node, version, upgrade]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
   register: edge01_info
 
 - name: Plan the run from every inventory host
@@ -251,6 +270,15 @@ plan:
     lock_hosts:
       description: Each host the run locks, with the hosts its lock protects, itself and its replication targets.
       type: dict
+    lock_elsewhere:
+      description:
+        - Each host the run locks that has a C(live) lock in O(restore_files) at none of its C(restore_locks), as a
+          restore started under an earlier setting of its directory holds, with the refusal (F22) of each run, a
+          message. Its resume instruction names the directory where that run keeps its records, not the directory of the
+          lock file.
+        - The playbook fails such a host with them before it takes its lock, so the host and its targets are held. Empty
+          when there is none.
+      type: dict
     records:
       description:
         - The commit records to C(retire) and to C(drop), each C({host, path, digest, line}). Nothing is removed here.
@@ -303,6 +331,7 @@ plan:
         windows: {}
         notes: []
     lock_hosts: {edge01: [edge01]}
+    lock_elsewhere: {}
     records: {retire: [], drop: []}
     skipped: []
     refusals: []
@@ -331,6 +360,7 @@ window:
 from datetime import datetime
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError
 from ansible_collections.qumulo.cluster.plugins.module_utils.upgrade import utc_now
 from ansible_collections.qumulo.cluster.plugins.module_utils.upgrade_fleet import fleet_hops, window_form
 
@@ -340,14 +370,14 @@ ARGUMENT_SPEC = {
     "aggressive": {"type": "bool", "default": False},
     "timeouts": {
         "type": "dict",
-        "options": {"wait": {"type": "int"}, "reboot": {"type": "int"}, "unblock": {"type": "int"}, "peer": {"type": "int"}},
+        "options": {"wait": {"type": "int"}, "reboot": {"type": "int"}, "unblock": {"type": "int"}, "peer": {"type": "int"}, "poll_delay": {"type": "int"}},
     },
     "forks": {"type": "int"},
     "throttle": {"type": "int"},
     "now": {"type": "str"},
     "restore_files": {
         "type": "dict",
-        "default": {},
+        "apply_defaults": True,
         "options": {"records": {"type": "list", "elements": "dict", "default": []}, "locks": {"type": "list", "elements": "dict", "default": []}},
     },
     "window": {
@@ -368,16 +398,19 @@ def main():
             module.fail_json(msg=f"now must be an ISO 8601 time, such as 2026-11-04T17:00:00Z, not {now}")
     if params["window"] is not None:
         module.exit_json(changed=False, window=window_form(params["window"]["hop"], params["window"]["held"], now))
-    plan = fleet_hops(
-        params["hosts"],
-        limit=params["limit"],
-        aggressive=params["aggressive"],
-        timeouts={name: value for name, value in (params["timeouts"] or {}).items() if value is not None},
-        forks=params["forks"],
-        throttle=params["throttle"],
-        now=now,
-        restore_files=params["restore_files"],
-    )
+    try:
+        plan = fleet_hops(
+            params["hosts"],
+            limit=params["limit"],
+            aggressive=params["aggressive"],
+            timeouts={name: value for name, value in (params["timeouts"] or {}).items() if value is not None},
+            forks=params["forks"],
+            throttle=params["throttle"],
+            now=now,
+            restore_files=params["restore_files"],
+        )
+    except QumuloError as e:
+        module.fail_json(msg=str(e))
     for warning in plan["warnings"]:
         module.warn(warning["message"])
     if plan["refusals"]:

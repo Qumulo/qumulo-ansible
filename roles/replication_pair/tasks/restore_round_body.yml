@@ -10,15 +10,18 @@
   ansible.builtin.set_fact:
     replication_pair_restore_waiting: "{{ replication_pair_restore_state.values() | selectattr('status', 'equalto', 'waiting') | list }}"
 
-# Ansible makes retries + 1 attempts and retries sleeps, so the last attempt falls at or past the earliest deadline.
+# Ansible makes retries + 1 attempts and retries sleeps, so the last attempt falls at or past the earliest deadline. A
+# read that gets no answer, a cluster that is not ready and a server error are polled past, as while a node restarts;
+# any other failed read ends the poll at once and fails the edge with the read's message. Each read is sent once, with
+# retry_timeout 0, since the round owns the timing.
 - name: Poll the edge's target list until a waiting R lands or ends, or the earliest deadline passes
   qumulo.cluster.replication_info:
     gather_subset: [target]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[inventory_hostname] }}"
+    retry_timeout: 0
   register: replication_pair_restore_round_read
   until: >-
-    replication_pair_restore_waited >= replication_pair_restore_timeouts.wait | int
+    replication_pair_restore_waited_from | qumulo.cluster.seconds_since >= replication_pair_restore_timeouts.wait | int
+    or replication_pair_restore_unreadable | bool
     or (replication_pair_restore_round_read.replication is defined
         and (replication_pair_restore_round_read.replication.target_relationships | default([])
                | selectattr('id', 'in', replication_pair_restore_waiting | map(attribute='relationship_id') | list)
@@ -30,15 +33,16 @@
                | reject('in', replication_pair_restore_round_read.replication.target_relationships | default([]) | map(attribute='id') | list)
                | list != []))
   retries: >-
-    {{ [((replication_pair_restore_timeouts.wait | int - replication_pair_restore_waited)
+    {{ [((replication_pair_restore_timeouts.wait | int - replication_pair_restore_waited_from | qumulo.cluster.seconds_since)
          / [replication_pair_restore_timeouts.poll_delay | int, 1] | max) | round(0, 'ceil') | int, 0] | max }}
   delay: "{{ replication_pair_restore_timeouts.poll_delay | int }}"
-  ignore_errors: true
+  failed_when: replication_pair_restore_unreadable | bool
   vars:
-    # Seconds since the earliest wait started; every relationship waits the same timeout.
-    replication_pair_restore_waited: >-
-      {{ (now(utc=true) - (replication_pair_restore_waiting | map(attribute='wait_started') | min
-                            | to_datetime('%Y-%m-%dT%H:%M:%SZ'))).total_seconds() }}
+    # When the earliest wait started; every relationship waits the same timeout.
+    replication_pair_restore_waited_from: "{{ replication_pair_restore_waiting | map(attribute='wait_started') | min }}"
+    replication_pair_restore_unreadable: >-
+      {{ replication_pair_restore_round_read.replication is not defined
+         and replication_pair_restore_round_read is not qumulo.cluster.polled_past }}
 
 - name: Check each waiting R against the round's read
   qumulo.cluster.replication_restore_step:
@@ -68,8 +72,12 @@
       {%- for result in replication_pair_restore_checked.results -%}
         {%- set name = result.replication_pair_restore_waiter.picked.name -%}
         {%- if result.decision == 'stopped' -%}
+          {#- A round whose read failed stops only at the deadline, having polled past the read, which the stop quotes. -#}
+          {%- set message = result.message ~ ((" The round's last read of " ~ inventory_hostname ~ "'s target list failed: "
+                ~ replication_pair_restore_round_read.msg | default('no message'))
+                if replication_pair_restore_round_read.replication is not defined else '') -%}
           {%- set found.state = found.state | combine({name: {'status': 'decided', 'outcome': {'name': name, 'outcome': result.outcome,
-                'fails': result.fails, 'message': result.message, 'summary': '', 'note': '', 'sequence': []}}}, recursive=true) -%}
+                'fails': result.fails, 'message': message, 'summary': '', 'note': '', 'sequence': []}}}, recursive=true) -%}
         {%- elif result.decision == 'landed' -%}
           {%- set found.state = found.state | combine({name: {'status': 'active'}}, recursive=true) -%}
         {%- endif -%}

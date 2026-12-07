@@ -1,0 +1,58 @@
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+---
+DOCUMENTATION:
+  name: stored_vars
+  short_description: A host's variables as the inventory alone gives them
+  version_added: 0.2.0
+  author: Qumulo, Inc. (@Qumulo)
+  description:
+    - Gives the variables of one inventory host as the inventory gives them, from its inventory sources, its
+      C(group_vars) and its C(host_vars), and nothing else. What the run gives over them is left out, that is C(-e),
+      C(set_fact) and C(register) results, C(include_vars), cached facts, a play's C(vars) and a role's C(vars).
+    - C(hostvars[host]) and the C(vars) lookup merge C(-e) over the inventory, so a value that C(-e) outranks does not
+      show there. This filter shows it. The C(cluster_baseline), C(edge_rebuild) and C(edge_cache_resize) roles use it
+      to refuse a consent stored in the inventory, whatever the run gives with C(-e).
+    - Each value is templated when it is read, as the value in C(hostvars) is.
+    - >-
+      The filter reads variables that ansible-core does not publish for plugins, so it checks the variable manager it
+      reads first. When that check fails, or when ansible-core's C(hostvars) classes cannot be imported, it fails in
+      place of giving a result that holds no stored value, with C(qumulo.cluster.stored_vars cannot read the
+      inventory's variables under ansible-core <version>: <error type>: <error>. Run the playbook under an ansible-core
+      that this release of qumulo.cluster was tested with, or with a release of qumulo.cluster that supports
+      ansible-core <version>.) The ansible-core releases this collection is tested with are in
+      C(docs/reference/tested-versions.md).
+  options:
+    _input:
+      description:
+        - The C(hostvars) magic variable.
+        - Any other value fails the filter.
+      type: dict
+      required: true
+    host:
+      description:
+        - The name of the inventory host whose variables to give, as in C(inventory_hostname).
+        - A host the inventory does not hold fails the filter.
+      type: str
+      required: true
+
+EXAMPLES: |
+  # hostvars[inventory_hostname] shows the value of -e where one is given, so this reads the inventory's own value.
+  # It fails the run for a value in group_vars or host_vars, whatever -e gives.
+  - name: Refuse a consent that the inventory stores
+    ansible.builtin.assert:
+      that: (hostvars | qumulo.cluster.stored_vars(inventory_hostname)).edge_rebuild_ignore_drift | default(false) | bool is false
+      fail_msg: Remove edge_rebuild_ignore_drift from the inventory and give it with -e on the run that needs it.
+      quiet: true
+
+  # A name the inventory does not set is undefined, so default() gives the fallback.
+  - name: Report the connection address the inventory gives
+    ansible.builtin.debug:
+      msg: "{{ (hostvars | qumulo.cluster.stored_vars(inventory_hostname)).qumulo_api_host | default('not in the inventory') }}"
+
+RETURN:
+  _value:
+    description: The host's variables as the inventory gives them, by name. A name the inventory does not set is undefined.
+    returned: always
+    type: dict
+    sample: {qumulo_api_host: edge01.example.com, edge_rebuild_ignore_drift: true}

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from urllib.error import URLError
+
 import pytest
 from ansible_collections.qumulo.cluster.plugins.modules import s3_settings
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID, NO_HEADER
@@ -11,6 +13,7 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures
 
 CONNECTION = {"api_host": "qumulo.example.com", "api_password": "secret", "expected_cluster_uuid": CLUSTER_ID}
 SETTINGS = "/v1/s3/settings"
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
 STORED = {"enabled": False, "base_path": "/", "multipart_upload_expiry_interval": "1days", "secure": True}
 
 
@@ -46,6 +49,20 @@ def test_change_patches_only_the_changed_keys_without_if_match(fake_api, run_mod
     assert not result.get("failed"), result.get("msg")
     assert result["changed"] is True
     assert result["s3_settings"] == after
+
+
+def test_a_lost_write_is_reconciled_when_another_client_changed_an_undeclared_field(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=STORED)
+    fake.expect("PATCH", SETTINGS, body={"enabled": True}, if_match=NO_HEADER, raises=LOST)
+    fake.expect("GET", SETTINGS, response={**STORED, "enabled": True, "secure": False})
+
+    result = run(run_module, enabled=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["changed"], result["notes"]) == (True, ["write reconciled after a lost connection"])
+    assert result["s3_settings"]["secure"] is False
+    assert len(writes(fake)) == 1
 
 
 # QUIRK-050: the cluster reads the interval back in the largest unit it fits, so 14days is 2weeks.

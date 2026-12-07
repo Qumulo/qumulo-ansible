@@ -79,8 +79,12 @@ EXAMPLES = r"""
 - name: Choose the route to a 4 TB cache
   qumulo.cluster.edge_cache_route:
     target: 4TB
-    stored: "{{ info.cluster.capacity_clamp }}"
-    license_cap: "{{ info.cluster.license.usable_capacity_cap }}"
+    # An edge with no stored clamp or no license cap reads null. Leave the option out then, which the module reads as
+    # null: passed as a template, the null reaches the module as "" on ansible-core 2.16, which an int option refuses.
+    stored: "{{ omit if info.cluster.capacity_clamp is none else info.cluster.capacity_clamp }}"
+    license_cap: >-
+      {{ omit if info.cluster.license.usable_capacity_cap is none
+         else info.cluster.license.usable_capacity_cap }}
     total: "{{ info.cluster.filesystem.total_size_bytes }}"
     unprotected_edge: "{{ info.cluster.product.unprotected_edge }}"
   register: plan

@@ -57,8 +57,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # An ad: trustee resolves only after the cluster has joined the domain with qumulo.cluster.ad_domain.
 - name: Give an AD user a home directory
   qumulo.cluster.identity_attributes:
@@ -136,7 +137,7 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The attributes the task wrote, on a failure where the cluster read back something else.
+  description: The attributes the read-back had to show, on a failure where the cluster read back something else.
   returned: when the attributes did not converge
   type: dict
   sample: {home_directory: /home/alice}

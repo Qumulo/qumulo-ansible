@@ -20,6 +20,15 @@ GUEST_KEYS = f"{KEYS}?user=auth_id%3A{GUEST['auth_id']}"
 OLD = "00000000000001f5a001"
 NEW = "00000000000001f5b002"
 SECRET = "test-secret-not-real"
+ROUTE_HINT = "this route does not exist"  # the hint a 404 of http_not_found_error carries, which a listed key's 404 must not
+
+
+def still_listed(key_id):
+    """The reason a DELETE's 404 stands when the new listing still shows the key."""
+    return (
+        f"DELETE {KEYS}{key_id} answered HTTP 404 http_not_found_error: not found, but a new listing of the keys of local:guest still "
+        f"shows {key_id}, so the key was not deleted"
+    )
 
 
 def key(key_id, created="2026-11-01T00:00:00Z", owner=None):
@@ -230,6 +239,19 @@ def test_a_lost_mint_that_made_no_key_changes_nothing(fake_api, run_module, secr
     assert "no key was made" in result["msg"]
 
 
+def test_a_lost_mint_whose_listing_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module, secrets):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys())
+    fake.expect("POST", KEYS, raises=ConnectionResetError("reset"))
+    fake.expect("GET", GUEST_KEYS, status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, secrets)
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back failed: GET" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+
+
 def test_an_orphan_the_cluster_refuses_to_delete_fails_with_the_cluster_s_error(fake_api, run_module, secrets):
     fake = fake_with_identities(fake_api)
     fake.expect("GET", GUEST_KEYS, response=keys())
@@ -239,8 +261,41 @@ def test_an_orphan_the_cluster_refuses_to_delete_fails_with_the_cluster_s_error(
 
     result = run(run_module, secrets)
 
-    assert result["failed"] is True
+    assert (result["failed"], result["changed"]) == (True, True)
     assert "internal_error" in result["msg"]
+    assert f"remove {NEW} by hand" in result["msg"]
+    assert (result["status"], result["error_class"]) == (500, "internal_error")
+
+
+def test_an_orphan_whose_delete_answers_404_but_is_still_listed_fails_naming_it(fake_api, run_module, secrets):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys())
+    fake.expect("POST", KEYS, raises=ConnectionResetError("reset"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(NEW, "2026-11-02T00:00:00Z")))
+    fake.expect("DELETE", f"{KEYS}{NEW}", status=404, response=error("http_not_found_error", "not found"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(NEW, "2026-11-02T00:00:00Z")))
+
+    result = run(run_module, secrets)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert "maybe_applied" not in result
+    assert (result["status"], result["error_class"]) == (404, "http_not_found_error")
+    assert f"deleting it failed ({still_listed(NEW)}); remove {NEW} by hand" in result["msg"]
+
+
+def test_an_orphan_another_client_deleted_first_is_named_as_gone(fake_api, run_module, secrets):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys())
+    fake.expect("POST", KEYS, raises=ConnectionResetError("reset"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(NEW, "2026-11-02T00:00:00Z")))
+    fake.expect("DELETE", f"{KEYS}{NEW}", status=404, response=error("http_not_found_error", "not found"))
+    fake.expect("GET", GUEST_KEYS, response=keys())
+
+    result = run(run_module, secrets)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result["msg"].endswith(f"the key was made but its secret was lost, and {NEW} was already gone; run the task again")
+    assert f"deleted {NEW}" not in result["msg"]
 
 
 def test_a_made_key_missing_from_the_listing_is_deleted_and_the_run_fails(fake_api, run_module, secrets):
@@ -249,13 +304,14 @@ def test_a_made_key_missing_from_the_listing_is_deleted_and_the_run_fails(fake_a
     fake.expect("POST", KEYS, response=minted())
     fake.expect("GET", GUEST_KEYS, response=keys())
     fake.expect("DELETE", f"{KEYS}{NEW}", status=404, response=error("http_not_found_error", "UnknownAccessKeyId"))
+    fake.expect("GET", GUEST_KEYS, response=keys())
 
     result = run(run_module, secrets)
 
     assert result["failed"] is True
     assert SECRET not in str(result)  # ansible-core prints a failed item's msg even under no_log
     assert result["changed"] is True
-    assert f"{NEW} is missing after it was made" in result["msg"]
+    assert result["msg"] == f"access key {NEW} is missing after it was made; deleted its secret's file; run the task again"
     assert "secret_access_key" not in result
     assert list(secrets.iterdir()) == []
 
@@ -279,6 +335,24 @@ def test_a_made_key_whose_secret_cannot_be_written_is_deleted(fake_api, run_modu
     assert f"deleted {NEW}" in result["msg"]
 
 
+def test_a_made_key_whose_secret_cannot_be_written_and_that_is_already_gone_is_named_as_gone(fake_api, run_module, secrets, monkeypatch):
+    def full(directory, user, made):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(s3, "write_secret", full)
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys())
+    fake.expect("POST", KEYS, response=minted())
+    fake.expect("DELETE", f"{KEYS}{NEW}", status=404, response=error("http_not_found_error", "not found"))
+    fake.expect("GET", GUEST_KEYS, response=keys())
+
+    result = run(run_module, secrets)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result["msg"].endswith(f", and {NEW}, whose secret would be lost, was already gone; run the task again")
+    assert f"deleted {NEW}" not in result["msg"]
+
+
 def test_a_made_key_whose_secret_cannot_be_written_and_that_cannot_be_deleted_is_named(fake_api, run_module, secrets, monkeypatch):
     def full(directory, user, made):
         raise OSError(errno.ENOSPC, "No space left on device")
@@ -296,6 +370,7 @@ def test_a_made_key_whose_secret_cannot_be_written_and_that_cannot_be_deleted_is
     assert result["changed"] is True
     assert f"remove {NEW} by hand" in result["msg"]
     assert "internal_error" in result["msg"]
+    assert (result["status"], result["error_class"]) == (500, "internal_error")
 
 
 def test_a_made_key_the_listing_cannot_be_read_for_is_kept_with_its_secret(fake_api, run_module, secrets):
@@ -329,6 +404,7 @@ def test_a_made_key_missing_from_the_listing_that_cannot_be_deleted_names_the_ke
     assert result["changed"] is True
     assert str(secrets / f"s3-local_guest-{NEW}.yml") in result["msg"]
     assert (secrets / f"s3-local_guest-{NEW}.yml").exists()
+    assert (result["status"], result["error_class"]) == (500, "internal_error")
 
 
 def test_a_destination_that_is_no_directory_fails_before_the_post(fake_api, run_module, tmp_path):
@@ -465,15 +541,129 @@ def test_state_absent_on_a_missing_key_is_unchanged(fake_api, run_module, stored
     assert writes(fake) == []
 
 
-def test_a_key_another_client_deleted_first_counts_as_deleted(fake_api, run_module):
+def test_a_key_another_client_deleted_first_is_no_change_with_a_note(fake_api, run_module):
     fake = fake_with_identities(fake_api)
     fake.expect("GET", GUEST_KEYS, response=keys(key(OLD)))
     fake.expect("DELETE", f"{KEYS}{OLD}", status=404, response=error("http_not_found_error", "UnknownAccessKeyId"))
+    fake.expect("GET", GUEST_KEYS, response=keys())
 
     result = run(run_module, state="absent", access_key_id=OLD, no_log=False)
 
     assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["notes"] == [f"another client deleted access key {OLD} of local:guest after this task read it"]
+
+
+def test_absent_that_deletes_a_key_beside_one_another_client_deleted_is_a_change_with_a_note(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD), key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{OLD}", status=404, response=error("http_not_found_error", "UnknownAccessKeyId"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{NEW}")
+
+    result = run(run_module, state="absent", no_log=False)
+
+    assert not result.get("failed"), result.get("msg")
     assert result["changed"] is True
+    assert result["notes"] == [f"another client deleted access key {OLD} of local:guest after this task read it"]
+
+
+def test_a_delete_answered_404_for_a_key_the_listing_still_shows_fails_with_the_404(fake_api, run_module):
+    """The routes answer a missing key with the class of a missing route (QUIRK-051), so only a listing that lacks the key
+    makes the 404 another client's delete."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD)))
+    fake.expect("DELETE", f"{KEYS}{OLD}", status=404, response=error("http_not_found_error", "not found"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD)))
+
+    result = run(run_module, state="absent", access_key_id=OLD, no_log=False)
+
+    assert result["failed"] is True
+    assert not result.get("changed")
+    assert (result["status"], result["error_class"]) == (404, "http_not_found_error")
+    assert result["msg"] == f"{still_listed(OLD)}; run the task again"
+    assert "notes" not in result
+
+
+def test_a_delete_answered_a_gateways_404_fails_as_not_ready_with_no_listing(fake_api, run_module):
+    """Issue #623: a 404 without Qumulo Core's error class says nothing about the key, so no listing is read for it."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD)))
+    fake.expect("DELETE", f"{KEYS}{OLD}", status=404, response=b"<html><body>404 Not Found</body></html>")
+
+    result = run(run_module, state="absent", access_key_id=OLD, no_log=False)
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"DELETE {KEYS}{OLD} failed: HTTP 404 with no error class (not Qumulo Core's answer: ")
+    assert "status" not in result and "notes" not in result
+
+
+@pytest.mark.parametrize(
+    ("status", "response", "listing_error"),
+    [
+        (403, error("permission_denied_error"), "HTTP 403 permission_denied_error"),
+        (404, b"", "HTTP 404 with no error class"),  # a gateway's 404 without a JSON body, as while a node restarts
+        (500, error("internal_error", "boom"), "HTTP 500 internal_error: boom"),
+    ],
+)
+def test_a_delete_answered_404_whose_listing_then_fails_fails_with_the_404_and_the_listings_error(fake_api, run_module, status, response, listing_error):
+    """A listing that fails says nothing about the key, so the DELETE's 404 stands."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD)))
+    fake.expect("DELETE", f"{KEYS}{OLD}", status=404, response=error("http_not_found_error", "not found"))
+    fake.expect("GET", GUEST_KEYS, status=status, response=response)
+
+    result = run(run_module, state="absent", access_key_id=OLD, no_log=False)
+
+    assert result["failed"] is True
+    assert not result.get("changed")
+    assert (result["status"], result["error_class"]) == (404, "http_not_found_error")
+    assert result["msg"].startswith(
+        f"DELETE {KEYS}{OLD} answered HTTP 404 http_not_found_error: not found, and listing the keys of local:guest to check failed: GET "
+    )
+    assert listing_error in result["msg"]
+    assert ROUTE_HINT not in result["msg"].split(", and listing")[0]
+    assert "run the task again" not in result["msg"]
+    assert "notes" not in result
+
+
+def test_a_delete_answered_404_for_a_listed_key_after_an_own_delete_fails_as_a_change(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD), key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{OLD}")
+    fake.expect("DELETE", f"{KEYS}{NEW}", status=404, response=error("http_not_found_error", "not found"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(NEW)))
+
+    result = run(run_module, state="absent", no_log=False)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (404, "http_not_found_error")
+    assert result["msg"] == f"{still_listed(NEW)}; run the task again; this task had already deleted {OLD}"
+    assert "notes" not in result
+
+
+def test_the_diff_of_absent_leaves_out_a_key_another_client_deleted(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD), key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{OLD}", status=404, response=error("http_not_found_error", "UnknownAccessKeyId"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{NEW}")
+
+    result = run(run_module, state="absent", no_log=False, diff=True)
+
+    assert result["diff"] == {"before": {"user": "local:guest", "access_key_ids": [NEW]}, "after": {"user": "local:guest", "access_key_ids": []}}
+
+
+def test_the_diff_of_absent_whose_delete_answered_404_shows_only_the_keys_left(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD), key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{OLD}", status=404, response=error("http_not_found_error", "UnknownAccessKeyId"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(NEW)))
+
+    result = run(run_module, state="absent", access_key_id=OLD, no_log=False, diff=True)
+
+    assert result["changed"] is False
+    assert result["diff"]["before"] == result["diff"]["after"] == {"user": "local:guest", "access_key_ids": [NEW]}
 
 
 def test_a_secret_file_whose_directory_cannot_be_synced_is_removed_with_the_key(fake_api, run_module, secrets, monkeypatch):
@@ -547,3 +737,62 @@ def test_a_secret_file_name_taken_without_hard_links_is_reported_as_taken(fake_a
     assert result["failed"] is True
     assert "File exists" in result["msg"]
     assert taken.read_text(encoding="utf-8") == "kept\n"
+
+
+def test_a_lost_mint_whose_listing_is_refused_names_the_keys_held_before_and_what_a_rerun_keeps(fake_api, run_module, secrets):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD)))
+    fake.expect("POST", KEYS, raises=ConnectionResetError("reset"))
+    fake.expect("GET", GUEST_KEYS, status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, secrets, declared_access_key_ids=[OLD, "00000000000001f5c003"], access_key_id="00000000000001f5c003")
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading back failed: GET" in result["msg"]
+    assert f"held {OLD} before it" in result["msg"]
+    assert f"DELETE {KEYS}<id>" in result["msg"]
+    assert "keeps the newest key" in result["msg"]
+    assert writes(fake) == [writes(fake)[0]] and writes(fake)[0].method == "POST"
+
+
+def test_a_lost_mint_whose_listing_is_refused_for_a_user_with_no_key_says_any_key_is_the_orphan(fake_api, run_module, secrets):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys())
+    fake.expect("POST", KEYS, raises=ConnectionResetError("reset"))
+    fake.expect("GET", GUEST_KEYS, status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, secrets)
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "held no key before it" in result["msg"]
+    assert "keeps the newest key" in result["msg"]
+
+
+def test_state_absent_whose_second_delete_is_refused_fails_as_a_change_naming_the_first(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD), key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{OLD}")
+    fake.expect("DELETE", f"{KEYS}{NEW}", status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, state="absent", no_log=False)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert f"this task had already deleted {OLD}" in result["msg"]
+
+
+def test_state_absent_whose_delete_is_refused_after_another_clients_delete_reports_no_change(fake_api, run_module):
+    """A 404 is another client's delete, so a refusal after it follows no delete of this task."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_KEYS, response=keys(key(OLD), key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{OLD}", status=404, response=error("http_not_found_error", "UnknownAccessKeyId"))
+    fake.expect("GET", GUEST_KEYS, response=keys(key(NEW)))
+    fake.expect("DELETE", f"{KEYS}{NEW}", status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, state="absent", no_log=False)
+
+    assert result["failed"] is True
+    assert not result.get("changed")
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "this task had already" not in result["msg"]

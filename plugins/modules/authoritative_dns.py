@@ -49,6 +49,9 @@ options:
       - How long, in seconds, a resolver may cache an answer, from 0 to 3600. Any other value fails before any
         request is sent.
       - V(0) is the cluster's own default; a resolver then asks again each time.
+      - A value other than V(0) needs Qumulo Core 7.10.3 or later. It is refused, before the settings are read or
+        written and in check mode too, on an older release and on a release whose API does not take the field; V(0) is
+        accepted there and not sent.
     type: int
   terraform_owned_areas:
     description:
@@ -79,8 +82,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Answer for the edge's name on its floating addresses, to the site's networks only
   qumulo.cluster.authoritative_dns:
     enabled: true
@@ -143,7 +147,9 @@ authoritative_dns:
       type: list
       elements: str
     record_ttl_seconds:
-      description: How long a resolver may cache an answer, in seconds.
+      description:
+        - How long a resolver may cache an answer, in seconds.
+        - V(null) on a release that has no such setting, such as 7.10.0.3; see O(record_ttl_seconds).
       type: int
   sample: {enabled: true, fqdn: edge01.corp.example.com., host_restrictions: [10.0.0.0-10.255.255.255], record_ttl_seconds: 0}
 notes:
@@ -158,13 +164,15 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the task wrote, for the options that did not converge.
-  returned: when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  description: The values the read-back had to show, for the options that did not converge.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {record_ttl_seconds: 60}
 observed:
   description: What the cluster read back for the keys of RV(expected).
-  returned: when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {record_ttl_seconds: 0}
 """

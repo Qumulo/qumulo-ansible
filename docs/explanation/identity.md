@@ -6,8 +6,9 @@ SPDX-License-Identifier: MIT
 # Identity and Active Directory
 
 This page explains the model behind the collection's identity areas: how it names a user or a group, why a cluster's name
-is also its Active Directory computer account, why mappings, home directories and SAML follow the join, and what the
-collection cannot see of a domain.
+is also its Active Directory computer account, why the account that joins the cluster should hold only the rights a
+join and a leave need, why mappings, home directories and SAML follow the join, and what the collection cannot see of a
+domain.
 The steps are in the pages under Learn more, and the options are in [Inventory variables](../reference/variables.md) and
 in each module's `ansible-doc` page.
 
@@ -109,7 +110,9 @@ Creating a group with its members in one step would fail for any member that is 
 Every user whose primary group is a group counts as a member of it, and the server keeps that membership itself.
 `local_group` never adds or removes it, and it never counts as an extra member when a task lists the membership with
 `purge`.
-Users and groups share one set of names on a cluster, so a user and a group cannot have the same name.
+Users and groups share one set of names on a cluster, and the cluster compares those names without regard to letter
+case, so a user and a group cannot share a name in any letter case.
+The baseline refuses such a pair at step 2.
 
 ## Roles, and why members go before a delete
 
@@ -164,14 +167,15 @@ The baseline applies both before the join, so the join finds them already in pla
 
 `domain_netbios` and `ou` are set when the account is created and cannot be changed in place.
 A different value for either on a joined cluster fails the task, and so does a different domain.
+An empty `domain_netbios` matches any name, since a join given one lets the cluster derive the name from the domain.
 `search_trusted_domains`, `use_ad_posix_attributes`, `base_dn` and `domain_controllers` change in place, and `ad_domain`
 changes them.
 
 `ad_domain` never leaves a domain to join another, or to change what only a join sets.
 It fails and names the step to run.
-The reason is what a leave does. A leave with `join_user` and `join_password` deletes the computer account together with
-its group memberships and delegations in the domain, and a leave without them leaves the account in Active Directory and
-warns.
+The reason is what a leave does. A leave with `join_user` and `join_password`, neither empty nor null, deletes the
+computer account together with its group memberships and delegations in the domain, and a leave without them leaves
+the account in Active Directory and warns.
 A baseline run that did either as a side effect of a changed `ou` would remove access in the domain that nothing in the
 inventory describes.
 
@@ -207,12 +211,21 @@ A rebuilt edge has the same problem from the other side.
 Formation gives the edge a new UUID, so the new edge is a different cluster that carries the old edge's name.
 It joins under that name, and a join under the old name resets the password of an account that a live old edge may still
 use.
-The [edge_rebuild](../../roles/edge_rebuild/) role therefore leaves the domain in its predestroy phase, which deletes the
-account only when `join_user` and `join_password` are in the inventory, and records that it did.
-The replay refuses to join under the old name unless that record shows the leave, or `edge_rebuild_old_edge_destroyed`
-says the old edge is gone.
+The [edge_rebuild](../../roles/edge_rebuild/) role therefore leaves the domain in its predestroy phase, which deletes
+the account only when `join_user` and `join_password` are in the inventory and neither is empty or null, and records
+that it did.
+The replay refuses to join under the old name unless that record shows the leave, or
+`-e edge_rebuild_old_edge_destroyed=true` says the old edge is gone.
 [Rebuilds](rebuilds.md#a-computer-account-that-outlives-the-edge) explains what a leave with and without credentials
 leaves behind, and [Rebuild an unprotected edge](../how-to/edge-rebuild.md) has the steps.
+
+### The join account
+
+The account in `join_user` should hold only the rights over computer objects that
+[Join a cluster to Active Directory](../how-to/active-directory.md#before-you-start) lists, and never be a domain admin.
+Its password is used at every join and at every leave with credentials, which is why it is kept in a vault, and those
+two operations are all the account needs rights for.
+If the password is ever disclosed, the account's rights are what limit the damage.
 
 ## Mappings, home directories and the identity cache
 

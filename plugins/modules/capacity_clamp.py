@@ -84,8 +84,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Set a first capacity clamp on a cluster that has none
   # An unset clamp limits nothing, so a first clamp at or above the file system's size is always written. Each write
   # makes the cluster re-form quorum, and clients pause meanwhile (G-CLAMP-BOUNCE).

@@ -208,6 +208,7 @@ def test_absent_fails_with_changed_when_the_mapping_cannot_be_turned_back_on(fak
     assert result["failed"] is True
     assert result["changed"] is True
     assert "turned use_alt_security_identities_mapping off (QUIRK-161), and turning it back on failed" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
 
 
 def test_a_lost_delete_is_reconciled_and_the_mapping_turned_back_on(fake_api, run_module):
@@ -256,6 +257,21 @@ def test_a_failed_read_back_after_the_delete_names_the_setting(fake_api, run_mod
     assert result["failed"] is True
     assert result["changed"] is True
     assert "may have turned use_alt_security_identities_mapping off (QUIRK-161), and reading the keytab back failed" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+
+
+def test_a_lost_delete_whose_read_of_the_keytab_fails_returns_the_reads_status(fake_api, run_module):
+    fake = outside(fake_api())
+    fake.expect("GET", KEYTAB, response=HELD)
+    fake.expect("GET", SETTINGS, response=ON)
+    fake.expect("DELETE", KEYTAB, raises=ConnectionResetError("reset"))
+    fake.expect("GET", KEYTAB, status=403, response={"error_class": "permission_denied_error", "description": "no"})
+
+    result = run_module(kerberos_keytab, {**CONNECTION, "state": "absent"})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading the keytab back failed" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
 
 
 def test_a_412_on_the_put_back_reads_the_setting_again(fake_api, run_module):

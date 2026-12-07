@@ -15,10 +15,11 @@ from pathlib import Path
 from urllib.error import URLError
 
 import pytest
-from ansible.module_utils.testing import patch_module_args
 from ansible_collections.qumulo.cluster.plugins.module_utils import upgrade as upgrade_utils
 from ansible_collections.qumulo.cluster.plugins.module_utils import upgrade_record, version
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import NOT_CORE
 from ansible_collections.qumulo.cluster.plugins.modules import upgrade
+from ansible_collections.qumulo.cluster.tests.unit.compat import patch_module_args
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
 
 HOST = "qumulo.example.com"
@@ -262,7 +263,7 @@ def test_state_committed_from_idle_prepares_then_commits_at_the_first_rebooting_
     assert result["changed"] is True
     assert result["commit_sent"] is True
     assert result["to"] == {"version": "7.11.0", "build": NEW_BUILD}
-    assert result["reboot"] == {"mode": "rolling", "set_size": None, "seconds": None}
+    assert result["reboot"] == {"mode": "rolling", "seconds": None}
     assert all(result["phases"][phase]["ended"] for phase in ("prepare", "ready", "commit"))
     assert requests(fake, COMMIT)[0].timeout is None
     assert len(requests(fake, ROOT)) == 1
@@ -452,11 +453,14 @@ def test_f2_prints_a_url_of_another_scheme_without_its_user_information_or_query
     assert result["image_redacted"] == shown
 
 
-def test_a_reboot_set_size_of_0_is_refused_before_any_request(fake, run_module):
-    result = run_module(upgrade, args(reboot_set_size=0))
+# reboot_set_size was removed in 0.2.0: a rolling reboot takes Qumulo Core's own group size.
+@pytest.mark.parametrize("size", [0, 2])
+def test_reboot_set_size_is_an_unsupported_parameter_refused_before_any_request(fake, run_module, size):
+    result = run_module(upgrade, args(reboot_set_size=size))
 
     assert result["failed"] is True
-    assert "reboot_set_size must be at least 1" in result["msg"]
+    assert result["msg"].startswith("Unsupported parameters for (")
+    assert "reboot_set_size" in result["msg"]
     assert fake.log == []
 
 
@@ -692,7 +696,7 @@ def test_a_software_only_commit_is_done_with_every_node_online_on_the_new_build(
 
     assert_ok(result)
     assert result["to"] == {"version": "7.11.0", "build": NEW_BUILD}
-    assert result["reboot"] == {"mode": "none", "set_size": None, "seconds": 0}
+    assert result["reboot"] == {"mode": "none", "seconds": 0}
 
 
 def test_a_rolling_platform_commit_is_done_at_rebooting_with_a_node_offline(fake, run_module):
@@ -874,7 +878,215 @@ def test_f32_without_commit_record_says_none_was_written(fake, run_module):
 
     result = run_module(upgrade, args(wait_timeout=10))
 
-    assert result["msg"] == f32("No commit record was written, since commit_record was not set.", state="PREPARED")
+    unanswered = f"https://{HOST}:8000 unreachable at the end of its retry limit (0s): [Errno 111] Connection refused"
+    assert result["msg"] == f32_unread(f"not answering ({unanswered})")
+
+
+# Issue #624: a wait that runs out on a read that failed quotes the failure, as not ready when the cluster answered.
+GATEWAY_404 = b"<html><body>404 Not Found</body></html>"
+VERSION_NOT_READY = f"GET {VERSION} failed: HTTP 404 with no error class ({NOT_CORE})"
+NO_RECORD = "No commit record was written, since commit_record was not set."
+
+
+def last_read_failed(route):
+    """The clause a wait's timeout adds when its last read of route was a gateway's 404."""
+    return f", and its last read failed: not ready (GET {route} failed: HTTP 404 with no error class ({NOT_CORE}))"
+
+
+def f32_unread(failure, read="nothing has been read from it since the commit"):
+    """F32 when no upgrade status was read since the commit, so the state from before it is not named."""
+    return (
+        f"{HOST}'s commit to 7.11.0 was sent, and after 10 seconds {read}, and its last read failed: {failure}. Nothing more was sent. "
+        f"{NO_RECORD} Run the upgrade again once {HOST} reads 7.11.0, or raise wait_timeout."
+    )
+
+
+def test_f32_on_a_version_read_that_failed_quotes_the_failure(fake, run_module):
+    expect_commit_from_prepared(fake)
+    fake.expect("GET", VERSION, raises=UNANSWERED)
+    fake.expect("GET", VERSION, raises=UNANSWERED)
+    fake.expect("GET", VERSION, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(wait_timeout=10))
+
+    assert result["msg"] == f32_unread(f"not ready ({VERSION_NOT_READY})")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"revision_id": "unknown"}, ["not", "a", "version"], {"revision_id": 7}, {"revision_id": ["x"]}],
+    ids=["no release", "not an object", "a number", "a list"],
+)
+def test_f32_on_a_version_answer_that_names_no_release_says_so(fake, run_module, answer):
+    expect_commit_from_prepared(fake)
+    fake.expect("GET", VERSION, raises=UNANSWERED)
+    fake.expect("GET", VERSION, raises=UNANSWERED)
+    fake.expect("GET", VERSION, response=answer)
+
+    result = run_module(upgrade, args(wait_timeout=10))
+
+    assert result["msg"] == f32_unread(f"not ready (GET {VERSION} answered no release it could read)")
+
+
+def test_f32_after_a_last_read_that_answered_quotes_no_earlier_failure(fake, run_module):
+    expect_commit_from_prepared(fake)
+    fake.expect("GET", VERSION, raises=UNANSWERED)
+    fake.expect("GET", VERSION, response=running("7.10.3", OLD_BUILD))
+    fake.expect("GET", STATUS, response=status("COMMITTED"))
+    fake.expect("GET", VERSION, response=running("7.10.3", OLD_BUILD))
+    fake.expect("GET", STATUS, response=status("COMMITTED"))
+
+    result = run_module(upgrade, args(wait_timeout=10))
+
+    assert result["msg"] == f32("No commit record was written, since commit_record was not set.")
+
+
+def test_a_reboot_wait_that_outlasts_reboot_timeout_on_a_failed_read_quotes_the_failure(fake, run_module):
+    expect_reads(fake, status("REBOOTING", target="7.10.3"), reboots=reboot("REBOOT_IN_PROGRESS", 1, 4))
+    fake.expect("GET", STATUS, response=status("REBOOTING", target="7.10.3"))
+    fake.expect("GET", REBOOT, response=reboot("REBOOT_IN_PROGRESS", 2, 4))
+    fake.expect("GET", STATUS, raises=UNANSWERED)
+    fake.expect("GET", REBOOT, raises=UNANSWERED)
+
+    result = run_module(upgrade, args(reboot_timeout=60))
+
+    assert result["msg"].startswith(
+        f"{HOST} still reads REBOOTING after 60 seconds, with 2 of 4 nodes rebooted, and its last read failed: not answering "
+        f"(https://{HOST}:8000 unreachable at the end of its retry limit (0s): "
+    )
+    assert result["msg"].endswith("). Wait for the reboot to finish, then run the upgrade again, or raise reboot_timeout.")
+    assert "cluster_unanswered" not in result, "the wait ran out; it is not the read's own failure"
+
+
+def test_a_reboot_wait_whose_last_read_answered_after_a_failed_one_in_the_same_poll_quotes_no_failure(fake, run_module):
+    expect_reads(fake, status("REBOOTING", target="7.10.3"), reboots=reboot("REBOOT_IN_PROGRESS", 1, 4))
+    fake.expect("GET", STATUS, response=status("REBOOTING", target="7.10.3"))
+    fake.expect("GET", REBOOT, response=reboot("REBOOT_IN_PROGRESS", 1, 4))
+    fake.expect("GET", STATUS, raises=UNANSWERED)
+    fake.expect("GET", REBOOT, response=reboot("REBOOT_IN_PROGRESS", 2, 4))
+
+    result = run_module(upgrade, args(reboot_timeout=60))
+
+    assert result["msg"] == (
+        f"{HOST} still reads REBOOTING after 60 seconds, with 2 of 4 nodes rebooted. Wait for the reboot to finish, then run the "
+        "upgrade again, or raise reboot_timeout."
+    )
+
+
+def test_f32_on_the_new_build_whose_status_reads_failed_says_none_was_read_since_the_commit(fake, run_module):
+    expect_commit_from_prepared(fake)
+    for _poll in range(3):
+        fake.expect("GET", VERSION, response=running("7.11.0", NEW_BUILD))
+        fake.expect("GET", STATUS, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(wait_timeout=10))
+
+    failure = f"not ready (GET {STATUS} failed: HTTP 404 with no error class ({NOT_CORE}))"
+    assert result["msg"] == f32_unread(failure, read=f"it runs build {NEW_BUILD} with no upgrade status read on that build")
+
+
+def test_f32_names_no_state_read_on_another_build(fake, run_module):
+    """COMMITTING was read on the old build; the new build's status reads all failed, so F32 names no state."""
+    expect_commit_from_prepared(fake)
+    fake.expect("GET", VERSION, response=running("7.10.3", OLD_BUILD))
+    fake.expect("GET", STATUS, response=status("COMMITTING"))
+    for _poll in range(2):
+        fake.expect("GET", VERSION, response=running("7.11.0", NEW_BUILD))
+        fake.expect("GET", STATUS, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(wait_timeout=10))
+
+    failure = f"not ready (GET {STATUS} failed: HTTP 404 with no error class ({NOT_CORE}))"
+    assert result["msg"] == f32_unread(failure, read=f"it runs build {NEW_BUILD} with no upgrade status read on that build")
+
+
+def test_f32_on_the_new_build_counts_a_failed_read_after_the_status_answered(fake, run_module):
+    expect_commit_from_prepared(fake)
+    for _poll in range(3):
+        fake.expect("GET", VERSION, response=running("7.11.0", NEW_BUILD))
+        fake.expect("GET", STATUS, response=status("IDLE"))
+        fake.expect("GET", NODES, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(wait_timeout=10))
+
+    assert result["msg"] == (
+        f"{HOST}'s commit to 7.11.0 was sent, and after 10 seconds it reads IDLE on build {NEW_BUILD}{last_read_failed(NODES)}. Nothing "
+        f"more was sent. {NO_RECORD} Run the upgrade again once {HOST} reads 7.11.0, or raise wait_timeout."
+    )
+
+
+def test_f5_after_a_failed_last_read_quotes_the_failure(fake, run_module):
+    work = {"is_blocked": True, "cluster_degraded": False, "blocked_reason": "Background work is running."}
+    expect_reads(fake, blocked=work)
+    fake.expect("GET", BLOCKED, response=work)
+    fake.expect("GET", BLOCKED, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(wait_timeout=10))
+
+    assert result["msg"] == (
+        f"{HOST} still reads blocked after 10 seconds: Background work is running{last_read_failed(BLOCKED)}. On a large file system "
+        "the background work can take longer; run the upgrade again, which picks up where it stopped, or raise wait_timeout."
+    )
+
+
+def test_f23_after_a_failed_last_read_quotes_the_failure(fake, run_module):
+    expect_reads(fake, status("PREPARED", rolling=False), protect=protection(2, 1))
+    fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
+    fake.expect("GET", PROTECTION, response=protection(2, 1))
+    fake.expect("GET", PROTECTION, response=protection(2, 1))
+    fake.expect("GET", PROTECTION, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, ready_args(reboot="all"))
+
+    assert result["msg"] == f23(1, 2).replace("after 10 seconds,", f"after 10 seconds{last_read_failed(PROTECTION)},")
+
+
+def test_a_preparing_wait_after_a_failed_last_read_quotes_the_failure(fake, run_module):
+    expect_reads(fake, status("PREPARING"))
+    fake.expect("GET", STATUS, response=status("PREPARING"))
+    fake.expect("GET", STATUS, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(state="prepared", wait_timeout=10))
+
+    assert result["msg"] == another_prepare_under_way().replace("after 10 seconds;", f"after 10 seconds{last_read_failed(STATUS)};")
+
+
+def test_a_prepare_wait_after_a_failed_last_read_quotes_the_failure(fake, run_module):
+    expect_reads(fake)
+    expect_prepare(fake)
+    fake.expect("GET", STATUS, response=status("PREPARING"))
+    fake.expect("GET", STATUS, response=status("PREPARING"))
+    fake.expect("GET", STATUS, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(state="prepared", wait_timeout=10))
+
+    assert result["msg"] == still_preparing().replace(f"of preparing {IMAGE}.", f"of preparing {IMAGE}{last_read_failed(STATUS)}.")
+
+
+def test_a_prepare_409_wait_after_a_failed_last_read_quotes_the_failure(fake, run_module):
+    expect_reads(fake)
+    expect_prepare(
+        fake, status_code=409, response={"error_class": "upgrade_already_in_progress_error", "description": "A previous upgrade is already preparing."}
+    )
+    for _poll in range(540):
+        fake.expect("GET", STATUS, response=status("PREPARING"))
+    fake.expect("GET", STATUS, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(state="prepared"))
+
+    assert result["msg"] == another_prepare_under_way(2700).replace("after 2700 seconds;", f"after 2700 seconds{last_read_failed(STATUS)};")
+
+
+def test_a_lost_prepare_answer_after_a_failed_last_read_quotes_the_failure(fake, run_module):
+    expect_reads(fake)
+    expect_prepare(fake, raises=LOST)
+    for _poll in range(540):
+        fake.expect("GET", STATUS, response=status("IDLE"))
+    fake.expect("GET", STATUS, status=404, response=GATEWAY_404)
+
+    result = run_module(upgrade, args(state="prepared"))
+
+    assert result["msg"] == f28().replace("still reads IDLE,", f"still reads IDLE{last_read_failed(STATUS)},")
 
 
 @pytest.mark.parametrize(
@@ -1129,11 +1341,10 @@ def test_prepared_with_every_field_matching_is_committed_without_a_prepare(fake,
     "found",
     [
         status("PREPARED", rolling=False),
-        status("PREPARED", count=1),
         status("PREPARED", auto_commit=True),
         status("PREPARED", image="https://images.example.com/qumulo/old/qumulo_core_7.11.0.qimg"),
     ],
-    ids=["mode", "count", "auto_commit", "image"],
+    ids=["mode", "auto_commit", "image"],
 )
 def test_prepared_with_other_settings_or_another_image_is_prepared_again_noting_the_old_image(fake, run_module, found):
     expect_reads(fake, found)
@@ -1145,6 +1356,29 @@ def test_prepared_with_other_settings_or_another_image_is_prepared_again_noting_
     assert_ok(result)
     assert result["prepared"] is True
     assert result["notes"] == [f"{HOST} was PREPARED with {found['settings']['install_path']}, which this run prepares again"]
+
+
+def test_a_rolling_prepared_with_a_count_from_an_earlier_release_is_prepared_again_saying_why(fake, run_module):
+    """0.1.0 sent reboot_set_size as the prepare's count, which this release never sends."""
+    expect_reads(fake, status("PREPARED", count=2))
+    expect_prepare(fake)
+    expect_prepared(fake)
+
+    result = run_module(upgrade, args(state="prepared"))
+
+    assert_ok(result)
+    assert result["notes"] == [f"{HOST} was PREPARED with {IMAGE} and a reboot count of 2, which qumulo.cluster no longer sends, so this run prepares it again"]
+
+
+def test_a_prepared_with_a_count_and_another_image_is_noted_for_its_image(fake, run_module):
+    expect_reads(fake, status("PREPARED", image=OTHER, count=2))
+    expect_prepare(fake)
+    expect_prepared(fake)
+
+    result = run_module(upgrade, args(state="prepared"))
+
+    assert_ok(result)
+    assert result["notes"] == [f"{HOST} was PREPARED with {OTHER}, which this run prepares again"]
 
 
 @pytest.mark.parametrize(
@@ -1307,18 +1541,6 @@ def test_a_lost_prepare_whose_status_shows_a_new_error_is_its_refusal(fake, run_
 # The readiness check (FR-003) and the commit's own re-check
 
 
-def f7_action(under_role=False):
-    size = "qumulo_upgrade_reboot_set_size" if under_role else "reboot_set_size"
-    return f"Run the upgrade again once the cluster has finished reprotecting, raise {wait_setting(under_role)}, or lower {size} for {HOST}."
-
-
-def f7(remaining, seconds=10, under_role=False):
-    return (
-        f"{HOST}: Rolling reboot must reboot {remaining} or fewer nodes at once due to the current node fault tolerance. The "
-        f"tolerance did not return within {seconds} seconds. {f7_action(under_role)}"
-    )
-
-
 def f23(remaining, configured, seconds=10, changes="", under_role=False):
     return (
         f"{HOST}: its current node fault tolerance reads {remaining} of its configured {configured} after {seconds} seconds{changes}, "
@@ -1356,6 +1578,7 @@ def test_prepare_false_on_a_cluster_not_prepared_with_its_image_and_settings_is_
         f"{HOST} is not PREPARED with {IMAGE}, its reboot settings and its waivers (it reads {found['state'].removeprefix('UPGRADE_STATE_')}), "
         f"so it is not committed. Run the upgrade again; it prepares {HOST} first."
     )
+    assert [note for note in result.get("notes", []) if "this run prepares" in note] == []
     assert writes(fake) == []
 
 
@@ -1406,30 +1629,16 @@ def test_f21_before_the_commit(fake, run_module, record):
     assert writes(fake) == []
 
 
-@UNDER_ROLE
-def test_a_platform_count_above_the_current_tolerance_is_waited_for_and_then_f7(fake, run_module, under_role):
-    expect_reads(fake, status("PREPARED", count=2), protect=protection(2, 1))
+def test_a_rolling_platform_hop_below_its_configured_tolerance_is_ready_with_no_wait(fake, run_module, fake_clock):
+    expect_reads(fake, status("PREPARED"), protect=protection(2, 1))
     fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
-    for _poll in range(3):
-        fake.expect("GET", PROTECTION, response=protection(2, 1))
 
-    result = run_module(upgrade, ready_args(reboot_set_size=2, **run_as(under_role)))
-
-    assert result["failed"] is True
-    assert result["final"] is True
-    assert result["msg"] == f7(1, under_role=under_role)
-
-
-def test_a_platform_count_that_the_tolerance_returns_to_is_ready(fake, run_module):
-    expect_reads(fake, status("PREPARED", count=2), protect=protection(2, 1))
-    fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
-    fake.expect("GET", PROTECTION, response=protection(2, 1))
-    fake.expect("GET", PROTECTION, response=protection(2, 2))
-
-    result = run_module(upgrade, ready_args(reboot_set_size=2))
+    result = run_module(upgrade, ready_args())
 
     assert_ok(result)
     assert result["ready"] is True
+    assert len(requests(fake, PROTECTION)) == 1
+    assert fake_clock.sleeps == []
 
 
 @pytest.mark.parametrize(
@@ -1466,49 +1675,28 @@ def test_a_rolling_reboot_without_a_count_at_a_current_tolerance_of_0_is_not_wai
 
 
 def test_a_software_only_upgrade_waits_on_no_tolerance(fake, run_module):
-    expect_reads(fake, status("PREPARED", kind=SOFTWARE, count=2), protect=protection(2, 0))
+    expect_reads(fake, status("PREPARED", kind=SOFTWARE, rolling=False), protect=protection(2, 0))
     fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
 
-    result = run_module(upgrade, ready_args(reboot_set_size=2))
+    result = run_module(upgrade, ready_args(reboot="all"))
 
     assert_ok(result)
     assert len(requests(fake, PROTECTION)) == 1
 
 
-@pytest.mark.parametrize(
-    ("found", "options", "message"),
-    [
-        (status("PREPARED", count=2), {"reboot_set_size": 2}, f7(1)),
-        (status("PREPARED", rolling=False), {"reboot": "all"}, f23(1, 2)),
-    ],
-    ids=["count", "all"],
-)
-def test_the_commits_own_re_check_reads_once_and_refuses_at_once(fake, run_module, fake_clock, record, monkeypatch, found, options, message):
+def test_the_commits_own_re_check_reads_once_and_refuses_at_once(fake, run_module, fake_clock, record, monkeypatch):
     written = spy_record_writes(monkeypatch, fake)
-    expect_reads(fake, found, protect=protection(2, 1))
+    expect_reads(fake, status("PREPARED", rolling=False), protect=protection(2, 1))
     fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
     fake.expect("GET", PROTECTION, response=protection(2, 1))
 
-    result = run_module(upgrade, args(wait_timeout=10, commit_record=str(record), **options))
+    result = run_module(upgrade, args(wait_timeout=10, commit_record=str(record), reboot="all"))
 
-    assert result["msg"] == message
+    assert result["msg"] == f23(1, 2)
     assert result["commit_sent"] is False
     assert fake_clock.sleeps == []
     assert written == []
     assert writes(fake) == []
-
-
-def test_the_count_is_read_once_more_just_before_the_commit_with_no_wait(fake, run_module, fake_clock):
-    expect_reads(fake, status("PREPARED", count=2))
-    fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
-    fake.expect("GET", PROTECTION, response=protection(2, 2))
-    expect_commit(fake)
-    expect_rolling_done(fake)
-
-    result = run_module(upgrade, args(reboot_set_size=2))
-
-    assert_ok(result)
-    assert fake_clock.sleeps == []
 
 
 def test_rebooted_with_commit_false_on_a_cluster_not_on_the_hops_release_is_refused_with_only_reads(fake, run_module):
@@ -1521,44 +1709,18 @@ def test_rebooted_with_commit_false_on_a_cluster_not_on_the_hops_release_is_refu
     assert writes(fake) == []
 
 
-# The count before the prepare (FR-005, FR-022)
+# The prepare's tolerance (FR-005, FR-022): a rolling prepare sends no count, so nothing waits for the current tolerance.
 
 
-def test_a_prepare_that_sends_a_count_waits_for_the_tolerance_first(fake, run_module):
+def test_a_rolling_prepare_below_the_configured_tolerance_is_sent_at_once(fake, run_module):
     expect_reads(fake, protect=protection(2, 1))
-    fake.expect("GET", PROTECTION, response=protection(2, 2))
-    expect_prepare(fake, num_nodes_to_reboot=2)
-    expect_prepared(fake, count=2)
+    expect_prepare(fake)
+    expect_prepared(fake)
 
-    result = run_module(upgrade, args(state="prepared", reboot_set_size=2))
+    result = run_module(upgrade, args(state="prepared"))
 
     assert_ok(result)
-
-
-@UNDER_ROLE
-def test_a_count_the_tolerance_never_reaches_is_f7_with_no_prepare_sent(fake, run_module, under_role):
-    expect_reads(fake, protect=protection(2, 1))
-    for _poll in range(2):
-        fake.expect("GET", PROTECTION, response=protection(2, 1))
-
-    result = run_module(upgrade, args(state="prepared", reboot_set_size=2, wait_timeout=10, **run_as(under_role)))
-
-    assert result["msg"] == f7(1, under_role=under_role)
-    assert requests(fake, PREPARE) == []
-
-
-@UNDER_ROLE
-def test_a_prepare_answered_with_the_servers_count_refusal_is_f7_in_its_words_without_the_reach_line(fake, run_module, under_role):
-    expect_reads(fake)
-    words = "Rolling reboot must reboot 1 or fewer nodes at once due to the current node fault tolerance"
-    expect_prepare(fake, status_code=500, response={"error_class": "reboot_error", "description": words}, num_nodes_to_reboot=2)
-
-    result = run_module(upgrade, args(state="prepared", reboot_set_size=2, **run_as(under_role)))
-
-    assert result["failed"] is True
-    assert result["final"] is True
-    assert result["msg"] == f"{HOST}: {words}. {f7_action(under_role)}"
-    assert "Every node" not in result["msg"]
+    assert len(requests(fake, PROTECTION)) == 1
 
 
 # Check mode (FR-006)
@@ -1568,14 +1730,12 @@ def test_check_mode_sends_only_reads_and_predicts_each_wait_as_a_wait(fake, run_
     work = {"is_blocked": True, "cluster_degraded": True, "blocked_reason": "Cannot upgrade due to offline nodes: 3."}
     expect_reads(fake, status("REBOOTING", target="7.10.3"), blocked=work, protect=protection(2, 1), reboots=reboot("REBOOT_IN_PROGRESS", 2, 4))
 
-    result = run_module(upgrade, args(state="rebooted", reboot_set_size=2), check_mode=True)
+    result = run_module(upgrade, args(state="rebooted"), check_mode=True)
 
     assert_ok(result)
     assert result["plan"]["phases"] == ["prepare", "commit", "reboots"]
-    assert result["plan"]["waits"] == [
-        "the reboot under way, 2 of 4 nodes rebooted, up to reboot_timeout",
-        "remaining_node_failures 1 to reach 2, up to wait_timeout",
-    ]
+    assert result["plan"]["reboot"] == {"mode": "rolling"}
+    assert result["plan"]["waits"] == ["the reboot under way, 2 of 4 nodes rebooted, up to reboot_timeout"]
     assert writes(fake) == []
     assert fake_clock.sleeps == []
 
@@ -1694,6 +1854,72 @@ def test_an_externally_managed_deployment_is_f8(fake, run_module):
     result = run_module(upgrade, args(state="verified"))
 
     assert result["msg"] == F8
+
+
+# QUIRK-092 from 7.11.1: the container's preflight reads blocked, not degraded, with this reason, and no wait clears it.
+MANAGED = {
+    "is_blocked": True,
+    "cluster_degraded": False,
+    "blocked_reason": "Software upgrades are externally managed for this deployment. Replace the container image with the "
+    "new version and restart the container.",
+}
+
+
+@pytest.mark.parametrize("case", ["prepare", "commit", "readiness check"])
+def test_a_preflight_that_says_upgrades_are_externally_managed_is_f8_at_once(fake, run_module, fake_clock, case):
+    if case == "readiness check":
+        # Already PREPARED, so the preflight is read again by the readiness check rather than before a prepare.
+        expect_reads(fake, status("PREPARED", kind=SOFTWARE), blocked=MANAGED)
+        fake.expect("GET", BLOCKED, response=MANAGED)
+        given = ready_args()
+    else:
+        expect_reads(fake, blocked=MANAGED)
+        given = args(state="prepared" if case == "prepare" else "committed", wait_timeout=10)
+
+    result = run_module(upgrade, given)
+
+    assert result["failed"] is True
+    assert result["final"] is True
+    assert result["msg"] == F8
+    assert fake_clock.sleeps == []
+    assert writes(fake) == []
+
+
+# Check mode refuses it with the real run's F8 wherever the plan would otherwise list the preflight as a wait. "rebooted"
+# is the call the cluster_upgrade role predicts each host's first hop with.
+@pytest.mark.parametrize(
+    "found, given",
+    [
+        pytest.param(status(), args(state="prepared"), id="prepare"),
+        pytest.param(status(), args(state="committed"), id="commit"),
+        pytest.param(status(), args(state="rebooted"), id="rebooted"),
+        pytest.param(status("PREPARED", kind=SOFTWARE), ready_args(), id="readiness check"),
+        pytest.param(status("PREPARED", kind=SOFTWARE), args(state="committed"), id="commit of a prepared cluster"),
+    ],
+)
+def test_check_mode_refuses_a_preflight_that_says_upgrades_are_externally_managed_as_f8(fake, run_module, fake_clock, found, given):
+    expect_reads(fake, found, blocked=MANAGED)
+
+    result = run_module(upgrade, given, check_mode=True)
+
+    assert result.get("failed") is True, result.get("plan")
+    assert result["final"] is True
+    assert result["changed"] is False
+    assert result["msg"] == F8
+    assert "plan" not in result
+    assert fake_clock.sleeps == []
+    assert writes(fake) == []
+
+
+def test_check_mode_still_lists_any_other_blocked_preflight_before_a_prepare_as_a_wait(fake, run_module):
+    work = {"is_blocked": True, "cluster_degraded": False, "blocked_reason": "In progress background upgrade work needs to complete."}
+    expect_reads(fake, blocked=work)
+
+    result = run_module(upgrade, args(state="prepared"), check_mode=True)
+
+    assert_ok(result)
+    assert result["plan"]["phases"] == ["prepare"]
+    assert result["plan"]["waits"] == ["the preflight's 'In progress background upgrade work needs to complete.', up to wait_timeout"]
 
 
 def f16(release):
@@ -2008,48 +2234,34 @@ def test_a_prepare_409_still_rebooting_waits_for_the_reboot_and_sends_the_prepar
     assert len(requests(fake, PREPARE)) == 2
 
 
-def test_the_prepare_after_a_409_still_rebooting_waits_for_the_preflight_and_the_count_again(fake, run_module):
-    """The reboot leaves the background work and the tolerance recovering, and the server checks the count only after
-    every node has downloaded the image (FR-005)."""
+def test_the_prepare_after_a_409_still_rebooting_waits_for_the_preflight_again_and_not_for_the_tolerance(fake, run_module):
+    """The reboot leaves the background work recovering (FR-005)."""
     work = {"is_blocked": True, "cluster_degraded": False, "blocked_reason": "In progress background upgrade work needs to complete."}
     expect_reads(fake, protect=protection(2, 2))
-    expect_still_rebooting(fake, num_nodes_to_reboot=2)
+    expect_still_rebooting(fake)
     fake.expect("GET", BLOCKED, response=work)
     fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
-    fake.expect("GET", PROTECTION, response=protection(2, 1))
-    fake.expect("GET", PROTECTION, response=protection(2, 2))
-    expect_prepare(fake, num_nodes_to_reboot=2)
-    expect_prepared(fake, count=2)
+    expect_prepare(fake)
+    expect_prepared(fake)
 
-    result = run_module(upgrade, args(state="prepared", reboot_set_size=2))
+    result = run_module(upgrade, args(state="prepared"))
 
     assert_ok(result)
     assert len(requests(fake, PREPARE)) == 2
-
-
-def test_a_count_that_does_not_return_after_a_409_still_rebooting_is_f7_before_the_second_prepare(fake, run_module):
-    expect_reads(fake, protect=protection(2, 2))
-    expect_still_rebooting(fake, num_nodes_to_reboot=2)
-    fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
-    fake.serve(PROTECTION, protection(2, 1))
-
-    result = run_module(upgrade, args(state="prepared", reboot_set_size=2, wait_timeout=10))
-
-    assert result["msg"] == f7(1)
-    assert len(requests(fake, PREPARE)) == 1
+    assert len(requests(fake, PROTECTION)) == 1
 
 
 def test_a_write_followed_by_a_refusal_reports_changed(fake, run_module):
     expect_reads(fake, protect=protection(2, 2))
-    expect_prepare(fake, num_nodes_to_reboot=2)
-    expect_prepared(fake, count=2)
+    expect_prepare(fake, body={"image_path": IMAGE, "auto_commit": False, "do_rolling_reboot": False})
+    expect_prepared(fake, rolling=False)
     fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
-    fake.expect("GET", PROTECTION, response=protection(2, 1))
+    fake.serve(PROTECTION, protection(2, 1))
 
-    result = run_module(upgrade, args(reboot_set_size=2, wait_timeout=10))
+    result = run_module(upgrade, args(reboot="all", wait_timeout=10))
 
     assert result["failed"] is True
-    assert result["msg"] == f7(1)
+    assert result["msg"] == f23(1, 2)
     assert result["changed"] is True
     assert result["prepared"] is True
 
@@ -2160,32 +2372,29 @@ def test_verify_and_prepare_wait_4500_seconds_on_a_source_below_7_10_3(fake, run
 # Reboots (FR-022, FR-025, FR-025a)
 
 
-def test_a_rolling_prepare_sends_a_declared_count_and_none_without_one(fake, run_module):
-    expect_reads(fake)
-    expect_prepare(fake, num_nodes_to_reboot=1)
-    expect_prepared(fake, count=1)
-    with_count = run_module(upgrade, args(state="prepared", reboot_set_size=1))
+def test_a_rolling_prepare_sends_no_count(fake, run_module):
     expect_reads(fake)
     expect_prepare(fake)
     expect_prepared(fake)
-    without = run_module(upgrade, args(state="prepared", reboot="rolling"))
 
-    assert with_count["reboot"]["set_size"] == 1
-    assert without["reboot"]["set_size"] is None
-    assert "num_nodes_to_reboot" not in requests(fake, PREPARE)[1].body
-    assert without["warnings"] == []
+    result = run_module(upgrade, args(state="prepared", reboot="rolling"))
+
+    assert_ok(result)
+    assert "num_nodes_to_reboot" not in requests(fake, PREPARE)[0].body
+    assert result["reboot"] == {"mode": "rolling", "seconds": None}
+    assert result["warnings"] == []
 
 
-def test_reboot_all_prepares_all_at_once_and_ignores_a_count_with_w10(fake, run_module):
+def test_reboot_all_prepares_all_at_once(fake, run_module):
     expect_reads(fake)
     expect_prepare(fake, body={"image_path": IMAGE, "auto_commit": False, "do_rolling_reboot": False})
     expect_prepared(fake, rolling=False)
 
-    result = run_module(upgrade, args(state="prepared", reboot="all", reboot_set_size=2))
+    result = run_module(upgrade, args(state="prepared", reboot="all"))
 
     assert_ok(result)
-    assert result["warnings"] == [f"qumulo_upgrade_reboot is all for {HOST}, so its qumulo_upgrade_reboot_set_size of 2 is ignored."]
-    assert result["reboot"] == {"mode": "all", "set_size": None, "seconds": None}
+    assert result["warnings"] == []
+    assert result["reboot"] == {"mode": "all", "seconds": None}
 
 
 W10 = f"{HOST}'s configured node fault tolerance is 0, so a platform upgrade of {HOST} reboots every node at once, whatever qumulo_upgrade_reboot says"
@@ -2198,8 +2407,8 @@ W10 = f"{HOST}'s configured node fault tolerance is 0, so a platform upgrade of 
 )
 @pytest.mark.parametrize(
     ("options", "warnings"),
-    [({}, []), ({"reboot": "rolling"}, [W10 + "."]), ({"reboot_set_size": 1}, [W10 + "; its qumulo_upgrade_reboot_set_size of 1 is ignored."])],
-    ids=["nothing-declared", "rolling-declared", "count-declared"],
+    [({}, []), ({"reboot": "rolling"}, [W10 + "."])],
+    ids=["nothing-declared", "rolling-declared"],
 )
 def test_a_configured_tolerance_of_0_reboots_all_at_once(fake, run_module, protect, count_nodes, options, warnings):
     expect_reads(fake, protect=protect, nodes_found=nodes(count_nodes))
@@ -2423,9 +2632,17 @@ def test_the_commit_wait_reads_a_revision_of_five_parts_as_cluster_version_does(
     assert result["to"] == {"version": "7.11.0", "build": NEW_BUILD}
 
 
-def test_the_commit_wait_rides_out_unanswered_reads_on_both_builds(fake, run_module):
+@pytest.mark.parametrize(
+    "unread",
+    [
+        {"status": 503, "response": {"error_class": "upgrade_without_full_quorum_error", "description": "Full quorum is required."}},
+        {"status": 404, "response": b"<html><body>404 Not Found</body></html>"},  # issue #623: a gateway's, not Core's
+    ],
+    ids=["a 503", "a gateway's 404"],
+)
+def test_the_commit_wait_rides_out_unanswered_reads_on_both_builds(fake, run_module, unread):
     expect_commit_from_prepared(fake, status("PREPARED", rolling=False), protect=protection(1))
-    fake.expect("GET", VERSION, status=503, response={"error_class": "upgrade_without_full_quorum_error", "description": "Full quorum is required."})
+    fake.expect("GET", VERSION, **unread)
     fake.expect("GET", VERSION, response=running("7.10.3", OLD_BUILD))
     fake.expect("GET", STATUS, raises=UNANSWERED)
     fake.expect("GET", VERSION, response=running("7.11.0", NEW_BUILD))
@@ -2611,13 +2828,12 @@ def test_a_refusal_after_the_reads_names_host_name(fake, run_module):
     assert HOST not in result["msg"]
 
 
-@pytest.mark.parametrize("options", [{"reboot_set_size": 1}, {"reboot": "rolling"}], ids=["count-declared", "rolling-declared"])
-def test_with_host_name_set_as_the_role_sets_it_w10_is_left_to_the_plan(fake, run_module, options):
+def test_with_host_name_set_as_the_role_sets_it_w10_is_left_to_the_plan(fake, run_module):
     expect_reads(fake, protect=protection(0))
     expect_prepare(fake, body={"image_path": IMAGE, "auto_commit": False, "do_rolling_reboot": False})
     expect_prepared(fake, rolling=False)
 
-    result = run_module(upgrade, args(state="prepared", host_name="edge01", **options))
+    result = run_module(upgrade, args(state="prepared", host_name="edge01", reboot="rolling"))
 
     assert_ok(result)
     assert result["reboot"]["mode"] == "all"

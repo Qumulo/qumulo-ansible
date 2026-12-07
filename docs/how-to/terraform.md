@@ -140,10 +140,24 @@ Other resources are under [Variants](#variants).
    - Which type the output names depends on where the root keeps the password: the legacy CNQ modules use AWS Secrets
      Manager, Azure Key Vault or GCP Secret Manager, and the provider uses Azure Key Vault on Azure.
      Elsewhere the provider takes the password as an argument and the root decides.
+   - Before ansible-core 2.21, `ansible-galaxy` installs the newest release of each of these collections whatever
+     ansible-core it needs, so on a controller running 2.16 to 2.20 name a release that declares your ansible-core.
+     The table is for 2.16. Each lookup above is in the newest release listed for its collection:
+
+     | Collection | Releases that declare 2.16 | Releases that do not |
+     |---|---|---|
+     | `amazon.aws` | 10.3.0 to 10.3.2; 10.3.2 is the newest that runs on 2.16 | 10.0.0 to 10.2.0 and every 11.x need 2.17, and 12.x needs 2.18 |
+     | `azure.azcollection` | Every release from 3.12.0 to 4.3.0, the newest checked | None from 3.12.0 on; earlier releases were not checked |
+     | `google.cloud` | Every release checked but 1.10.1, the newest being 1.16.0 | 1.10.1, which needs 2.17 |
+     | `community.hashi_vault` | 6.2.1, the newest on 2.16 (it declares 2.14) | 7.0.0 and 7.1.0 need 2.17 |
+
+     For example, for the AWS and Vault lookups:
+     `ansible-galaxy collection install 'amazon.aws:>=10.3.0,<10.4.0' 'community.hashi_vault:>=6.2.1,<7.0.0'`.
+     On ansible-core 2.17 name an `amazon.aws` release below 12.0.0; on 2.18 and later the newest releases install.
 
 4. If the store throttles, read each password once.
-   The play header of the collection's playbooks, such as [`baseline.yml`](../../playbooks/baseline.yml), passes
-   `qumulo_api_password` to every module through `module_defaults`, so the lookup runs once for each task on each host.
+   The collection's playbooks read `qumulo_api_password` again for each task that talks to a cluster, so the lookup runs
+   once for each such task on each host.
    A baseline run makes dozens of requests to the store, and a store that throttles, as SSM's `GetParameter` does, can
    fail a large run.
    Either export the passwords into the environment before the run and use the `env` type, or wrap the playbook in

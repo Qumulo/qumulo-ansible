@@ -1,0 +1,96 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The start check every entry point runs for its run-level consents: a consent or a declaration belongs to the run
+# that needs it. The role's vars, or the play's, keep the inventory's value from lifting a refusal; this says so,
+# before anything changes, to an operator whose inventory still gives one.
+#
+# Each caller passes all five, so that no inventory value stands in for one:
+#   cluster_baseline_stored_consents  the names to check
+#   cluster_baseline_stored_lists     those of them a list gives, each with the entries its -e may name, or [] for any
+#   cluster_baseline_stored_unread    those of them the caller's run never reads, whose refusal offers no -e
+#   cluster_baseline_stored_host      what the refusal calls the host: edge or cluster; or '' for a run whose -e
+#                                     reaches only this host, whose refusal says to limit nothing
+#   cluster_baseline_stored_reader    what the refusal calls what reads them: role or playbook
+# A role runs this file by path, so that lookup('vars') reads the values of the role that includes it; a playbook
+# runs it with include_role, where lookup('vars') reads the play's under cluster_baseline's own vars, which outrank them
+# for the names those hold.
+#
+# qumulo.cluster.stored_vars gives what the inventory sets, without what this run gives over it or a fact cache, so a
+# value there that lifts something is refused whatever the run gives, -e included: the run never reads it, but it would
+# carry over to every later run. A value that lifts nothing (null, false, 0, an empty list, or a string an INI inventory
+# gives for one, such as "false", "no", "n" or "0") passes. hostvars also holds what this run's -e, set_fact and include_vars
+# gave, and what a fact cache kept from an earlier run, never a role's vars, so a value there that the role does not read
+# is refused too: one that set_fact or include_vars gave and something above the role's vars, such as an include's
+# vars, takes back, and a cached one.
+
+- name: Refuse a consent the inventory gives, since it belongs to the run that needs it
+  ansible.builtin.assert:
+    that: cluster_baseline_stored_found | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: the inventory sets {{ cluster_baseline_stored_found | map('first') | join(', ') }}, which
+      this {{ cluster_baseline_stored_reader }} reads only from the run that needs it: a consent or a declaration in
+      group_vars or host_vars would carry over to every later run. Remove each from the inventory.{{
+      (' If this run needs one, give it with -e'
+       ~ ((' on a run limited to this ' ~ cluster_baseline_stored_host ~ ' (-l ' ~ inventory_hostname ~ ')')
+          if cluster_baseline_stored_host else '') ~ ': ' ~ cluster_baseline_stored_offered | join(' ') ~ '.')
+      if cluster_baseline_stored_offered else '' }}
+    quiet: true
+  vars:
+    # The -e of each, less those of cluster_baseline_stored_unread, which the caller's run never reads.
+    cluster_baseline_stored_offered: >-
+      {{ cluster_baseline_stored_found | rejectattr('0', 'in', cluster_baseline_stored_unread) | map('last') | list }}
+    cluster_baseline_stored_found: >-
+      {#- The -e that gives name the value given, or nothing when the value lifts nothing. A string lifts nothing only as
+          one of the words a module's boolean option reads as false, as an INI inventory gives every value; any other
+          string, "y" and "t" among them, gives the consent, and a listed consent's names its entries, split at commas.
+          A release entry joins its rows with commas too, so a release splits only at a comma that starts the next
+          entry's <host>:/, and a piece not of an entry's form is offered as the placeholder <entry>, so that the -e
+          offered never fails step 21. A value that names no entry, such as true or a mapping, is offered a placeholder
+          too, since an empty list would lift nothing. -#}
+      {%- macro option(name, given) -%}
+        {%- set false_words = ['', 'false', 'f', 'no', 'n', 'off', '0', '0.0'] -%}
+        {%- set listed = name in cluster_baseline_stored_lists -%}
+        {%- set many = given is iterable and given is not string and given is not mapping -%}
+        {%- if given is none -%}
+          {%- set gives = false -%}
+        {%- elif many -%}
+          {%- set gives = given | length > 0 -%}
+        {%- else -%}
+          {%- set gives = given | string | trim | lower not in false_words + (['[]'] if listed else []) -%}
+        {%- endif -%}
+        {%- set release = name == 'qumulo_replication_release' -%}
+        {%- set between = ', *(?=[^,:/@ ]+:/)' if release else ',' -%}
+        {%- set pieces = given | regex_replace(between, '\n') | split('\n') | map('trim')
+                         | map('regex_replace', '^[ ,]+|[ ,]+$', '') | map('trim') | reject('equalto', '') | list
+                         if listed and given is string else [] -%}
+        {%- if release -%}
+          {%- set pieces = pieces | map('regex_replace', '^(?![^:]+:/.*@[^@:]+: *O[2-5]( *, *O[2-5])*$).*$', '<entry>')
+                           | unique(case_sensitive=true) | list -%}
+        {%- endif -%}
+        {%- set entries = (given | map('string') | list) if many else pieces -%}
+        {%- set areas = cluster_baseline_stored_lists[name] if listed else [] -%}
+        {%- if many and not listed -%}
+          {%- set form = '-e \'' ~ ({name: given} | to_json) ~ '\'' -%}
+        {%- elif not listed -%}
+          {%- set form = '-e ' ~ name ~ '=true' -%}
+        {%- elif not areas -%}
+          {%- set form = '-e \'' ~ ({name: entries or [('<entry>' if release else '<host>')]} | to_json) ~ '\'' -%}
+        {%- elif entries | intersect(areas) -%}
+          {%- set form = '-e ' ~ name ~ '=' ~ entries | join(',') -%}
+        {%- else -%}
+          {%- set form = '-e ' ~ name ~ '=<areas, comma-separated: ' ~ areas | join(', ') ~ '>' -%}
+        {%- endif -%}
+        {%- if gives -%}{{ form }}{%- endif -%}
+      {%- endmacro -%}
+      {%- set found = namespace(consents=[]) -%}
+      {%- set stored = hostvars | qumulo.cluster.stored_vars(inventory_hostname) -%}
+      {%- for name in cluster_baseline_stored_consents -%}
+        {%- set given = hostvars[inventory_hostname][name] | default(none) -%}
+        {%- set refused = option(name, stored[name] | default(none))
+                          or (option(name, given) if given != lookup('ansible.builtin.vars', name, default='') else '') -%}
+        {%- if refused -%}
+          {%- set found.consents = found.consents + [[name, refused]] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ found.consents }}

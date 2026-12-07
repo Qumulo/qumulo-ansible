@@ -114,7 +114,7 @@ For this edge, the run:
 4. Declares the replication relationships into the edge that other inventory hosts declare, which the capacity gate
    held back until the license and the clamp applied.
 
-Once every edge in the run has its license and clamp, a second play tagged `restore` restores each rebuilt edge's
+Once every edge in the run has its license and clamp, a later play tagged `restore` restores each rebuilt edge's
 relationships from their replicas
 ([Restore a rebuilt edge's data from its replica](restore-replica.md#restore-in-the-second-pass)).
 

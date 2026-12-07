@@ -15,7 +15,7 @@ from __future__ import annotations
 import ipaddress
 from dataclasses import dataclass, field
 
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloDeleted, QumuloError, QumuloMaybeApplied, reading_back
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import node_state
 from ansible_collections.qumulo.cluster.plugins.module_utils.files import AGGREGATES, attributes, holds_objects, require_directory
 from ansible_collections.qumulo.cluster.plugins.module_utils.replication import (
@@ -130,6 +130,7 @@ class ReplicationRelationship(Relationship):
         self.record_id = None  # the record fetch() reads, once the task knows it
         self.listed_ids = set()
         self.snapshots = []
+        self.patched = []  # the keys of the PATCH update() sent last
 
     def describe(self):
         return f"the replication relationship from {self.key.source_path} to {self.key.target_cluster_uuid}:{self.key.target_path}"
@@ -177,14 +178,20 @@ class ReplicationRelationship(Relationship):
             return same_address(a, b)
         return super().same(key, a, b)
 
+    def declared(self, after):
+        wanted = self.desired({})
+        return {key: after[key] for key in MANAGED if key in wanted}
+
     def update(self, current, after, keys):
         def build(configuration):
             stored = {
                 **{key: configuration.get(key) for key in MANAGED},
                 "blackout_windows": blackout_windows(configuration.get("blackout_windows")),
             }
-            # Only the keys this task changes: after a 412, another writer's change to any other key stands.
-            changed = [key for key in keys if not self.same(key, stored[key], after[key])]
+            # Another writer's change to a key the task leaves unset stands, so this read is the state before the task; it is
+            # the configuration alone, so the status keys stay current's.
+            changed = self.left_to_write({**current.data, **stored}, after)
+            self.patched = changed
             return {key: after[key] for key in changed} or None
 
         # After a 412, the re-read may show another writer already set every key; then nothing is written.
@@ -198,8 +205,7 @@ class ReplicationRelationship(Relationship):
 
     def _converged(self, observed, after):
         # Only what the task declares must read back; another writer may change the rest at any time.
-        declared = self.desired({})
-        drift = [key for key in MANAGED if key in declared and not self.same(key, observed.get(key), after[key])]
+        drift = [key for key in self.declared(after) if not self.same(key, observed.get(key), after[key])]
         if drift:
             raise QumuloError(
                 f"{self.describe()} did not converge on {', '.join(drift)}",
@@ -247,14 +253,7 @@ class ReplicationRelationship(Relationship):
             return self._find_by_id(str(self.params["relationship_id"]))
         records = [describe_source(record) for record in self.client.get(SOURCE_STATUSES).data or []]
         self.listed_ids = {str(record["id"]) for record in records}
-        matched = match_source(
-            records,
-            self.key,
-            address=self.address,
-            port=self.port,
-            previous_uuids=self.previous,
-            inventory_uuids=self.params["inventory_cluster_uuids"],
-        )
+        matched = self._match(records)
         if all(record["state"] == ENDED for record in matched.matches):
             # Every record of the key is ENDED, so row O3 governs each.
             return Found(None, matched.matches, matched.changed_peers, matched.misdirected)
@@ -262,6 +261,21 @@ class ReplicationRelationship(Relationship):
         # matched.ended; only two live or pending records are ambiguous.
         current = only_one(matched.matches, f"{self.describe()} in a live or pending state")
         return Found(current, matched.ended, matched.changed_peers, matched.misdirected)
+
+    def _match(self, records):
+        return match_source(
+            records,
+            self.key,
+            address=self.address,
+            port=self.port,
+            previous_uuids=self.previous,
+            inventory_uuids=self.params["inventory_cluster_uuids"],
+        )
+
+    def _replaced(self, record):
+        """Whether a record of this key's live, pending or new record replaces it: an ENDED record of the key, or a changed peer."""
+        matched = self._match([record])
+        return any(found["state"] == ENDED for found in matched.matches) or bool(matched.changed_peers)
 
     def _find_by_id(self, record_id):
         found = self.client.get_or_none(SOURCE_STATUS, params={"id": record_id})
@@ -300,13 +314,13 @@ class ReplicationRelationship(Relationship):
             if keys:
                 after = self._write_and_settle(Current(self.record_id, current), after, keys, creating=False)
                 if self.wrote:
-                    self.done.append(f"changed {', '.join(keys)}")
+                    self.done.append(f"changed {', '.join(self.patched)}")
                 else:
                     keys = []
-            deleted = self._delete_records(leftovers)
+            deleted = self._delete_records(leftovers, self._replaced)
         for record in deleted:
             self.notes.append(f"deleted source record {_record_text(record)}, which a record of this key replaces")
-        return self._result(bool(keys or deleted), current, after, deleted, entries, directory, read_by_id=read_by_id)
+        return self._result(bool(keys or deleted), self.before_for_diff(current), after, deleted, entries, directory, read_by_id=read_by_id)
 
     def _create_first(self, found, entries, directory):
         replaced = [*found.ended, *found.changed_peers]
@@ -317,7 +331,7 @@ class ReplicationRelationship(Relationship):
             return self._result(True, {}, after, replaced, entries, directory, creates=True)
         created = self._create()
         with self._after_writes():
-            deleted = self._delete_records(replaced)
+            deleted = self._delete_records(replaced, self._replaced)
         if deleted:
             self.notes.append(
                 f"created relationship {created['id']}, read back reaching {self.key.target_cluster_uuid}, then deleted "
@@ -353,7 +367,8 @@ class ReplicationRelationship(Relationship):
             self.notes.append("the create was reconciled after a lost connection")
         self.done.append(f"created {self.describe()} (id {created_id})")
         self.record_id = created_id
-        current = self.fetch()
+        with self._after_writes():
+            current = self.fetch()
         if current is None:
             raise QumuloError(f"{self.describe()} (id {created_id}) is missing after the create", changed=True)
         record = current.data
@@ -364,7 +379,9 @@ class ReplicationRelationship(Relationship):
 
     def _created_after(self, lost):
         """The id of the record a create whose answer was lost made, found by listing; a create is never sent again."""
-        records = [describe_source(record) for record in self.client.get(SOURCE_STATUSES).data or []]
+        with reading_back(lost):
+            listed = self.client.get(SOURCE_STATUSES).data
+        records = [describe_source(record) for record in listed or []]
         made = [
             record
             for record in records
@@ -390,7 +407,7 @@ class ReplicationRelationship(Relationship):
     def _withdraw(self, record):
         """Delete a create that reached a cluster other than the declared target, and fail (spec FR-005)."""
         with self._after_writes():
-            self._delete_record(record)
+            self._delete_record(record, lambda again: again["target_cluster_uuid"] != self.key.target_cluster_uuid)
         raise QumuloError(
             f"target_address {self.address}:{self.port} reaches cluster {record['target_cluster_uuid']}, not target_cluster_uuid "
             f"{self.key.target_cluster_uuid}, so the relationship this task created there (id {record['id']}) is deleted. The cluster at that "
@@ -406,9 +423,7 @@ class ReplicationRelationship(Relationship):
             raise QumuloError(f"{self.describe()}: " + "; ".join(entry["message"] for entry in entries), changed=False, **self._facts(entries, None))
         doomed, kept = [], []
         for record in found.changed_peers:
-            at_declared = same_address(record["target_address"], self.address) and record["target_port"] == self.port
-            unreachable = SECURE_CONNECTION_ERROR in (record["error_from_last_job"] or "")
-            (doomed if record["target_cluster_uuid"] in self.previous and (at_declared or unreachable) else kept).append(record)
+            (doomed if self._stranded(record) else kept).append(record)
         for record in kept:
             self.notes.append(f"changed peer {_record_text(record)} is left for a create-first replacement")
         current = found.current or {}
@@ -416,8 +431,14 @@ class ReplicationRelationship(Relationship):
             deleted = doomed
         else:
             with self._after_writes():
-                deleted = self._delete_records(doomed)
+                deleted = self._delete_records(doomed, lambda again: bool(self._match([again]).changed_peers) and self._stranded(again))
         return self._result(bool(deleted), current, current, deleted, [], None)
+
+    def _stranded(self, record):
+        """Whether a changed peer is one create=false deletes: of a previous UUID, at the declared address or unreachable."""
+        at_declared = same_address(record["target_address"], self.address) and record["target_port"] == self.port
+        unreachable = SECURE_CONNECTION_ERROR in (record["error_from_last_job"] or "")
+        return record["target_cluster_uuid"] in self.previous and (at_declared or unreachable)
 
     # The unmet entries; each message names what would lift it.
 
@@ -494,13 +515,13 @@ class ReplicationRelationship(Relationship):
 
     # deletes
 
-    def _delete_records(self, records):
-        """Delete records, and return those this task deleted; one already gone is no change."""
+    def _delete_records(self, records, due):
+        """Delete records, and return those this task deleted; one already gone is no change. due is _delete_record's."""
         if not records:
             return []
         ids = {str(record["id"]) for record in records}
         owned = {snapshot["id"] for snapshot in self.client.paginate(SNAPSHOT_STATUSES, "entries") if snapshot_owners(snapshot) & ids}
-        deleted = [record for record in records if self._delete_record(record)]
+        deleted = [record for record in records if self._delete_record(record, due)]
         if owned:
             # The source's delete takes its replication snapshot, which lists as in_delete for a moment after.
             self.snapshots = [
@@ -516,17 +537,41 @@ class ReplicationRelationship(Relationship):
             )
         return deleted
 
-    def _delete_record(self, record):
-        """Whether this request deleted the record; False when it was already gone."""
+    def _delete_record(self, record, due):
+        """Whether this request deleted the record; False when it was already gone.
+
+        due(described) is whether a record, as describe_source gives it, is still one the caller deletes. It runs on a read
+        of the record's status just before the first DELETE, since the record's ETag covers only its configuration and
+        not its state, target cluster or last job's error, and again on each re-read after a 412. A record no longer due
+        is refused, so a rerun decides afresh.
+        """
         record_id = str(record["id"])
         found = self.client.get_or_none(SOURCE, params={"id": record_id})
         if found is None:
             self.notes.append(f"source record {record_id} was already gone")
             return False
+
+        def check(_configuration):
+            again = self.client.get_or_none(SOURCE_STATUS, params={"id": record_id})
+            if again is None:
+                raise QumuloDeleted(f"source record {record_id} is gone")
+            again = describe_source(again.data)
+            if not due(again):
+                raise QumuloError(
+                    f"source record {record_id} was changed by another client after this task read it, and is now {_record_text(again)}, which this "
+                    "task does not delete; re-run the task"
+                )
+
         try:
-            self.client.delete(SOURCE, params={"id": record_id}, if_match=found.etag)
+            check(found.data)
+            self.client.delete_if_match(SOURCE, check, params={"id": record_id}, first=found)
+        except QumuloDeleted:
+            self.notes.append(f"source record {record_id} was already gone")
+            return False
         except QumuloMaybeApplied as lost:
-            if self.client.get_or_none(SOURCE_STATUS, params={"id": record_id}) is not None:
+            with reading_back(lost):
+                survivor = self.client.get_or_none(SOURCE_STATUS, params={"id": record_id})
+            if survivor is not None:
                 raise QumuloError(f"{lost}; source record {record_id} still exists", changed=True, maybe_applied=True) from None
             self.notes.append(f"the delete of source record {record_id} was reconciled after a lost connection")
         except QumuloApiError as e:
@@ -542,17 +587,17 @@ class ReplicationRelationship(Relationship):
     def _absent(self):
         records = [describe_source(record) for record in self.client.get(SOURCE_STATUSES).data or []]
         uuids = {self.key.target_cluster_uuid, *self.previous}
-        doomed = [
-            record
-            for record in records
-            if (record["source_path"], record["target_path"]) == (self.key.source_path, self.key.target_path) and record["target_cluster_uuid"] in uuids
-        ]
+
+        def of_this_relationship(record):
+            return (record["source_path"], record["target_path"]) == (self.key.source_path, self.key.target_path) and record["target_cluster_uuid"] in uuids
+
+        doomed = [record for record in records if of_this_relationship(record)]
         before = next((record for record in doomed if key_of_source(record) == self.key and record["state"] != ENDED), {})
         if self.check:
             deleted = doomed
         else:
             with self._after_writes():
-                deleted = self._delete_records(doomed)
+                deleted = self._delete_records(doomed, of_this_relationship)
         if deleted:
             self.notes.append(
                 f"the target keeps its record of each deleted relationship, and {self.key.target_path} its data, until replication_target with "

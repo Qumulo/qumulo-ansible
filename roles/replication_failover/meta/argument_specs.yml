@@ -30,6 +30,10 @@ argument_specs:
       - A failback runs each relationship up to its wait for a current recovery point, then waits for the waiting
         relationships, those on one target host together and the target hosts one after another, then makes each
         source writable, reverses it and reconnects the target.
+      - Reaches the source host and each target host by inventory host, through the modules' C(cluster) option, with
+        that host's C(qumulo_*) connection variables, so it needs C(qumulo_api_host) on each. A play's C(module_defaults)
+        for the action group C(qumulo.cluster.qumulo) that sets any connection option other than C(request_timeout) and
+        C(retry_timeout) makes the role fail before any call.
       - Sets the fact C(replication_failover_results), one entry per relationship with C(name), C(id), C(state_before),
         C(state_after), C(steps), the names of the steps run, C(plan), the lines of the steps listed, and C(notes).
     author: Qumulo, Inc. (@Qumulo)
@@ -54,8 +58,9 @@ argument_specs:
             directory becomes read-only under its clients. For V(failback) it accepts that the target's directory becomes
             read-only under its clients and that the source's copy starts from the last recovery point.
           - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
-            C(vars_files) is ignored. Anything a playbook sets closer to the role or during the run lifts it: C(-e), the
-            include's C(vars), a block's C(vars), role parameters, C(set_fact) and C(include_vars)."
+            C(vars_files) is ignored, and the role refuses, at its start, a run whose inventory gives it. Anything a
+            playbook sets closer to the role or during the run lifts it: C(-e), the include's C(vars), a block's C(vars),
+            role parameters, C(set_fact) and C(include_vars)."
         type: bool
         default: false
       replication_failover_allow_newer_writes:
@@ -67,8 +72,9 @@ argument_specs:
           - A string, as C(-e replication_failover_allow_newer_writes=edge01) gives it, is split at commas into host names,
             and a name matches a whole host name only.
           - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
-            C(vars_files) is ignored. Anything a playbook sets closer to the role or during the run lifts it: C(-e), the
-            include's C(vars), a block's C(vars), role parameters, C(set_fact) and C(include_vars)."
+            C(vars_files) is ignored, and the role refuses, at its start, a run whose inventory gives it. Anything a
+            playbook sets closer to the role or during the run lifts it: C(-e), the include's C(vars), a block's C(vars),
+            role parameters, C(set_fact) and C(include_vars)."
         type: list
         elements: str
         default: []
@@ -78,21 +84,25 @@ argument_specs:
             failover fails, saying to run again once the job ends. A source that does not answer is never refused for a
             job.
           - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
-            C(vars_files) is ignored. Anything a playbook sets closer to the role or during the run lifts it: C(-e), the
-            include's C(vars), a block's C(vars), role parameters, C(set_fact) and C(include_vars)."
+            C(vars_files) is ignored, and the role refuses, at its start, a run whose inventory gives it. Anything a
+            playbook sets closer to the role or during the run lifts it: C(-e), the include's C(vars), a block's C(vars),
+            role parameters, C(set_fact) and C(include_vars)."
         type: bool
         default: false
       replication_failover_wait_timeout:
         description:
-          - Seconds the polls of one step may take, all of its records together. A verb's polls and a wait step each
-            have this long. A wait that runs out sends nothing.
+          - Seconds the polls of one step are given, all of its records together. A verb's polls and a wait step each
+            have this long. A wait that runs out sends nothing. A poll of a record by id polls past and ends on failed
+            reads as C(docs/explanation/authentication.md) says, under "What a wait polls past" and "How long a role's wait
+            takes".
         type: int
         default: 1800
       replication_failover_sync_timeout:
         description:
-          - Seconds the failback's wait for the target's recovery point to move twice may take, for every named
+          - Seconds the failback's wait for the target's recovery point to move twice is given, for every named
             relationship together, from when the waits begin. The relationships on one target host are polled together, the
-            target hosts one after another.
+            target hosts one after another. The wait follows the same rules for failed reads and timing as
+            the polls by id, which O(replication_failover_wait_timeout) names.
         type: int
         default: 86400
       replication_failover_source_timeout:
@@ -103,14 +113,11 @@ argument_specs:
         default: 30
       replication_failover_artifact_dir:
         description:
-          - Where a rebuilt source's restore keeps its records, C(<dir>/<source host>/restore/). A V(resync) or V(failback)
-            of a relationship whose restore record is there is refused, naming C(playbooks/replication_restore.yml). A
-            V(failover) notes the record and goes on.
-          - Defaults to C(edge_rebuild_artifact_dir), else the C(edge_rebuild) role's default.
+          - One more directory to look in for a restore record, C(<dir>/<source host>/restore/), such as a directory a
+            restore used under an earlier setting. The role also looks in C(replication_pair_artifact_dir),
+            C(edge_rebuild_artifact_dir) and C(artifacts) beside the inventory, the C(edge_rebuild) role's default. A
+            directory that is null or empty is skipped.
+          - A V(resync) or V(failback) of a relationship whose restore record is in any of them is refused, naming
+            C(playbooks/replication_restore.yml) and each directory that holds a record. A V(failover) notes the record
+            and goes on.
         type: str
-      replication_failover_connections:
-        description:
-          - The connection options of the source host and of each target host of its relationships, by inventory host,
-            as the C(cluster_baseline) role's C(connections.yml) records them in C(cluster_baseline_connections).
-        type: dict
-        required: true

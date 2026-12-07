@@ -5,7 +5,8 @@
 No S3 route returns an ETag, so every write follows a diff and the last writer wins. The S3 routes answer a missing
 directory, bucket or key with HTTP 404 and http_not_found_error, the class of a route the release lacks (QUIRK-051), so
 the modules check a directory they name, and list buckets and keys, before any request that names one: a 404 on a read
-or a create then means a missing route, and a DELETE's 404 right after a listing is another client's delete.
+or a create then means a missing route. A bucket's or key's DELETE answered 404 is another client's delete only when a
+new listing then lacks it, since the same 404 is a missing route's.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import re
 from typing import ClassVar
 
 from ansible_collections.qumulo.cluster.plugins.module_utils import client as qumulo_client
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, Route, after_writes, reading_back
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import SPOKES, get_offered
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import SubsetUnavailable
 from ansible_collections.qumulo.cluster.plugins.module_utils.files import attributes, canonical_path, inside, require_directory
@@ -134,6 +135,12 @@ def _lock_body(state):
     return {"enabled": state["object_lock"], "default_retention": state["default_retention"]}
 
 
+def _made_by_create(object_lock):
+    """The versioning, lock and default retention of a bucket the create's POST makes: it sends only the lock, and the
+    cluster enables versioning on a bucket created with one."""
+    return {"versioning": ENABLED if object_lock else UNVERSIONED, "object_lock": object_lock, "default_retention": None}
+
+
 def _retention(option):
     """default_retention in its option shape: None for {}, which removes it."""
     value, units = option.get("value"), option.get("units")
@@ -184,13 +191,14 @@ class S3Bucket(Resource):
         elif "path" not in self.wanted:
             raise QumuloError(f"{self.describe()} does not exist; set path to create it")
         else:
-            after = {"name": self.name, "versioning": UNVERSIONED, "object_lock": False, "default_retention": None, **self.wanted}
-            if after["object_lock"] and "versioning" not in self.wanted:
-                after["versioning"] = ENABLED  # as the cluster does for a bucket created with a lock
+            after = {"name": self.name, **_made_by_create(self.wanted.get("object_lock", False)), **self.wanted}
         self._check_transition(before, after)
         if not before:
             self._check_new_path(after["path"])
         return after
+
+    def declared(self, after):
+        return {key: after[key] for key in ("name", *self.wanted)}
 
     def _check_transition(self, before, after):
         refusal = None
@@ -222,10 +230,27 @@ class S3Bucket(Resource):
 
     def create(self, after):
         body = {"name": self.name, "path": after["path"], "create_fs_path": self.params["create_fs_path"], "object_lock_enabled": after["object_lock"]}
-        created = bucket_options(self.client.post(BUCKETS, body=body).data)
+        patched = sorted(key for key, value in _made_by_create(after["object_lock"]).items() if after[key] != value)
+        self.unsent = [f"set {key}" for key in patched]
+        try:
+            created = bucket_options(self.client.post(BUCKETS, body=body).data)
+        except QumuloMaybeApplied as lost:
+            created = bucket_options(self.carry_on_after(lost, lambda: self._made(after)))
+        # The PATCH, if any, is the last write, and comes from the POST's answer or the list after a lost POST, not the
+        # plan, so it leaves out what another client already set.
+        self.unsent = []
         remaining = self._changes(created, after)
         if remaining:
-            self.client.patch(BUCKET, params={"name": self.name}, body=remaining)
+            with after_writes([f"created {self.describe()}"]):
+                self.client.patch(BUCKET, params={"name": self.name}, body=remaining)
+
+    def _made(self, after):
+        """The bucket as listed, when it is at the path, and has the lock, that the create sent; else None."""
+        found = self.fetch()
+        if found is None:
+            return None
+        listed = bucket_options(found.data)
+        return found.data if (listed["path"], listed["object_lock"]) == (after["path"], after["object_lock"]) else None
 
     def update(self, current, after, keys):
         self.client.patch(BUCKET, params={"name": self.name}, body=self._changes(self.normalize(current), after))
@@ -250,6 +275,8 @@ class S3Bucket(Resource):
             except QumuloApiError as e:
                 if e.status != 404:  # listed a moment ago, so a 404 is an upload that finished or was aborted since
                     raise
+            else:
+                self.delete_wrote = True  # the abort destroyed an upload, even if another client then deletes the bucket
         # The directory and its objects stay: the bucket may be created there again.
         self.client.delete(BUCKET, params={"name": self.name}, query={"delete-root-dir": False})
 
@@ -308,7 +335,7 @@ def read_back_identity(client, text):
     try:
         return client.post(FIND, body=query).data
     except QumuloApiError as e:
-        raise QumuloError(f"the cluster names the policy principal '{text}', which /v1/identity/find could not resolve: {e}") from None
+        raise QumuloError(f"the cluster names the policy principal '{text}', which /v1/identity/find could not resolve: {e}", **e.details) from None
 
 
 def as_trustee(client, text):
@@ -337,6 +364,9 @@ class S3BucketPolicy(Resource):
 
     def describe(self):
         return f"the policy of S3 bucket '{self.bucket}'"
+
+    def deleted_subject(self):
+        return f"S3 bucket '{self.bucket}'"  # the policy goes with its bucket, and only a missing bucket answers 404
 
     def fetch(self):
         # QUIRK-051: the policy of a missing bucket answers like a missing route, so the bucket is found first.
@@ -461,7 +491,7 @@ class S3AccessKey:
         name = self.user if pending else render(owner)
         keys = [] if pending else user_keys(self.client, owner["auth_id"])
         if self.params["state"] == "absent":
-            return self._remove(name, keys)
+            return self._remove(owner, name, keys)
         kept = [key for key in keys if key["access_key_id"] == self.key_id] if self.key_id else keys[-1:]
         if kept:
             return self._result(False, name, keys, keys, key_options(kept[0]))
@@ -476,7 +506,7 @@ class S3AccessKey:
             return self._result(True, name, keys, [*keys, {"access_key_id": NEW_KEY}], {"user": name, "access_key_id": None, "creation_time": None})
         made = self._make(owner, name, keys)
         qumulo_client.register_secret(made["secret_access_key"])
-        secret_file = self._store(name, made)
+        secret_file = self._store(owner, name, made)
         after = self._confirm(owner, name, keys, made, secret_file)
         if self.key_id:
             self.notes.append(
@@ -512,24 +542,50 @@ class S3AccessKey:
             return self.client.post(ACCESS_KEYS, body={"user": {"auth_id": owner["auth_id"]}}).data
         except QumuloMaybeApplied as lost:
             known = {key["access_key_id"] for key in keys}
-            orphans = [key["access_key_id"] for key in user_keys(self.client, owner["auth_id"]) if key["access_key_id"] not in known]
+            with reading_back(lost, self._orphan_step(name, known)):
+                listed = user_keys(self.client, owner["auth_id"])
+            orphans = [key["access_key_id"] for key in listed if key["access_key_id"] not in known]
             if not orphans:
                 raise QumuloError(f"{lost}; no key was made for {name}; run the task again") from None
+            deleted, gone = [], []
             for orphan in orphans:
-                self._delete(orphan)
-            raise QumuloError(f"{lost}; the key was made but its secret was lost, so deleted {', '.join(orphans)}; run the task again", changed=True) from None
+                try:
+                    (deleted if self._delete(owner, orphan) else gone).append(orphan)
+                except QumuloError as e:
+                    raise QumuloError(
+                        f"{lost}; the key {orphan} was made but its secret was lost, and deleting it failed ({e}); remove {orphan} by hand",
+                        **{**e.details, "changed": True},
+                    ) from None
+            said = [f"so deleted {', '.join(deleted)}"] if deleted else []
+            if gone:
+                said.append(f"{', '.join(gone)} {'was' if len(gone) == 1 else 'were'} already gone")
+            raise QumuloError(
+                f"{lost}; the key was made but its secret was lost, {'' if deleted else 'and '}{' and '.join(said)}; run the task again", changed=True
+            ) from None
 
-    def _store(self, name, made):
+    def _orphan_step(self, name, known):
+        """What to do when the listing after a lost create fails: any key not held before is the create's, whose secret is lost."""
+        held = f"held {', '.join(sorted(known))} before it, so any other key" if known else "held no key before it, so any key"
+        return (
+            f"{name} {held} of {name} was made by this create, and nobody holds its secret; delete such a key with DELETE "
+            f"{ACCESS_KEY.path.format(id='<id>')} and run the task again, since a rerun without access_key_id keeps the newest key, "
+            "which may be that one"
+        )
+
+    def _store(self, owner, name, made):
         key_id = made["access_key_id"]
         try:
             return write_secret(self.params["secret_destination"], name, made)
         except OSError as e:
             problem = f"could not write the secret of the new key {key_id} to {self.params['secret_destination']} ({e.strerror})"
         try:
-            self._delete(key_id)
+            deleted = self._delete(owner, key_id)
         except QumuloError as e:
-            raise QumuloError(f"{problem}, and could not delete the key, whose secret is lost: {e}; remove {key_id} by hand", changed=True) from None
-        raise QumuloError(f"{problem}, so deleted {key_id}, whose secret would be lost; run the task again", changed=True)
+            raise QumuloError(
+                f"{problem}, and could not delete the key, whose secret is lost: {e}; remove {key_id} by hand", **{**e.details, "changed": True}
+            ) from None
+        done = f"so deleted {key_id}, whose secret would be lost" if deleted else f"and {key_id}, whose secret would be lost, was already gone"
+        raise QumuloError(f"{problem}, {done}; run the task again", changed=True)
 
     def _confirm(self, owner, name, before, made, secret_file):
         """The user's keys after the make. A key the listing does not show is deleted with its secret's file; one the listing
@@ -543,28 +599,57 @@ class S3AccessKey:
         if any(key["access_key_id"] == key_id for key in after):
             return after
         try:
-            self._delete(key_id)
+            deleted = self._delete(owner, key_id)
         except QumuloError as e:
             raise QumuloError(
-                f"access key {key_id} is missing after it was made, and deleting it failed: {e}; its secret is kept in {secret_file}", changed=True
+                f"access key {key_id} is missing after it was made, and deleting it failed: {e}; its secret is kept in {secret_file}",
+                **{**e.details, "changed": True},
             ) from None
         os.unlink(secret_file)
-        raise QumuloError(f"access key {key_id} is missing after it was made; deleted it and its secret's file; run the task again", changed=True)
+        done = "deleted it and its secret's file" if deleted else "deleted its secret's file"
+        raise QumuloError(f"access key {key_id} is missing after it was made; {done}; run the task again", changed=True)
 
-    def _delete(self, key_id):
+    def _delete(self, owner, key_id, rerun=False):
+        """Whether this request deleted owner's key key_id; False when another client's delete came first.
+
+        A 404 is another client's delete only when a new listing of owner's keys lacks the key. When the listing shows
+        the key, the 404 is about something other than the key, and when the listing fails it says nothing about the
+        key, so in both cases the 404 stands, with its status and error_class and the reason.
+        The reason replaces the 404's own message, whose hint names a missing route, which the listing just disproved or
+        cannot tell. rerun adds that a rerun is the remedy when the key is still listed.
+        """
         try:
             self.client.delete(ACCESS_KEY, params={"id": key_id})
         except QumuloApiError as e:
-            if e.status != 404:  # listed a moment ago, so a 404 is another client's delete
+            if e.status != 404:
                 raise
+            answer = f"DELETE {ACCESS_KEY.path.format(id=key_id)} answered HTTP 404 {e.error_class}: {e.description}"
+            try:
+                listed = user_keys(self.client, owner["auth_id"])
+            except QumuloError as failed:
+                raise QumuloError(f"{answer}, and listing the keys of {render(owner)} to check failed: {failed}", **e.details) from None
+            if all(key["access_key_id"] != key_id for key in listed):
+                return False
+            step = "; run the task again" if rerun else ""
+            raise QumuloError(
+                f"{answer}, but a new listing of the keys of {render(owner)} still shows {key_id}, so the key was not deleted{step}", **e.details
+            ) from None
+        return True
 
-    def _remove(self, name, keys):
+    def _remove(self, owner, name, keys):
         doomed = [key for key in keys if self.key_id in (None, key["access_key_id"])]
+        deleted, gone = [], set()
         if doomed and not self.module.check_mode:
-            for key in doomed:
-                self._delete(key["access_key_id"])
+            with after_writes(deleted):
+                for key in doomed:
+                    if self._delete(owner, key["access_key_id"], rerun=True):
+                        deleted.append(f"deleted {key['access_key_id']}")
+                    else:
+                        gone.add(key["access_key_id"])
+                        self.notes.append(f"another client deleted access key {key['access_key_id']} of {name} after this task read it")
         left = [key for key in keys if key not in doomed]
-        return self._result(bool(doomed), name, keys, left, {})
+        before = [key for key in keys if key["access_key_id"] not in gone]  # another client's delete is not this task's change
+        return self._result(bool(doomed) if self.module.check_mode else bool(deleted), name, before, left, {})
 
     def _result(self, changed, name, before, after, key):
         result = {"changed": changed, "s3_access_key": key}

@@ -104,11 +104,11 @@
     check that a HOST network shows on a device, and an undeclared one is refused with a message that names the option
     when an address of `api_host` is on no network's ranges or on a HOST network; an address that the ranges place on a
     STATIC or DHCP network needs no status, and the write is judged as usual. `network_config` reads the status only for
-    such a write, and never with one tenant. `network_info` lists its `status` and `api_host_network` subsets in
-    `unavailable_subsets` with the reason, from one read of the status, and gathers the other subsets. `tenancy_plan`
-    takes the status, or the reason it is unavailable, as options, and judges the run's writes on it as `tenant` and
-    `network_config` do: with the status unavailable it trusts a declared management network and refuses an undeclared
-    one that needs the status
+    such a write, and for the checks that a write keeps the task's address, as its description says. `network_info`
+    lists its `status` and `api_host_network` subsets in `unavailable_subsets` with the reason, from one read of the
+    status, and gathers the other subsets. `tenancy_plan` takes the status, or the reason it is unavailable, as options,
+    and judges the run's writes on it as `tenant` and `network_config` do: with the status unavailable it trusts a
+    declared management network and refuses an undeclared one that needs the status
   closes_with: A working status read on the container
   status: open
   modules: [network_config, network_info, tenancy_plan, tenant]
@@ -132,10 +132,12 @@
   operation: Deleting a tenant
   why: >-
     Deleting a tenant also deletes its shares, its exports and its SMB and NFS overrides, and leaves stale export-tree
-    entries that can abort a node in a later NFSv4.1 check. The tenant's If-Match does not change when a share is added.
+    entries that can abort a node in a later NFSv4.1 check. The tenant's If-Match does not change when a share, export
+    or override is added.
   handling: >-
     `tenant` refuses a delete, before any write, while the tenant holds a network, an SMB share or an NFS export, and
-    lists them; its result names any override the delete removed. `tenancy_plan` refuses, at step 2, a tenant declared
+    lists them, judged on a read just before its DELETE, and its result names any override that read showed;
+    `docs/explanation/multitenancy.md` says what stays unguarded. `tenancy_plan` refuses, at step 2, a tenant declared
     absent that holds a share or export that no entry declares or claims for it, and lists each
   closes_with: A delete that refuses a tenant holding shares or exports, and cleans the export tree
   status: open
@@ -493,9 +495,10 @@
   handling: >-
     `capture_info` returns each side's record of its peer, and `playbooks/capture.yml` writes those addresses as the
     peer host's `qumulo_portal_hosts` when the peers are captured in the same run and every record agrees and comes from
-    an ACCEPTED, ACTIVE portal; otherwise the host's file names `qumulo_portal_hosts` as a value to supply. A replication
-    target's `qumulo_replication_address` is taken the same way from its sources' ESTABLISHED records. A hub host holds
-    one address list for all its spokes, so spokes that reach the hub at different addresses cannot all be declared
+    an ACCEPTED portal that is ACTIVE, or that is paused or suspended, whatever its status; otherwise
+    the host's file names `qumulo_portal_hosts` as a value to supply. A replication target's
+    `qumulo_replication_address` is taken the same way from its sources' ESTABLISHED records. A hub host holds one
+    address list for all its spokes, so spokes that reach the hub at different addresses cannot all be declared
   closes_with: Each portal record reporting the local cluster's own addresses too
   status: open
   modules: [capture_info]
@@ -625,6 +628,29 @@
   closes_with: None
   status: open
   modules: [directory_quota, snapshot, snapshot_policy]
+- id: G-PAUSED-SPOKE-ROOTS
+  title: Paths inside the roots of a paused or suspended spoke
+  operation: Declaring directories, ACLs, SMB shares and NFS exports at or under a spoke root while the portal is paused or suspended
+  why: >-
+    The spoke answers HTTP 403 `fs_unavailable_error` to every read and write at or under its roots, and to the create
+    of a share or an export there and every change of one whose path is or would be there, a change of its permissions
+    or description alone included. It takes moving a share or an export out of the root, deleting one, and listing
+    them.
+  handling: >-
+    The cluster_baseline role leaves those entries out of steps 17 to 19 while `qumulo_portal.type` is `paused` or
+    `suspended`, and in a check run while the spoke reads either or PAUSING or SUSPENDING, and warns once with the
+    name of each, a share or an export with its tenant or tenants; the run after the type is set back applies them; a
+    portal resumed with `portal_hub` or the UI needs that baseline run too. The roots are those of `qumulo_portal.roots`
+    and the ones on the spoke's record that step 16 reads, so a root the portal still authorizes but the inventory no
+    longer declares is held too. The role reads only the declared portal, so an entry under a root of another portal the
+    edge holds is applied while that portal is paused or suspended, and the spoke refuses it with HTTP 403 (#669). A
+    share or an export without an `fs_path`,
+    or with `fs_path: null`, is held when the `fs_path` the cluster gives it lies under a root. A directory declared
+    `state: absent` there is skipped too; the removal of a share or an export is not. The role sets the warning's line
+    in `cluster_baseline_paused_hand_offs`, which the `edge_rebuild` report hands off.
+  closes_with: None
+  status: open
+  modules: []
 - id: G-MAPTO
   title: NFS export mapped to a deleted user
   operation: Changing an NFS export after its mapped user is deleted
@@ -782,8 +808,9 @@
     The Qumulo Core 7.10.3 docker image serves every other route, but answers 500 on `/openapi.json` and 404 on
     `/v1/openapi.json`.
   handling: >-
-    The live contract tests skip with "the cluster serves no OpenAPI document"; they need a full cluster or a
-    `--spec-file`, and `QUMULO_CONTRACT_REQUIRE_DOCUMENT=1` fails them instead for a lane that runs one
+    The live contract tests that read the document skip with "the cluster serves no OpenAPI document"; they need a
+    full cluster or a `--spec-file`, and `QUMULO_CONTRACT_REQUIRE_DOCUMENT=1` fails them instead for a lane that runs
+    one. The check of how the cluster answers what does not exist reads none and runs on the image
   closes_with: Serve the OpenAPI document from the container image
   status: open
   modules: []
@@ -847,19 +874,6 @@
   closes_with: A server option to start each set at a full quorum, sized by the current tolerance
   status: open
   modules: []
-- id: G-UPGRADE-COUNT
-  title: A reboot count is checked after the downloads and after arming
-  operation: Declaring how many nodes reboot at once in a rolling platform upgrade
-  why: >-
-    A declared count is checked only after the prepare's downloads, and again after every node is armed, and a refusal
-    then leaves every node armed and nothing restarted.
-  handling: >-
-    A count above the configured tolerance is refused at plan time on a rolling host; one above the current tolerance
-    is waited out before any prepare that sends it and at each readiness check, and read once at the commit. A drop in
-    the tolerance after that last check still leaves the stuck state, so leave the count unset
-  closes_with: The check moved before verify and before the commit's first arm
-  status: open
-  modules: [upgrade, upgrade_plan]
 - id: G-UPGRADE-BLOCKED
   title: The upgrade preflight does not show a reboot
   operation: Deciding whether a cluster can start an upgrade

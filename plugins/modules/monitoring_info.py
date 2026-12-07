@@ -38,7 +38,8 @@ notes:
     /v1/nexus/connection; V(nexus_registration) GET /v1/nexus/registration; V(audit) GET /v1/audit/syslog/config,
     /v1/audit/syslog/status, /v1/audit/cloudwatch/config and /v1/audit/cloudwatch/status; V(encryption) GET
     /v2/encryption/key-store/status."
-  - A route this cluster does not offer (HTTP 404, 405, 406 or 501) makes its subset unavailable. A cluster that cannot
+  - A route this cluster does not offer (HTTP 404 with an error class of Qumulo Core's, 405, 406 or 501) makes its subset
+    unavailable. A 404 without one fails the module (C(docs/explanation/authentication.md)). A cluster that cannot
     send audit logs to CloudWatch reports C(cloudwatch) as V(null). Any other error, such as a missing RBAC privilege,
     fails the module.
   - The license is M(qumulo.cluster.cluster_info)'s V(license) subset.
@@ -47,8 +48,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options, except where a task names another cluster. Set them once for the play
-# with module_defaults for group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options, except where a task names another cluster. Each takes them from the play
+# host's qumulo_* variables or, under a module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from
+# that header; for a host with none of the variables, from the QUMULO_* environment variables.
 - name: Read every monitoring, Nexus, audit and encryption fact
   qumulo.cluster.monitoring_info:
   register: monitoring
@@ -99,20 +101,20 @@ EXAMPLES = r"""
   when: "'encryption' not in (encryption_state.unavailable_subsets | default({}))"
 
 # The settings subset has the option shape of monitoring_settings, so it can be applied to another cluster.
-# Both clusters must accept the credentials the play sets, since an api_token is bound to one cluster. api_host is a
-# task argument here: a task-level module_defaults entry for the group would replace the play's credentials.
+# Each task names its cluster with cluster, an inventory host, so each cluster's connection comes from its own
+# qumulo_* variables; an api_token is bound to one cluster, so each host needs its own.
 - name: Copy one cluster's monitoring settings to another
   block:
     - name: Read the source cluster's monitoring settings
       qumulo.cluster.monitoring_info:
-        api_host: edge01.example.com
+        cluster: edge01.example.com
         gather_subset: [settings]
       register: source_monitoring
 
     # Name each field to copy; the proxy and VPN fields copy the same way.
     - name: Apply them to the other cluster
       qumulo.cluster.monitoring_settings:
-        api_host: edge02.example.com
+        cluster: edge02.example.com
         enabled: "{{ source_monitoring.monitoring.settings.enabled }}"
         mq_host: "{{ source_monitoring.monitoring.settings.mq_host }}"
         mq_port: "{{ source_monitoring.monitoring.settings.mq_port }}"

@@ -63,12 +63,32 @@ options:
   inventory_defines:
     description:
       - The variables the clone's inventory already defines for it outside the file RV(host_vars) is written to, each
-        mapped to the list of its keys whose values are not empty when it is a mapping, else V(null).
+        mapped to the list of its keys whose values are neither V(null) nor the empty string when it is a mapping, else
+        V(null). A key whose value is the empty string is in O(inventory_blank) instead.
+        A mapping key counts as given unless its value is V(null), or the empty string for a key that is a secret, such
+        as C(join_password), which is a placeholder; V(false), V(0), an empty list and the empty string of any other key
+        count.
       - Each is left out of RV(host_vars) with a note and its supply lines, because a C(host_vars) file outranks the
         inventory.
       - One whose inventory mapping holds only the variable's secrets, such as a C(qumulo_capacity) holding only
         C(license_document), is kept, and a note says the file's mapping outranks the inventory's from now on.
         RV(first_pass_needs) counts the secrets that inventory mapping gives as supplied.
+      - One whose list is empty, because every key of the inventory's mapping is null, or the empty string for a secret,
+        defines nothing, as a variable the inventory sets to null does. It is kept, and its note says so and that the
+        file's mapping outranks the inventory's from now on. For a variable with secrets, the note adds that its secrets
+        go in C(clone_edge_supply), as the supply lines say, and for any other, that deleting the mapping from the file leaves
+        the inventory's in force.
+      - C(qumulo_tenants) is left out of RV(host_vars) like the others, but its tenants come back in
+        RV(captured_tenants), with a note that the clone writes each share and export of them that the inventory does
+        not declare in C(qumulo_smb_shares) or C(qumulo_nfs_exports), naming its tenant.
+    type: dict
+    default: {}
+  inventory_blank:
+    description:
+      - Each mapping variable of O(inventory_defines) mapped to the list of its keys whose value in the inventory is the
+        empty string, which O(inventory_defines) leaves out.
+      - The module counts each such key as given, as if O(inventory_defines) named it, unless it is a secret of the
+        variable. An empty string clears a setting such as C(greeting), but is only a placeholder for a secret.
     type: dict
     default: {}
   names_in_use:
@@ -108,14 +128,12 @@ extends_documentation_fragment:
   - qumulo.cluster.attributes.info_module
 notes:
   - "API: none."
-  - The V(qumulo_tenants) rule copies tenants that Qumulo's multitenancy REST API, marked as preview, defines; a later
-    Qumulo Core release may change them.
   - "Registers: G-LICENSE, G-NEXUS-KEY, G-S3-KEY, G-SSL-READBACK."
 """
 
 EXAMPLES = r"""
 # The module runs on the controller and takes no connection options. Only the tasks that read a cluster do. Run these
-# against the new cluster's inventory host, with module_defaults for group/qumulo.cluster.qumulo set from its variables.
+# against the new cluster's inventory host, whose qumulo_* variables the tasks that name no cluster take.
 # clone_source is the inventory host of the cluster to copy.
 - name: Derive the host_vars of a new cluster from an existing cluster
   vars:
@@ -126,22 +144,11 @@ EXAMPLES = r"""
         gather_subset: [node]
       register: target_info
 
-    # The source is another cluster, so its read takes every connection option from the source's variables.
-    - name: Read the source cluster, changing nothing on it
-      module_defaults:
-        group/qumulo.cluster.qumulo:
-          api_host: "{{ hostvars[clone_source].qumulo_api_host }}"
-          api_port: "{{ hostvars[clone_source].qumulo_api_port | default(8000) }}"
-          api_username: "{{ hostvars[clone_source].qumulo_api_username | default('admin') }}"
-          api_password: "{{ hostvars[clone_source].qumulo_api_password | default('') }}"
-          api_token: "{{ hostvars[clone_source].qumulo_api_token | default('') }}"
-          validate_certs: "{{ hostvars[clone_source].qumulo_validate_certs | default(true) }}"
-          ca_path: "{{ hostvars[clone_source].qumulo_ca_path | default(omit) }}"
-          expected_cluster_uuid: "{{ hostvars[clone_source].qumulo_cluster_uuid }}"
-      block:
-        - name: Read the source's configuration
-          qumulo.cluster.capture_info:
-          register: source
+    # The source is another cluster, so its read names the source's inventory host in cluster.
+    - name: Read the source's configuration, changing nothing on the source
+      qumulo.cluster.capture_info:
+        cluster: "{{ clone_source }}"
+      register: source
 
     - name: Derive the new cluster's host_vars
       qumulo.cluster.clone_host_vars:
@@ -270,6 +277,20 @@ first_pass_needs:
   type: list
   elements: str
   sample: ["qumulo_ad.join_password", "qumulo_ad.join_user"]
+captured_tenants:
+  description:
+    - The source's C(qumulo_tenants) as the clone would write them, when O(inventory_defines) names C(qumulo_tenants), so
+      RV(host_vars) leaves it out; V(null) otherwise.
+    - The list leaves out each tenant the capture declares absent. Each tenant is without its networks, and each nested
+      share and export is filtered as RV(host_vars) filters one, so none lies in a spoke root of the source or in a
+      directory it receives replication into.
+    - C(playbooks/clone_edge.yml) passes them as C(captured_tenants) to the
+      C(qumulo.cluster.host_vars_duplicates) filter, which judges each tenant, and its shares and exports, against the
+      inventory's entries and the target's tenants.
+  returned: success
+  type: list
+  elements: dict
+  sample: [{name: eng, smb_enabled: true, smb_shares: [{share_name: Code, fs_path: /code}]}]
 source_uuid:
   description: The source's UUID, lower case, from O(capture).
   returned: success
@@ -286,6 +307,7 @@ ARGUMENT_SPEC = {
     "cluster_uuid": {"type": "str", "required": True},
     "cluster_name": {"type": "str", "required": True},
     "inventory_defines": {"type": "dict", "default": {}},
+    "inventory_blank": {"type": "dict", "default": {}},
     "names_in_use": {"type": "list", "elements": "str", "default": []},
     "target": {"type": "dict"},
     "allow_configured_target": {"type": "bool", "default": False},

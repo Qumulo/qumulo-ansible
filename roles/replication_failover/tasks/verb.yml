@@ -13,6 +13,7 @@
 
 - name: "{{ replication_failover_step.text }}"
   qumulo.cluster.replication_reverse:
+    cluster: "{{ replication_failover_step.host }}"
     relationship_id: "{{ replication_failover_step.relationship_id }}"
     verb: "{{ replication_failover_step.verb }}"
     allow_data_loss: >-
@@ -20,8 +21,6 @@
          or (replication_failover_step.verb == 'reconnect' and replication_failover_step.host in replication_failover_newer_hosts) }}
     source_address: "{{ replication_failover_step.source_address | default(omit) }}"
     source_port: "{{ replication_failover_step.source_port | default(omit) }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_failover_connections[replication_failover_step.host] }}"
   register: replication_failover_verb
   failed_when: false
 

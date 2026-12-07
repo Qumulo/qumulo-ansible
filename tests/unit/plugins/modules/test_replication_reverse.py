@@ -15,7 +15,7 @@ import pytest
 from ansible_collections.qumulo.cluster.plugins.module_utils import replication_reverse as replication_reverse_utils
 from ansible_collections.qumulo.cluster.plugins.module_utils import snapshots
 from ansible_collections.qumulo.cluster.plugins.modules import replication_reverse
-from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
+from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID, NO_HEADER
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures_replication import REL_ID, SOURCE_STATUS, SOURCE_UUID, TARGET_STATUS
 
 CONNECTION = {"api_host": "edge01.example.com", "api_password": "secret", "expected_cluster_uuid": CLUSTER_ID}
@@ -393,7 +393,7 @@ def test_reconnect_is_sent_to_the_new_target_and_never_waits(fake_api, run_modul
 
 
 # The reconnect's comparison without allow_data_loss (specs/025-replication-failover, FR-014 to FR-016): this cluster's /dst
-# against its recovery point snapshot, through a snapshot taken now that expires an hour later.
+# against its recovery point snapshot, through a snapshot taken now that expires a day later.
 SNAPSHOTS = "/v3/snapshots/"
 NOW = datetime(2026, 11, 8, 6, 30, 0, tzinfo=UTC)
 CHECK = {"source_file_id": "4100", "name_suffix": "reconnect_check", "expiration": "2026-11-09T06:30:00Z"}
@@ -480,6 +480,38 @@ def test_reconnect_whose_snapshot_delete_fails_warns_that_it_expires(fake_api, r
     result = run(run_module, "reconnect")
 
     assert result["changed"] is True, result.get("msg")
+    assert any("the comparison's snapshot 77 was not deleted" in warning for warning in result["warnings"])
+
+
+# QUIRK-008: the cluster accepts If-Match on a snapshot DELETE and ignores it. The comparison's snapshot is the only one
+# the collection deletes, the one the run took, so its DELETE carries no If-Match even when the POST answered with an ETag.
+def test_reconnect_deletes_its_comparison_snapshot_by_id_without_if_match(fake_api, run_module, frozen_now):
+    fake = fake_api()
+    fake.expect("GET", TARGET, response=disconnected_with_snapshot())
+    fake.expect("GET", TARGET, response=disconnected_with_snapshot())
+    fake.expect("POST", SNAPSHOTS, body=CHECK, response={"id": 77}, etag='"s77"')
+    fake.expect("GET", CHANGES, response={"entries": [], "paging": {"next": None}})
+    fake.expect("DELETE", "/v3/snapshots/77", if_match=NO_HEADER)
+    fake.expect("POST", RECONNECT, body=None)
+    fake.expect("GET", TARGET, response=target("RECONNECTING"))
+
+    result = run(run_module, "reconnect")
+
+    assert result["changed"] is True, result.get("msg")
+    assert writes(fake) == [f"POST {SNAPSHOTS}", "DELETE /v3/snapshots/77", f"POST {RECONNECT}"]
+
+
+def test_reconnect_whose_snapshot_delete_answer_is_lost_sends_it_once_and_warns(fake_api, run_module, frozen_now):
+    fake = fake_api()
+    expect_comparison(fake, [])
+    fake.expect("DELETE", "/v3/snapshots/77", if_match=NO_HEADER, raises=LOST)
+    fake.expect("POST", RECONNECT, body=None)
+    fake.expect("GET", TARGET, response=target("RECONNECTING"))
+
+    result = run(run_module, "reconnect")
+
+    assert result["changed"] is True, result.get("msg")
+    assert writes(fake) == [f"POST {SNAPSHOTS}", "DELETE /v3/snapshots/77", f"POST {RECONNECT}"]
     assert any("the comparison's snapshot 77 was not deleted" in warning for warning in result["warnings"])
 
 
@@ -692,3 +724,54 @@ def test_reconnect_whose_comparison_snapshot_answer_is_lost_says_only_the_snapsh
     assert "the comparison's snapshot of /dst may exist, and expires by itself a day after it was taken" in result["msg"]
     assert "maybe_applied" not in result
     assert writes(fake) == [f"POST {SNAPSHOTS}"]
+
+
+DENIED = {"error_class": "permission_denied_error", "description": "denied"}
+
+
+@pytest.mark.parametrize(("verb", "route", "read"), [("make_writable", MAKE_WRITABLE, TARGET), ("reverse", REVERSE, SOURCE), ("reconnect", RECONNECT, TARGET)])
+def test_a_lost_verb_whose_read_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module, verb, route, read):
+    fake = fake_api()
+    fake.expect("GET", TARGET, response=target("ESTABLISHED" if verb == "make_writable" else "DISCONNECTED"))
+    fake.expect("POST", route, raises=LOST)
+    fake.expect("GET", read, status=403, response=DENIED)
+
+    result = reverse(run_module) if verb == "reverse" else run(run_module, verb, allow_data_loss=True)
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading back failed: GET" in result["msg"]
+    assert f"the {verb} is never resent; run again to read it and decide (G-REPL-ONESHOT)" in result["msg"]
+    assert writes(fake) == [f"POST {route}"]
+
+
+@pytest.mark.parametrize(("verb", "route", "read"), [("make_writable", MAKE_WRITABLE, TARGET), ("reverse", REVERSE, SOURCE), ("reconnect", RECONNECT, TARGET)])
+def test_an_answered_verb_whose_read_is_refused_fails_as_a_change_with_the_reads_status(fake_api, run_module, verb, route, read):
+    fake = fake_api()
+    fake.expect("GET", TARGET, response=target("ESTABLISHED" if verb == "make_writable" else "DISCONNECTED"))
+    fake.expect("POST", route, status=202)
+    fake.expect("GET", read, status=403, response=DENIED)
+
+    result = reverse(run_module) if verb == "reverse" else run(run_module, verb, allow_data_loss=True)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "maybe_applied" not in result
+    assert f"this task had already sent the {verb}" in result["msg"]
+    assert writes(fake) == [f"POST {route}"]
+
+
+def test_a_lost_reverse_confirmed_by_reading_whose_read_after_is_refused_fails_as_a_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", TARGET, response=target("DISCONNECTED"))
+    fake.expect("POST", REVERSE, raises=LOST)
+    fake.expect("GET", SOURCE, response=reversed_source())
+    fake.expect("GET", SOURCE, status=403, response=DENIED)
+
+    result = reverse(run_module)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "maybe_applied" not in result
+    assert "this task had already sent the reverse" in result["msg"]
+    assert writes(fake) == [f"POST {REVERSE}"]

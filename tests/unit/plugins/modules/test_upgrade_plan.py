@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from ansible.module_utils.testing import patch_module_args
 from ansible_collections.qumulo.cluster.plugins.filter.upgrade_image import redact_images
 from ansible_collections.qumulo.cluster.plugins.module_utils import upgrade_fleet, upgrade_record
 from ansible_collections.qumulo.cluster.plugins.modules import upgrade_plan
+from ansible_collections.qumulo.cluster.tests.unit.compat import patch_module_args
 
 MIRROR = "https://images.example.com/qumulo"
 OLD, NEW = "385145.1.82", "393623.1.1"
@@ -90,7 +90,7 @@ def warned(result, code):
 
 
 def test_one_hop_of_a_hub_its_spokes_and_its_dr_cluster(run_module):
-    result = planned(run_module, *hub_and_spokes(), forks=10, timeouts={"wait": 100, "reboot": 1000, "unblock": 10, "peer": 7})
+    result = planned(run_module, *hub_and_spokes(), forks=10, timeouts={"wait": 100, "reboot": 1000, "unblock": 10, "peer": 7, "poll_delay": 10})
 
     (hop,) = result["hops"]
     assert (hop["number"], hop["release"], hop["moves"]) == (1, "7.11.0", ["edge01", "edge02", "edge03", "hub01", "zdr01"])
@@ -110,7 +110,7 @@ def test_one_hop_of_a_hub_its_spokes_and_its_dr_cluster(run_module):
     }
     assert hop["hosts"]["edge02"]["holds"] == ["edge01", "edge02", "edge03", "hub01"]
     assert hop["hosts"]["zdr01"]["holds"] == ["edge01", "edge02", "edge03", "hub01", "zdr01"]
-    timeouts = {"request": upgrade_fleet.REQUEST_TIMEOUT, "wait": 100, "reboot": 1000, "unblock": 10, "peer": 7}
+    timeouts = {"request": upgrade_fleet.REQUEST_TIMEOUT, "wait": 100, "reboot": 1000, "unblock": 10, "peer": 7, "poll_delay": 10}
     assert hop["lease"] == upgrade_fleet.hop_lease(hop, timeouts, forks=10)
     assert result["lock_hosts"] == {"edge01": ["edge01"], "edge02": ["edge02"], "edge03": ["edge03"], "hub01": ["hub01", "zdr01"], "zdr01": ["zdr01"]}
     assert (result["records"], result["skipped"], result["refusals"]) == ({"retire": [], "drop": []}, [], [])
@@ -134,6 +134,15 @@ def test_a_timeout_left_unset_counts_at_its_default(run_module):
     (hop,) = planned(run_module, host("edge01"), timeouts={"wait": 100})["hops"]
 
     assert hop["lease"] == upgrade_fleet.hop_lease(hop, {**upgrade_fleet.DEFAULT_TIMEOUTS, "request": upgrade_fleet.REQUEST_TIMEOUT, "wait": 100})
+
+
+def test_the_lease_counts_step_1_at_the_poll_delay_it_is_given_and_at_the_role_s_30_seconds_unset(run_module):
+    (given,) = planned(run_module, host("edge01"), timeouts={"poll_delay": 5})["hops"]
+    (unset,) = planned(run_module, host("edge01"))["hops"]
+
+    # Step 1 at the default timeouts: 43200 / 5 and 14400 / 5 polls of 15 seconds, against 43200 / 30 and 14400 / 30 of 40.
+    assert given["lease"] - unset["lease"] == (8640 + 2880) * 15 - (1440 + 480) * 40
+    assert unset["lease"] == upgrade_fleet.hop_lease(unset, {**upgrade_fleet.DEFAULT_TIMEOUTS, "request": upgrade_fleet.REQUEST_TIMEOUT})
 
 
 def test_three_hops_a_host_that_joins_later_and_one_given_the_last_hop_for_its_reboots_alone(run_module):
@@ -283,7 +292,6 @@ REFUSALS = {
     "F16": ([host("edge01", "7.10.3A", allow_limited_release=True)], {}),
     "F18": ([host("edge01", after=["nowhere01"])], {}),
     "F19": ([with_record("edge01", record(), "/inv/artifacts/edge01/upgrade/commit.yml")], {}),
-    "F20": ([host("edge01", reboot_set_size=3)], {}),
     "F30": ([with_record("edge01", record(), "/inv/artifacts/edge01/upgrade/commit.yml", status=status("COMMITTING", onprem("7.11.0")))], {}),
     "F31": ([with_record("edge01", "format: 2\n", "/inv/artifacts/edge01/upgrade/commit.yml")], {}),
     "F34": ([host("edge01", maintenance_windows=[{"start_hour": 22, "start_minute": 0, "end_hour": 4, "end_minute": 0, "on_days": ["SAT"]}])], {}),
@@ -317,6 +325,43 @@ def test_f11_the_extra_variable_while_aggressive_reboots_are_held(run_module):
     assert result["failed"] is True
     assert result["plan"]["refusals"] == [{"host": None, "code": "F11", "message": upgrade_fleet.F11_HELD}]
     assert result["msg"] == upgrade_fleet.F11_HELD
+
+
+# The plan reads every host's relationships without that host's argument check, as playbooks/upgrade.yml's state
+# check does before it calls the module. A play of its own that calls the module gets the same refusal (#638).
+
+
+@pytest.mark.parametrize("state", [None, "", "Present"], ids=["null", "empty", "capitalised"])
+def test_a_relationship_state_other_than_present_or_absent_is_refused_as_the_upgrade_playbook_refuses_it(run_module, state):
+    hosts = hub_and_spokes()
+    hosts[0]["relationships"] = replicates("zdr01", state=state)
+
+    result = plan(run_module, *hosts)
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        f"qumulo_replication_relationships entries with a state other than present or absent: hub01:/projects to zdr01 ({json.dumps(state)}); "
+        "set state to present or absent on that host's entry; its own baseline refuses it too"
+    )
+    assert "plan" not in result
+
+
+def test_a_relationship_that_is_not_a_mapping_is_refused_by_its_index(run_module):
+    hosts = hub_and_spokes()
+    hosts[0]["relationships"] = [*replicates("zdr01"), "zdr01:/dr"]
+
+    result = plan(run_module, *hosts)
+
+    assert result["failed"] is True
+    assert result["msg"] == "hub01's qumulo_replication_relationships[1] is not a mapping"
+
+
+def test_a_relationship_without_a_state_orders_as_a_present_one(run_module):
+    """Pins the left-out state as present, as the baseline's argument spec defaults it."""
+    hosts = hub_and_spokes()
+    hosts[0]["relationships"] = [{key: value for key, value in entry.items() if key != "state"} for entry in replicates("zdr01")]
+
+    assert planned(run_module, *hosts) == planned(run_module, *hub_and_spokes())
 
 
 # The warnings, each also printed. As for the refusals, their wording is pinned beside upgrade_fleet.
@@ -416,10 +461,10 @@ def test_w9_a_source_outside_the_run_and_w12_a_target_the_run_leaves_out(run_mod
     assert (printed(result, "W9"), printed(result, "W12")) == (["edge01"], ["edge01"])
 
 
-def test_w10_a_set_size_the_reboot_ignores(run_module):
-    result = plan(run_module, host("edge01", configured=0, reboot_set_size=2), host("edge02", reboot="all", reboot_set_size=1))
+def test_w10_a_rolling_reboot_a_configured_tolerance_of_0_ignores(run_module):
+    result = plan(run_module, host("edge01", configured=0, reboot="rolling"), host("edge02", reboot="all"))
 
-    assert printed(result, "W10") == ["edge01", "edge02"]
+    assert printed(result, "W10") == ["edge01"]
     hosts = result["plan"]["hops"][0]["hosts"]
     assert (hosts["edge01"]["reboot"], hosts["edge02"]["reboot"]) == ("all", "all")
 

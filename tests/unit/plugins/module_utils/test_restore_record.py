@@ -223,6 +223,37 @@ def test_no_report_or_no_directory_claims_nothing(tmp_path):
     assert restore_record.report_claims(str(tmp_path)) == {"report": None, "claimed": [], "stamped": []}
     assert restore_record.report_claims(str(tmp_path / "gone")) == {"report": None, "claimed": [], "stamped": []}
     assert restore_record.report_claims("") == {"report": None, "claimed": [], "stamped": []}
+    assert restore_record.report_claims([]) == {"report": None, "claimed": [], "stamped": []}
+    assert restore_record.report_claims(None) == {"report": None, "claimed": [], "stamped": []}
+
+
+def test_the_newest_report_of_several_directories_claims_and_a_stamp_in_any_of_them_retires_its_key(tmp_path):
+    """The edge_rebuild role writes the report, and the baseline its stamp, under edge_rebuild_artifact_dir; the restore
+    writes its stamps under replication_pair_artifact_dir."""
+    rebuild, pair = tmp_path / "rebuild" / "edge01", tmp_path / "pair" / "edge01"
+    third = {**KEY, "source_path": "/third", "target_path": "/replicas/edge01-third"}
+    write_yaml(pair / "rebuild-20261101T100000.yml", {"held": [held(third)]})
+    write_yaml(rebuild / "rebuild-20261102T100000.yml", {"held": [held(KEY), held(OTHER), held(third)]})
+    newest = "rebuild-20261102T100000.yml"
+    write_yaml(rebuild / "restore" / f"done-{restore_record.key_hash(KEY)}.yml", restore_record.stamp(KEY, "r-1", newest, "t"))
+    write_yaml(pair / "restore" / f"done-{restore_record.key_hash(OTHER)}.yml", restore_record.stamp(OTHER, "r-2", newest, "t"))
+
+    claims = restore_record.report_claims([str(pair), str(rebuild)])
+
+    assert claims == {"report": newest, "claimed": [third], "stamped": sorted([restore_record.key_hash(KEY), restore_record.key_hash(OTHER)])}
+    assert restore_record.report_claims([str(rebuild), "", str(rebuild)]) == {
+        "report": newest,
+        "claimed": [OTHER, third],
+        "stamped": [restore_record.key_hash(KEY)],
+    }
+
+
+def test_a_report_of_one_name_in_two_directories_is_read_from_the_first(tmp_path):
+    first, second = tmp_path / "first" / "edge01", tmp_path / "second" / "edge01"
+    write_yaml(first / "rebuild-20261102T100000.yml", {"held": [held(KEY)]})
+    write_yaml(second / "rebuild-20261102T100000.yml", {"held": [held(OTHER)]})
+
+    assert restore_record.report_claims([str(first), str(second)])["claimed"] == [KEY]
 
 
 # The lock's live-lock rule, which replication_restore_lock applies and another lock holder can apply alike.

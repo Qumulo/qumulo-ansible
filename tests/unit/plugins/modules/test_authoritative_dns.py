@@ -21,6 +21,18 @@ def writes(fake):
     return [e for e in fake.log if e.method != "GET" and not e.background]
 
 
+def openapi(*fields):
+    """The part of /openapi.json the record_ttl_seconds gate reads: the settings PATCH, which lists the TTL from 7.10.3."""
+    body = {"type": "object", "properties": {name: {"type": "number"} for name in ("enabled", "fqdn", "host_restrictions", *fields)}}
+    return {"paths": {SETTINGS: {"patch": {"requestBody": {"content": {"application/json": {"schema": body}}}}}}}
+
+
+@pytest.fixture(autouse=True)
+def cache_home(monkeypatch, tmp_path):
+    """Where the record_ttl_seconds gate caches what it read of /openapi.json."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+
 def test_matching_is_unchanged_and_sends_no_write(fake_api, run_module):
     fake = fake_api()
     fake.expect("GET", SETTINGS, response=stored(host_restrictions=["10.0.0.0-10.255.255.255"]), etag='"AQAAAA"')
@@ -56,8 +68,9 @@ def test_change_patches_only_the_changed_keys_and_the_name_with_its_dot(fake_api
 
 
 def test_authoritative_dns_never_sends_if_match(fake_api, run_module):
-    """QUIRK-024: once the settings were written, the GET ETag never matches what PATCH checks, so a PATCH sending it fails 412."""
+    """QUIRK-024: from 7.10.3, once the settings were written, the GET ETag never matches what PATCH checks, so a PATCH sending it fails 412."""
     fake = fake_api()
+    fake.serve("/openapi.json", openapi("record_ttl_seconds"))
     fake.expect("GET", SETTINGS, response=stored(), etag='"CdDVaw"')
     fake.expect("PATCH", SETTINGS, body={"record_ttl_seconds": 5}, if_match=NO_HEADER, response=stored(record_ttl_seconds=5))
     fake.expect("GET", SETTINGS, response=stored(record_ttl_seconds=5), etag='"other"')
@@ -117,6 +130,7 @@ def test_an_empty_list_lets_every_client_query(fake_api, run_module):
 
 def test_check_mode_reports_changed_and_sends_no_write(fake_api, run_module):
     fake = fake_api()
+    fake.serve("/openapi.json", openapi("record_ttl_seconds"))
     fake.expect("GET", SETTINGS, response=stored(), etag='"AQAAAA"')
 
     result = run_module(authoritative_dns, {**CONNECTION, "record_ttl_seconds": 60}, check_mode=True)
@@ -200,6 +214,7 @@ def test_enabling_a_cluster_left_without_a_name_fails_before_any_write(fake_api,
 
 def test_the_longest_record_ttl_is_taken(fake_api, run_module):
     fake = fake_api()
+    fake.serve("/openapi.json", openapi("record_ttl_seconds"))
     fake.expect("GET", SETTINGS, response=stored(), etag='"AQAAAA"')
     fake.expect("PATCH", SETTINGS, body={"record_ttl_seconds": 3600}, if_match=NO_HEADER)
     fake.expect("GET", SETTINGS, response=stored(record_ttl_seconds=3600), etag='"AgAAAA"')
@@ -279,3 +294,68 @@ def test_take_over_from_terraform_sets_the_name_terraform_owns(fake_api, run_mod
     assert not result.get("failed"), result.get("msg")
     assert result["changed"] is True
     assert result["authoritative_dns"]["fqdn"] == NAME
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["apply", "check_mode"])
+def test_a_record_ttl_on_a_release_without_it_fails_before_the_settings_are_read(fake_api, run_module, check_mode):
+    """7.10.0.3's settings have no TTL; a release that predates it may drop the field, so the module refuses first."""
+    fake = fake_api(version="7.10.0.3")
+    fake.expect("GET", "/openapi.json", response=openapi())
+
+    result = run_module(authoritative_dns, {**CONNECTION, "enabled": True, "record_ttl_seconds": 60}, check_mode=check_mode)
+
+    assert result["failed"] is True
+    assert result["msg"] == "record_ttl_seconds requires Qumulo Core 7.10.3 or later; qumulo.example.com runs 7.10.0.3"
+    assert [e.path for e in fake.log if not e.background] == ["/openapi.json"]
+
+
+def test_the_default_record_ttl_replays_onto_a_release_without_it_unchanged(fake_api, run_module):
+    """A capture of 7.10.3 or later holds record_ttl_seconds 0 where it was never set; 7.10.0.3 takes that capture back."""
+    fake = fake_api(version="7.10.0.3")
+    without_ttl = {key: value for key, value in stored().items() if key != "record_ttl_seconds"}
+    fake.expect("GET", SETTINGS, response=without_ttl, etag='"AQAAAA"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "enabled": True, "fqdn": NAME, "host_restrictions": [], "record_ttl_seconds": 0})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["authoritative_dns"] == {**without_ttl, "record_ttl_seconds": None}
+    assert writes(fake) == []
+
+
+def test_settings_without_a_record_ttl_read_it_as_null(fake_api, run_module):
+    fake = fake_api(version="7.10.0.3")
+    fake.expect("GET", SETTINGS, response={"enabled": False, "fqdn": NAME, "host_restrictions": []}, etag='"AQAAAA"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "enabled": False}, check_mode=True)
+
+    assert result["changed"] is False, result.get("msg")
+    assert result["authoritative_dns"]["record_ttl_seconds"] is None
+
+
+def test_a_record_ttl_of_0_is_written_over_a_stored_ttl_without_the_gate(fake_api, run_module):
+    """0 needs no gate, and on a release that has the TTL it is enforced like any other value."""
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=stored(record_ttl_seconds=60), etag='"AQAAAA"')
+    fake.expect("PATCH", SETTINGS, body={"record_ttl_seconds": 0}, if_match=NO_HEADER)
+    fake.expect("GET", SETTINGS, response=stored(), etag='"AgAAAA"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "record_ttl_seconds": 0})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert "/openapi.json" not in [e.path for e in fake.log]
+
+
+def test_the_default_record_ttl_stays_off_the_wire_beside_another_change_on_a_release_without_it(fake_api, run_module):
+    fake = fake_api(version="7.10.0.3")
+    without_ttl = {key: value for key, value in stored(enabled=False).items() if key != "record_ttl_seconds"}
+    fake.expect("GET", SETTINGS, response=without_ttl, etag='"AQAAAA"')
+    fake.expect("PATCH", SETTINGS, body={"enabled": True}, if_match=NO_HEADER)
+    fake.expect("GET", SETTINGS, response={**without_ttl, "enabled": True}, etag='"AgAAAA"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "enabled": True, "record_ttl_seconds": 0})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["authoritative_dns"]["record_ttl_seconds"] is None

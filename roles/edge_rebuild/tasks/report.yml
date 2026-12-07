@@ -24,10 +24,10 @@
     edge_rebuild_into_edge: >-
       {%- set found = namespace(pairs=[]) -%}
       {%- for name in groups['all'] if name != inventory_hostname -%}
-        {%- for entry in hostvars[name].qumulo_replication_relationships | default([])
-              if entry.target | default('') == inventory_hostname and not entry.target_gone | default(false) | bool -%}
+        {%- for entry in hostvars[name].qumulo_replication_relationships | default([], true)
+              if entry.target | default('', true) == inventory_hostname and not entry.target_gone | default(false, true) | bool -%}
           {%- set found.pairs = found.pairs + [{'source': name, 'source_path': entry.source_path, 'target_path': entry.target_path,
-                                                'present': entry.state | default('present') == 'present'}] -%}
+                                                'present': entry.state | default('present', true) == 'present'}] -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ found.pairs }}
@@ -44,25 +44,27 @@
            [cluster_baseline_license_hand_off
            if cluster_baseline_license_pending | default(false) | bool else
            ('No license check ran for ' ~ qumulo_cluster_uuid ~ ', '
-            ~ ('since qumulo_capacity is not declared' if qumulo_capacity is not defined
+            ~ ('since qumulo_capacity is not declared' if qumulo_capacity | default(none) is none
                else 'since the baseline failed before it' if edge_rebuild_report_status | default('') == 'formed; the baseline failed'
                else 'since the baseline has not run yet')
             ~ '; a new UUID needs its own license, which Qumulo issues in Nexus once the edge is registered there. Put the '
             ~ 'license document issued for ' ~ qumulo_cluster_uuid ~ ' in qumulo_capacity.license_document for '
-            ~ inventory_hostname ~ ', encrypted with ansible-vault, then run ansible-playbook '
+            ~ inventory_hostname ~ ', encrypted with ansible-vault in a vault_ variable that it refers to, then run '
+            ~ 'ansible-playbook '
             ~ 'qumulo.cluster.edge_license_complete -i <inventory> -l ' ~ inventory_hostname ~ ', which applies it (G-LICENSE).')]
           if cluster_baseline_license_pending | default(false) | bool or cluster_baseline_license is not defined else [])
          + (['The license allows more capacity than the file system has, and the clamp did not change, so the cap '
              ~ 'applies at the next quorum formation.']
             if cluster_baseline_needs_quorum_bounce | default(false) | bool else [])
          + (['The Nexus join key in qumulo_monitoring.nexus_join_key is spent; replace it before it is needed again.']
-            if qumulo_monitoring.nexus_join_key | default('') | length > 0 and qumulo_nexus_api_token | default('') | length == 0
+            if qumulo_monitoring.nexus_join_key | default('', true) | length > 0 and qumulo_nexus_api_token | default('', true) | length == 0
             else [])
          + (['Retire ' ~ edge_rebuild_previous_uuid ~ ' in Nexus, or ask Qumulo Care to; without qumulo_nexus_api_token '
              ~ 'the rebuild cannot (G-NEXUS-RETIRE).']
-            if qumulo_nexus_api_token | default('') | length == 0 else [])
-         + (["admin's password on the new edge is edge_rebuild_admin_password, not the qumulo_api_password the inventory "
-             ~ 'connects with; an inventory that connects as admin must set qumulo_api_password to it.']
+            if qumulo_nexus_api_token | default('', true) | length == 0 else [])
+         + (["admin's password on the new edge is edge_rebuild_admin_password, not the host's qumulo_api_password; an "
+             ~ 'inventory that connects as admin must set qumulo_api_password to it for the host, since the replay never '
+             ~ 'reads QUMULO_API_PASSWORD.']
             if edge_rebuild_admin_password_changed | default(false) | bool else [])
          + ["Check the DNS A and PTR records for " ~ qumulo_api_host ~ " and the edge's node addresses."]
          + ([] if edge_rebuild_uuid_in_inventory else
@@ -72,12 +74,13 @@
              ~ ('The leave deleted the old computer account, with its group memberships and delegations; grant them again.'
                 if edge_rebuild_previous.ad_left | default(false) | bool
                 else 'The old computer account was reused; check its group memberships and delegations.')]
-            if qumulo_ad is defined else [])
+            if qumulo_ad | default(none) is not none else [])
          + (['The hub ' ~ edge_rebuild_records_left | join(', ') ~ ' may still hold its record of ' ~ edge_rebuild_previous_uuid
              ~ ', which the predestroy phase could not reach; delete it there with qumulo.cluster.portal_hub, state absent and '
              ~ 'allow_data_loss (G-PORTAL-STALE).']
             if edge_rebuild_records_left else [])
-         + (['Until host_vars_patch is applied, the replication step of ' ~ edge_rebuild_into_edge | map(attribute='source') | unique | join(', ')
+         + (['Until host_vars_patch is applied, the replication step of '
+             ~ edge_rebuild_into_edge | map(attribute='source') | unique(case_sensitive=true) | join(', ')
              ~ ' fails at the identity guard of ' ~ inventory_hostname ~ ', which still expects ' ~ edge_rebuild_previous_uuid ~ '.']
             if edge_rebuild_into_edge and not edge_rebuild_uuid_in_inventory else [])
          + edge_rebuild_second_pass
@@ -92,7 +95,8 @@
          + (["The old edge's key store could not be read, so the record names none of its lock keys; register again with "
              ~ 'qumulo.cluster.security_key each key its snapshot policies declare.']
             if 'security_keys' in edge_rebuild_previous and edge_rebuild_previous.security_keys is none else [])
-         + cluster_baseline_policy_lock_key_hand_offs | default([]) }}
+         + cluster_baseline_policy_lock_key_hand_offs | default([])
+         + cluster_baseline_paused_hand_offs | default([]) }}
   vars:
     # An edge that declares license: none expects no license, so no license is handed off while it holds none.
     edge_rebuild_runs_unlicensed: >-
@@ -117,7 +121,7 @@
     # them all.
     edge_rebuild_second_pass: >-
       {%- set found = namespace(texts=[], waiting=[], hold=none) -%}
-      {%- set previous = (qumulo_previous_cluster_uuids | default([]) + [edge_rebuild_previous_uuid]) | map('lower') | list -%}
+      {%- set previous = (qumulo_previous_cluster_uuids | default([], true) + [edge_rebuild_previous_uuid]) | map('lower') | list -%}
       {%- set x_holds = namespace(paths=[]) -%}
       {%- for held in edge_rebuild_held
             if held.holders | default([]) | map(attribute='source_cluster_uuid') | map('lower') | select('in', previous) | list -%}
@@ -147,7 +151,7 @@
                       if edge_rebuild_runs_unlicensed else
                       ('Run ansible-playbook qumulo.cluster.edge_license_complete -i <inventory> -l ' ~ inventory_hostname
                        ~ ' once the license applies; after the license and the clamp it creates the relationship to ' ~ qumulo_cluster_uuid)
-                      if qumulo_capacity is defined else
+                      if qumulo_capacity | default(none) is not none else
                       ('Run ansible-playbook qumulo.cluster.baseline -i <inventory> -l ' ~ pair.source ~ ', which creates the relationship to '
                        ~ qumulo_cluster_uuid) -%}
         {%- if found.hold is not none -%}
@@ -155,7 +159,7 @@
                 ~ ' waits for the restore of ' ~ found.hold ~ ', which fills ' ~ target ~ ' with its last replica. Once that restore is done, '
                 ~ 'set allow_non_empty_target: true on the entry and run ansible-playbook qumulo.cluster.baseline -i <inventory> -l '
                 ~ pair.source ~ '.'] -%}
-        {%- elif qumulo_capacity is not defined and pair.source in found.waiting -%}
+        {%- elif qumulo_capacity | default(none) is none and pair.source in found.waiting -%}
           {#- No hand-off: the source's baseline run that the deferral's hand-off names creates this one too. -#}
         {%- elif only_copy -%}
           {%- set found.texts = found.texts + [name ~ ': the old edge held what may have been the only copy of the data ' ~ pair.source
@@ -165,7 +169,7 @@
                 ~ 'of that data you kept. ' ~ run ~ '.'] -%}
         {%- else -%}
           {%- set found.texts = found.texts + [name ~ ' waits for the second pass: ' ~ pair.source ~ ' has no replica of ' ~ pair.source_path
-                ~ ' until then. ' ~ run ~ ', then deletes ' ~ (pair.source ~ "'s" if qumulo_capacity is defined else 'its') ~ ' record of '
+                ~ ' until then. ' ~ run ~ ', then deletes ' ~ (pair.source ~ "'s" if qumulo_capacity | default(none) is not none else 'its') ~ ' record of '
                 ~ edge_rebuild_previous_uuid ~ '.'] -%}
         {%- endif -%}
       {%- endfor -%}
@@ -200,7 +204,9 @@
         Replication the inventory does not declare is gone with the old edge, and each peer keeps its record of it; declare
         it and run the baseline on its source, or delete that record on the peer:
       kmip: "The key store was not replayed; configure it again:"
-      network: "The network was not replayed; configure it again:"
+      network: >-
+        The rebuilt edge does not hold this network configuration of the old edge, given with the old edge's values;
+        declare it in the inventory, or in Terraform where Terraform owns it, and apply it:
       local_data: "Data outside the portal's spoke roots is gone with the old edge; restore it from a copy if it is needed:"
 
 - name: Create the edge's artifact directory
@@ -229,35 +235,54 @@
          | ansible.builtin.to_nice_yaml(indent=2, sort_keys=false) }}
   delegate_to: localhost
   vars:
-    edge_rebuild_report:
-      status: "{{ edge_rebuild_report_status }}"
-      previous_cluster_uuid: "{{ edge_rebuild_previous_uuid }}"
-      cluster_uuid: "{{ qumulo_cluster_uuid }}"
-      # Whether the replay formed the edge, or adopted one formed before it.
-      formed: "{{ edge_rebuild_guard.state == 'UNCONFIGURED' }}"
-      # The whole list, since applying the patch replaces it, with the old UUID, even when the formation failed
-      # before the replay added it; never the new UUID.
-      # With the management network the preflight inferred, which the inventory lacks and later baselines need too.
-      host_vars_patch: >-
-        {{ ({} if edge_rebuild_uuid_in_inventory else {'qumulo_cluster_uuid': qumulo_cluster_uuid})
-           | combine({'qumulo_previous_cluster_uuids': (qumulo_previous_cluster_uuids | default([]) | map('lower') | list
-                                                        + [edge_rebuild_previous_uuid]) | unique | reject('equalto', qumulo_cluster_uuid) | list})
-           | combine({'qumulo_management_network': edge_rebuild_management_network}
-                     if qumulo_management_network | default(none) is none and edge_rebuild_management_network | default(none) is not none
-                     else {}) }}
-      hub_record_of_previous: >-
-        {{ 'deleted' if edge_rebuild_stale_hub_deleted | default({}) is changed
-           else ('none' if qumulo_portal is defined else 'no portal') }}
-      hand_offs: "{{ edge_rebuild_hand_offs }}"
-      # The restore's report claim: each relationship step 21 held, by its key, until a restore stamp names this report.
-      held: >-
-        {%- set found = namespace(entries=[]) -%}
-        {%- for result in edge_rebuild_held -%}
-          {%- set found.entries = found.entries + [{'key': {
-                'source_path': (result.key.source_path | regex_replace('/+$', '')) or '/',
-                'target_host': result.key.target_host,
-                'target_cluster_uuid': result.key.target_cluster_uuid | lower,
-                'target_path': (result.key.target_path | regex_replace('/+$', '')) or '/'},
-              'holders': result.holders | map(attribute='id') | list}] -%}
-        {%- endfor -%}
-        {{ found.entries }}
+    # One dict expression, so that a null or a number in it keeps its type on ansible-core 2.16, which renders a value
+    # written as a template of its own as text, a null as "". Of its keys:
+    # - formed: whether the replay formed the edge, or adopted one formed before it;
+    # - unconfirmed: the predestroy record's: what the preflight passed without being able to tell whether the replay
+    #   keeps its connection, the likely cause where the replay stopped after the destroy;
+    # - baseline_step_2_reads: the new edge as the baseline's step 2 first read it after the tenant 1 pass, beside the
+    #   predestroy record's pass_model, the preflight's model of it; null where no pass finished or the baseline has not
+    #   read it since;
+    # - pass_network_wait: what the replay's wait for the tenant 1 pass's HOST network saw (pass_network.yml); null where
+    #   it did not run;
+    # - held: the restore's report claim: each relationship step 21 held, by its key, until a restore stamp names this
+    #   report.
+    edge_rebuild_report: >-
+      {{ {'status': edge_rebuild_report_status,
+          'previous_cluster_uuid': edge_rebuild_previous_uuid,
+          'cluster_uuid': qumulo_cluster_uuid,
+          'formed': edge_rebuild_guard.state == 'UNCONFIGURED',
+          'host_vars_patch': edge_rebuild_host_vars_patch,
+          'hub_record_of_previous': 'deleted' if edge_rebuild_stale_hub_deleted | default({}) is changed
+                                    else ('none' if qumulo_portal | default(none) is not none else 'no portal'),
+          'hand_offs': edge_rebuild_hand_offs,
+          'unconfirmed': edge_rebuild_previous.unconfirmed | default([]),
+          'baseline_step_2_reads': {'tenants': cluster_baseline_tenants.tenants, 'network': cluster_baseline_network_read.network.document}
+                                   if edge_rebuild_pass_finished | default(false)
+                                      and cluster_baseline_tenants.tenants | default(none) is not none
+                                      and cluster_baseline_network_read.network.document | default(none) is not none
+                                   else none,
+          'pass_network_wait': edge_rebuild_pass_network_wait | default(none),
+          'held': edge_rebuild_report_held} }}
+    # The whole list, since applying the patch replaces it, with the old UUID, even when the formation failed before the
+    # replay added it; never the new UUID. With the management network the preflight inferred, which the inventory lacks
+    # and later baselines need too.
+    edge_rebuild_host_vars_patch: >-
+      {{ ({} if edge_rebuild_uuid_in_inventory else {'qumulo_cluster_uuid': qumulo_cluster_uuid})
+         | combine({'qumulo_previous_cluster_uuids': (qumulo_previous_cluster_uuids | default([], true) | map('lower') | list
+                                                      + [edge_rebuild_previous_uuid]) | unique(case_sensitive=true)
+                                                     | reject('equalto', qumulo_cluster_uuid) | list})
+         | combine({'qumulo_management_network': edge_rebuild_management.network}
+                   if qumulo_management_network | default(none) in [none, ''] and edge_rebuild_management.network | default(none) is not none
+                   else {}) }}
+    edge_rebuild_report_held: >-
+      {%- set found = namespace(entries=[]) -%}
+      {%- for result in edge_rebuild_held -%}
+        {%- set found.entries = found.entries + [{'key': {
+              'source_path': (result.key.source_path | regex_replace('/+$', '')) or '/',
+              'target_host': result.key.target_host,
+              'target_cluster_uuid': result.key.target_cluster_uuid | lower,
+              'target_path': (result.key.target_path | regex_replace('/+$', '')) or '/'},
+            'holders': result.holders | map(attribute='id') | list}] -%}
+      {%- endfor -%}
+      {{ found.entries }}

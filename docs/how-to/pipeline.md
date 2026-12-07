@@ -35,8 +35,9 @@ what must survive between jobs, change.
 
 When you change the pin, rebuild the image or add `--force` to the install, or a cached image or a long-lived runner
 keeps the installed copy.
-The runner needs ansible-core 2.20 or later, and the clusters need Qumulo Core 7.10.3 or later;
-[Tested Qumulo Core versions](../reference/tested-versions.md) lists the builds the collection has passed against.
+The runner needs ansible-core 2.16 or later, running on [Python 3.11 or later](../reference/tested-versions.md#controller-python),
+and the clusters need Qumulo Core 7.10.0.3 or later;
+[Tested Qumulo Core versions](../reference/tested-versions.md) says which builds were tested and how to read their results.
 
 ## Give the jobs their secrets
 
@@ -67,7 +68,10 @@ Give the pipeline its secrets one of two ways.
    [From the environment](store-secrets.md#from-the-environment) shows.
 2. Have the pipeline set those variables from its secret store before the playbook starts.
    A variable that is unset reads as an empty string, and the first task that connects fails with
-   `set exactly one of api_password or api_token for <host>`.
+   `set exactly one of api_password or api_token for <host>`. If the pipeline also exports `QUMULO_API_PASSWORD` or
+   `QUMULO_API_TOKEN`, an inventory of one cluster sends that host the exported one, when exactly one is exported, and
+   an inventory of several refuses the task, naming the host and the variable
+   ([One cluster or several](../reference/variables.md#one-cluster-or-several)).
 
 ### Passwords that a Terraform output names
 
@@ -121,7 +125,9 @@ Add `-l <host>` to a command to limit a job to one cluster.
    A refusal names the flag it needs ([Respond to a refusal](respond-to-a-refusal.md)), so the check job is how the
    pipeline first learns which flag a change needs.
    - A run-level flag or variable, such as `qumulo_allow_management_disruption`, `edge_rebuild_allow_data_loss` or a
-     `qumulo_replication_release` entry, goes on both jobs' command lines with `-e`. Never put one in the inventory.
+     `qumulo_replication_release` entry, goes on both jobs' command lines with `-e`. Never put one in the inventory:
+     most of the roles and playbooks that hold one refuse a run whose inventory gives it, and the others ignore it
+     ([Run-level variables](../reference/variables.md#run-level-variables) says which).
    - A flag that is a key of an inventory item, such as `allow_admin_password_change` on a local user, goes in the
      inventory for both jobs and comes out once the apply is done.
    - Pass consents with `-e`, never connection variables such as `qumulo_validate_certs`: an extra variable reaches every
@@ -165,13 +171,16 @@ A rebuild writes its records under `artifacts/<edge>/`, in an `artifacts` direct
 defines the host, never inside it.
 With `-i inventory`, that is `artifacts/` next to the `inventory` directory.
 Set `edge_rebuild_artifact_dir` to move it.
+`replication_pair_artifact_dir`, when you set it, is where the restore keeps its record and stamps, and one of the directories it locks the edge under.
+The rebuild report, and the baseline's stamp, stay under `edge_rebuild_artifact_dir`, and the restore reads the report
+and the stamps under both, so the two need not be the same directory.
 A host given on the command line, as in `-i edge01,`, has no default directory: set `edge_rebuild_artifact_dir` and
 `cluster_baseline_artifact_dir` for it.
 
-1. Put the directory on storage that persists between jobs: a cache, a volume or a path on a long-lived runner.
-2. Make every job that runs the replay, the baseline or the second pass of that edge use the same directory.
-   Those runs read the predestroy record, the rebuild report, the restore stamps in `artifacts/<edge>/restore/`, the
-   restore record and the restore's lock.
+1. Put the directories on storage that persists between jobs: a cache, a volume or a path on a long-lived runner.
+2. Make every job that runs the replay, the baseline or the second pass of that edge use the same directories.
+   Those runs read the predestroy record, the rebuild report, the restore stamps in `<edge>/restore/` under either
+   directory, the restore record and the restore's lock.
    A rebuild in one run (`-e edge_rebuild_phase=all` with `edge_rebuild_reinstall_tasks`, as in
    [Rebuild in one run](edge-rebuild.md#rebuild-in-one-run)) removes only the hand-over of the predestroy record between
    jobs.
@@ -203,8 +212,10 @@ Losing the directory can strand a restore or turn a warning into a failure
 A pipeline job in a fresh container or on a fresh runner is therefore always another controller.
 After a kill, its next run refuses until the killed run's lease runs out, which is more than 24 hours with the
 defaults.
-Once you know the killed job is gone, remove `artifacts/<edge>/restore/lock` by hand and the next job goes on.
-The lock protects only runs that share the directory, so keep to one restore per edge at a time.
+Once you know the killed job is gone, remove its `artifacts/<edge>/restore/lock` by hand, and the same file under
+`replication_pair_artifact_dir` and `edge_rebuild_artifact_dir` when they are set
+([Restore locks](../reference/upgrade.md#restore-locks) lists the directories), and the next job goes on.
+The lock protects only runs that share a directory, so keep to one restore per edge at a time.
 [A lock another run holds](restore-replica.md#a-lock-another-run-holds) has the rest of the lock rules.
 
 ### The license after a rebuild
@@ -231,6 +242,7 @@ Nothing is lost meanwhile, because the hub keeps its copy.
    a fresh runner.
    It should hold the `predestroy-*.yml` record and, after the replay, the `rebuild-*.yml` report, with `restore/` once
    the baseline or the second pass has run.
+   With `replication_pair_artifact_dir` set elsewhere, the second pass's restore files are under that directory.
 
 ## See also
 

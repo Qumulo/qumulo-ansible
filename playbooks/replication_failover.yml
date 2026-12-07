@@ -13,7 +13,7 @@
 #
 # The check run is the dry run: it prints each relationship's state and every step left, and writes nothing.
 - name: Fail over, resync or fail back a source host's replication relationships
-  hosts: "{{ replication_failover_hosts | default('qumulo_clusters') }}"
+  hosts: "{{ replication_failover_hosts | default('qumulo_clusters', true) }}"
   serial: 1
   gather_facts: false
   tasks:
@@ -25,20 +25,9 @@
           {{ ansible_play_hosts_all | join(', ') }}. Limit it with -l <source host>.
         quiet: true
 
-    - name: Record how to connect to the source and to the targets of its relationships
-      ansible.builtin.include_role:
-        name: qumulo.cluster.cluster_baseline
-        tasks_from: connections.yml
-      vars:
-        cluster_baseline_connection_hosts: >-
-          {{ ([inventory_hostname] + qumulo_replication_relationships | default([]) | map(attribute='target', default='') | list)
-             | select('in', hostvars) | unique | list }}
-
     - name: Run the action
       ansible.builtin.include_role:
         name: qumulo.cluster.replication_failover
-      vars:
-        replication_failover_connections: "{{ cluster_baseline_connections }}"
 
     - name: Report each relationship's outcome
       ansible.builtin.debug:

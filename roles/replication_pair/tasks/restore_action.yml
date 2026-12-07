@@ -11,8 +11,11 @@
     replication_pair_restore_options: "{{ replication_pair_restore_action.options | default({}) }}"
     replication_pair_restore_cluster: >-
       {{ inventory_hostname if replication_pair_restore_action.cluster | default('edge') == 'edge' else replication_pair_restore_target_host }}
+  # The block names the cluster of each module task under it, and of those it includes, by inventory host; a task that
+  # gives cluster itself, as restore_poll.yml's polls do, names its own.
   module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_connections[replication_pair_restore_cluster] }}"
+    group/qumulo.cluster.qumulo:
+      cluster: "{{ replication_pair_restore_cluster }}"  # same on ansible-core 2.16: the block's own vars set it
   block:
     # Path only: R's first job sets the directory's attributes from the replica.
     - name: Create the directory on the edge, path only
@@ -144,7 +147,7 @@
         entry_point: "{{ replication_pair_restore_entry_point }}"
         after_delete:
           record: "{{ replication_pair_restore_action.record }}"
-          relationship: "{{ replication_pair_restore_after_delete.replication.relationship | default(none) }}"
+          relationship: "{{ replication_pair_restore_after_delete.replication.relationship | default(omit, true) }}"
       register: replication_pair_restore_composed
       when: replication_pair_restore_action.action == 'write_record'
 
@@ -178,11 +181,21 @@
         target_address: "{{ replication_pair_restore_options.target_address }}"
         target_port: "{{ replication_pair_restore_options.target_port }}"
         relationship_id: "{{ replication_pair_restore_options.relationship_id }}"
-        replication_enabled: "{{ replication_pair_restore_options.replication_enabled | default(omit) }}"
-        map_local_ids_to_nfs_ids: "{{ replication_pair_restore_options.map_local_ids_to_nfs_ids | default(omit) }}"
-        source_root_read_only: "{{ replication_pair_restore_options.source_root_read_only | default(omit) }}"
-        blackout_windows: "{{ replication_pair_restore_options.blackout_windows | default(omit) }}"
-        blackout_window_timezone: "{{ replication_pair_restore_options.blackout_window_timezone | default(omit) }}"
+        replication_enabled: >-
+          {{ omit if replication_pair_restore_options.replication_enabled | default(none) is none
+             else replication_pair_restore_options.replication_enabled }}
+        map_local_ids_to_nfs_ids: >-
+          {{ omit if replication_pair_restore_options.map_local_ids_to_nfs_ids | default(none) is none
+             else replication_pair_restore_options.map_local_ids_to_nfs_ids }}
+        source_root_read_only: >-
+          {{ omit if replication_pair_restore_options.source_root_read_only | default(none) is none
+             else replication_pair_restore_options.source_root_read_only }}
+        blackout_windows: >-
+          {{ omit if replication_pair_restore_options.blackout_windows | default(none) is none
+             else replication_pair_restore_options.blackout_windows }}
+        blackout_window_timezone: >-
+          {{ omit if replication_pair_restore_options.blackout_window_timezone | default(none) is none
+             else replication_pair_restore_options.blackout_window_timezone }}
       when: replication_pair_restore_action.action == 'apply_settings'
 
     - name: Write the restore stamp, which retires the rebuild report's claim

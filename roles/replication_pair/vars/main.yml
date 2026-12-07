@@ -1,0 +1,58 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The release, given for the run that needs it in the include's vars, as cluster_baseline's step 21 passes it from
+# -e qumulo_replication_release, or as a role parameter: role vars outrank group_vars, host_vars and a play's vars, so a
+# value there, which would carry it over to every later run, has no effect (#353). The role does not refuse one at its
+# start: the baseline includes it after it has written.
+replication_pair_release: []
+
+# target_gone, strict_capacity and the target's previous UUIDs as the tasks read them. A direct run may set them in the
+# relationship alone. Each of the first two is its role variable where that is set, and not null, else the relationship's
+# key, else false; tasks/main.yml refuses the variable and the key set to different values.
+# A value the argument checks and the modules' bool options read as true is one of these once made a string, trimmed
+# and lowercased. Ansible's bool filter reads y, t and a padded spelling as false.
+replication_pair_true_spellings: ['1', '1.0', 'on', 't', 'true', 'y', 'yes']
+# The variable by Ansible's bool filter, as cluster_baseline's step 21 reads the entry it copies there; the key, which
+# only a direct run sets alone, as the argument check reads it.
+replication_pair_gone: >-
+  {{ replication_pair_target_gone | bool if replication_pair_target_gone | default(none) is not none
+     else (replication_pair_relationship.target_gone | default(false, true) | string | trim | lower)
+          in replication_pair_true_spellings }}
+# Left as given: replication_target, its only reader, reads it as its bool option does.
+replication_pair_strict: >-
+  {{ replication_pair_strict_capacity if replication_pair_strict_capacity | default(none) is not none
+     else replication_pair_relationship.strict_capacity | default(false, true) }}
+# The role variable's UUIDs, then those of the relationship's key not among them. Either may be a string, as an INI
+# inventory or -e gives one, which the argument checks and the modules' list options split on commas, so it is split
+# here the same way; a number they make a one-entry list, and so does this.
+replication_pair_previous_targets: >-
+  {%- set given = replication_pair_previous_target_uuids | default([], true) -%}
+  {%- set given = [given | string] if given is number else given.split(',') if given is string else given | list -%}
+  {%- set declared = replication_pair_relationship.previous_target_cluster_uuids | default([], true) -%}
+  {%- set declared = [declared | string] if declared is number
+                     else declared.split(',') if declared is string else declared | list -%}
+  {{ given + declared | reject('in', given) | list }}
+
+# replication_pair_artifact_dir as the restore reads it, a null taking the default in defaults/main.yml as an unset one
+# does; the second pass reads the report claim by it too.
+replication_pair_artifact_root: >-
+  {{ replication_pair_artifact_dir if replication_pair_artifact_dir | default(none) is not none
+     else edge_rebuild_artifact_dir if edge_rebuild_artifact_dir | default(none) is not none
+     else ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default('')) }}
+# The edge's restore lock, one file under each directory a restore or an upgrade of the edge may lock it under:
+# replication_pair_artifact_dir, edge_rebuild_artifact_dir and artifacts beside the inventory, each null or empty one
+# read as unset, trailing slashes dropped and each once, letter case kept, as playbooks/upgrade.yml's
+# upgrade_restore_dirs lists them. Two runs under different settings of the two variables still share a directory, so
+# one refuses the other (#560).
+replication_pair_restore_locks: >-
+  {{ [replication_pair_artifact_dir | default(none, true), edge_rebuild_artifact_dir | default(none, true),
+      ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default(''))]
+     | select | map('regex_replace', '(?<=.)/+$', '') | unique(case_sensitive=true)
+     | product([inventory_hostname ~ '/restore/lock']) | map('join', '/') | list }}
+
+# The seconds each poll of a wait gets beyond its delay before the wait ends by the clock, which runs out once every
+# poll its retries allow has had its delay and this much more. A poll of a cluster that answers takes about a second, so
+# such a wait ends by its retries as it did before the clock, while a poll whose connection hangs, up to
+# request_timeout, cannot stretch the wait past the clock (#655).
+replication_pair_poll_allowance: 10

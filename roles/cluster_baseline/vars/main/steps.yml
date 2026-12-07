@@ -1,0 +1,36 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# What the role's steps share: its artifact directory and check mode as it reads them, step 2's condition for planning
+# the tenancy and the keys it requires, and the loop label of steps 18 and 19.
+
+# cluster_baseline_artifact_dir as the role reads it, a null taking the default in defaults/main.yml as an unset one does.
+cluster_baseline_artifact_root: >-
+  {{ ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default('')) if cluster_baseline_artifact_dir is none
+     else cluster_baseline_artifact_dir }}
+
+# cluster_baseline_check_mode as the role reads it, a null taking the default in defaults/main.yml as an unset one does.
+cluster_baseline_in_check_mode: "{{ ansible_check_mode if cluster_baseline_check_mode is none else cluster_baseline_check_mode }}"
+
+# Step 2 plans the tenants, the network document, the shares and the exports when the inventory declares a variable
+# tenancy_plan plans from; without one, steps 18 and 19 have only the global SMB settings to apply.
+cluster_baseline_plans_tenancy: >-
+  {{ qumulo_tenants | default(none) is not none or qumulo_smb_shares | default(none) is not none or qumulo_nfs_exports | default(none) is not none
+     or qumulo_network | default(none) is not none or qumulo_nfs_settings | default(none) is not none
+     or qumulo_factory_defaults | default(none) is not none }}
+
+# The keys the argument spec requires of a dict variable, which opening_checks.yml refuses set to null.
+cluster_baseline_required_keys:
+  qumulo_ad: [domain]
+  qumulo_portal: [hub]
+  qumulo_ssl: [certificate, private_key]
+
+# The loop label of a share or export of steps 18 and 19: its name, then its tenant or tenants in brackets, or the name
+# alone for a flat entry with no tenant, as the first-cluster tutorial quotes a check run's output.
+cluster_baseline_entry_label: >-
+  {{ item.share_name | default(item.export_path | default('', true), true) }}{{ ' (' ~ item.tenant ~ ')' if item.tenant | default(none) is not none
+     else ' (' ~ item.tenants | join(', ') ~ ')' if item.tenants | default(none) is not none else '' }}
+
+# How a refusal of a change that would cut the run off names the run's flag, which the role passes the module as
+# allow_management_disruption; tasks/management_refusal.yml words it so in place of the module's option.
+cluster_baseline_flag_way: pass -e qumulo_allow_management_disruption=true on a run limited to this cluster (-l {{ inventory_hostname }})

@@ -1,25 +1,75 @@
 ---
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
-# Phase predestroy runs no preconditions, apart from the lock key check it
-# shares with them, and the drain and the record read the declared hub's
-# variables.
-- name: Require the declared hub as a host in qumulo_hubs, with its UUID
+# Phase predestroy runs no preconditions, apart from the baseline's opening
+# checks and the lock key and relationship state checks it shares with them,
+# and the drain and the record read the declared hub's variables. The drain
+# reads the hub's record of the edge through the hub's inventory host, and a
+# read that cannot connect would count as a hub that is down.
+- name: Require the declared hub as a host in qumulo_hubs, with its UUID and its address
   ansible.builtin.assert:
     that: >-
-      qumulo_portal is not defined
+      qumulo_portal | default(none) is none
       or (qumulo_portal.hub in groups['qumulo_hubs'] | default([])
-          and hostvars[qumulo_portal.hub].qumulo_cluster_uuid | default('') | length > 0)
+          and hostvars[qumulo_portal.hub].qumulo_cluster_uuid | default('', true) | length > 0
+          and hostvars[qumulo_portal.hub].qumulo_api_host | default('', true) | length > 0)
     fail_msg: >-
-      {{ inventory_hostname }}: qumulo_portal.hub must name a host in the qumulo_hubs group with qumulo_cluster_uuid,
-      the hub the predestroy phase drains the edge into
+      {{ inventory_hostname }}: qumulo_portal.hub must name a host in the qumulo_hubs group with qumulo_cluster_uuid and
+      qumulo_api_host, the hub the predestroy phase drains the edge into
     quiet: true
+
+# Fails before the edge is read, as the replay's baseline would at step 2,
+# such as on an area the inventory declares that Terraform owns. The
+# ownership check also records the areas Terraform owns, from which the
+# baseline's variables give the parts of the network document the replay
+# writes; the preflight takes the same. The replay's baseline connects as
+# admin with the password it forms the edge with, whatever the inventory
+# connects to the old edge with, so the checks judge admin. This phase does
+# not require that password, which the replay's preconditions do, so until it
+# is given the credential the checks judge is the one this phase connects
+# with, the inventory's. The checks read no cluster, so the include's
+# connection variables reach no module; a fact holds the credential, since the
+# include's own could not read the variables it replaces.
+- name: Note the credential the checks judge
+  ansible.builtin.set_fact:
+    edge_rebuild_checked_connection:
+      password: "{{ edge_rebuild_new_password }}"
+      token: "{{ '' if edge_rebuild_new_password | length > 0 else qumulo_api_token | default('') }}"
+  no_log: true
+
+- name: Check the inventory as the replay's baseline will at step 2, where no read of the cluster is needed
+  ansible.builtin.include_role:
+    name: qumulo.cluster.cluster_baseline
+    tasks_from: opening_checks.yml
+  vars:
+    qumulo_api_username: admin
+    qumulo_api_password: "{{ edge_rebuild_checked_connection.password }}"
+    qumulo_api_token: "{{ edge_rebuild_checked_connection.token }}"
+    # The phase reads no release, and the replay refuses one, so its refusal only says to remove it.
+    cluster_baseline_consents_unread: [qumulo_replication_release]
+
+- name: Refuse a policy lock key the rebuilt edge's empty key store cannot hold
+  ansible.builtin.include_tasks: lock_keys.yml
+
+# The replay's step 21 reads, beside these, each target's directories and the relationships into each target.
+- name: Refuse a state the replay's step 21 refuses on the relationships and directories it reads
+  ansible.builtin.include_role:
+    name: qumulo.cluster.cluster_baseline
+    tasks_from: replication_states.yml
+  vars:
+    cluster_baseline_states_targets_of: ["{{ inventory_hostname }}"]
+    cluster_baseline_states_into_targets: true
+
+- name: Refuse a declared paused or suspended portal on a hub below 7.11.0, before anything is drained
+  ansible.builtin.include_tasks: type_gate.yml
+  when: qumulo_portal | default(none) is not none and qumulo_portal.type | default('read_write') in ['paused', 'suspended']
 
 - name: Check that the edge is the inventory's, and wait until it is ready
   qumulo.cluster.cluster_guard:
 
-# The record is written after each portal, and reads these; an earlier run's
-# results in the same play must not stand in for this one's.
+# The record is written before and after each portal's drain, and reads
+# these; an earlier run's results in the same play must not stand in for this
+# one's.
 - name: Forget the results of an earlier predestroy
   ansible.builtin.set_fact:
     edge_rebuild_ad: {skipped: true}
@@ -35,21 +85,11 @@
 - name: Read the replication relationships the inventory declares, and their peers
   ansible.builtin.include_tasks: replication.yml
 
-# Fails before the drain, as the replay's baseline would at its first step:
-# an area the inventory declares that Terraform owns. It also records the
-# areas Terraform owns, from which the baseline's variables give the parts of
-# the network document the replay writes; the preflight takes the same.
-- name: Check that Terraform owns no area the inventory declares
-  ansible.builtin.include_role:
-    name: qumulo.cluster.cluster_baseline
-    tasks_from: ownership.yml
-
-- name: Refuse a policy lock key the rebuilt edge's empty key store cannot hold
-  ansible.builtin.include_tasks: lock_keys.yml
-
-- name: Load the baseline's variables, for the parts of the network document the replay writes
+# Only the network file: include_vars outranks a block's or a task's vars for the rest of the run, so loading the
+# baseline's consents would hold them false over a consent given there.
+- name: Load the baseline's network variables, for the parts of the network document the replay writes
   ansible.builtin.include_vars:
-    file: "{{ role_path }}/../cluster_baseline/vars/main.yml"
+    file: "{{ role_path }}/../cluster_baseline/vars/main/network.yml"
 
 # Fails before the drain: a rebuild replays the inventory, never the edge. An
 # item declared absent is declared too, but the edge should not hold it. The
@@ -57,33 +97,83 @@
 # the preflight reads them as the replay's baseline will.
 - name: Check that the inventory declares everything the edge holds, and that the replay can create it again
   qumulo.cluster.edge_rebuild_preflight:
-    tenants: "{{ qumulo_tenants | default([]) }}"
-    smb_shares: "{{ qumulo_smb_shares | default([]) }}"
-    nfs_exports: "{{ qumulo_nfs_exports | default([]) }}"
-    factory_defaults: "{{ qumulo_factory_defaults | default({}) }}"
-    network: "{{ qumulo_network | default(none) }}"
+    tenants: "{{ qumulo_tenants | default([], true) }}"
+    smb_shares: "{{ qumulo_smb_shares | default([], true) }}"
+    nfs_exports: "{{ qumulo_nfs_exports | default([], true) }}"
+    factory_defaults: "{{ omit if qumulo_factory_defaults is defined and qumulo_factory_defaults is none else qumulo_factory_defaults | default({}) }}"
+    network: "{{ omit if qumulo_network | default(none) is none else qumulo_network }}"
     owned_parts: "{{ cluster_baseline_owned_parts }}"
     terraform_owned_areas: "{{ cluster_baseline_owned }}"
-    management_network: "{{ cluster_baseline_management_network }}"
-    quotas: "{{ qumulo_quotas | default([]) | map(attribute='path') }}"
-    snapshot_policies: "{{ qumulo_snapshot_policies | default([]) | map(attribute='policy_name') }}"
-    local_users: "{{ qumulo_local_users | default([]) | map(attribute='name') }}"
-    local_groups: "{{ qumulo_local_groups | default([]) | map(attribute='name') }}"
+    # As step 2 of the baseline reads it (roles/cluster_baseline/tasks/tenants.yml).
+    management_network: >-
+      {{ omit if qumulo_management_network | default(none) in [none, '']
+         else [qumulo_management_network] | flatten(levels=1, skip_nulls=false) }}
+    cluster_port: "{{ omit if qumulo_cluster_port | default(none) is none else qumulo_cluster_port }}"
+    allow_management_disruption: "{{ qumulo_allow_management_disruption | default(false) }}"
+    api_host_after: "{{ omit if qumulo_api_host_after | default(none) is none else qumulo_api_host_after }}"
+    nfs_settings: >-
+      {{ qumulo_nfs_settings | dict2items | rejectattr('value', 'none') | items2dict
+         if qumulo_nfs_settings | default(none) is not none else omit }}
+    quotas: "{{ qumulo_quotas | default([], true) | map(attribute='path') }}"
+    snapshot_policies: "{{ qumulo_snapshot_policies | default([], true) | map(attribute='policy_name') }}"
+    local_users: "{{ qumulo_local_users | default([], true) | map(attribute='name') }}"
+    local_groups: "{{ qumulo_local_groups | default([], true) | map(attribute='name') }}"
     declared_absent:
-      quotas: "{{ qumulo_quotas | default([]) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
+      quotas: "{{ qumulo_quotas | default([], true) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
         | map(attribute='path') }}"
-      snapshot_policies: "{{ qumulo_snapshot_policies | default([]) | selectattr('state', 'defined')
+      snapshot_policies: "{{ qumulo_snapshot_policies | default([], true) | selectattr('state', 'defined')
         | selectattr('state', 'equalto', 'absent') | map(attribute='policy_name') }}"
-      local_users: "{{ qumulo_local_users | default([]) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
+      local_users: "{{ qumulo_local_users | default([], true) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
         | map(attribute='name') }}"
-      local_groups: "{{ qumulo_local_groups | default([]) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
+      local_groups: "{{ qumulo_local_groups | default([], true) | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
         | map(attribute='name') }}"
-    portal_roots: "{{ qumulo_portal.roots | default([]) | map(attribute='spoke_root') }}"
-    network_declared: "{{ qumulo_network is defined }}"
+    portal_roots: "{{ qumulo_portal.roots | default([], true) | map(attribute='spoke_root') }}"
+    portal_hub_roots: "{{ qumulo_portal.roots | default([], true) | items2dict(key_name='spoke_root', value_name='hub_root') }}"
+    portal_type: "{{ qumulo_portal.type | default('read_write', true) if qumulo_portal | default(none) is not none else omit }}"
+    # A rerun after a drain that stopped finds the portal read-only by that drain: the drains the newest record names as
+    # started and not finished, since a portal in its portals is gone from the edge. Only the newest record is read: a
+    # rerun drains the live portals first (edge_rebuild_portals), in the order the spokes endpoint gives, so it names
+    # the portal an earlier run left read-only before it can stop at another.
+    drains_started: >-
+      {{ edge_rebuild_previous.drains_started | default([])
+         | difference(edge_rebuild_previous.portals | default([]) | map(attribute='hub_cluster_uuid')) }}
     acknowledge: "{{ edge_rebuild_acknowledge }}"
     ignore_drift: "{{ edge_rebuild_ignore_drift }}"
     replication_declared: "{{ edge_rebuild_replication_declared }}"
   register: edge_rebuild_preflight
+  # The next task fails in place of a refusal that names one of the module's options, so that it names this role's -e for
+  # it. Any other failure, a crash's included, fails here, where its result shows.
+  failed_when: >-
+    edge_rebuild_preflight is failed
+    and not edge_rebuild_preflight.msg | default('') is search('set ignore_drift| in acknowledge')
+
+# A check run shows them too, before anything is drained; the record, the closing message and the report keep them.
+- name: Name what the preflight could not tell
+  ansible.builtin.debug:
+    msg: "{{ edge_rebuild_preflight.unconfirmed | default([]) | map('regex_replace', '^', inventory_hostname ~ ': ') | list }}"
+  when: edge_rebuild_preflight.unconfirmed | default([]) | length > 0
+
+# The preflight's refusals name its options, ignore_drift and acknowledge, which this role takes from the run's -e as
+# edge_rebuild_ignore_drift and edge_rebuild_acknowledge. acknowledge takes the whole list, so the -e names every area the
+# edge cannot replay, the acknowledged ones too; local_data gives up the files outside the spoke roots, so with it the
+# message says to copy them off first.
+- name: Fail as the preflight did, naming the -e that gives each of its options
+  ansible.builtin.fail:
+    msg: >-
+      {{ (edge_rebuild_preflight.msg | regex_replace('[.]$', '') ~ '. This role takes ' ~ edge_rebuild_preflight_options | join(' and ')
+          ~ ', on a run limited to this edge (-l ' ~ inventory_hostname ~ ').'
+          ~ (' Add local_data only once the files outside the spoke roots are copied off, since it gives them up with their'
+             ~ ' snapshots.' if 'local_data' in edge_rebuild_preflight_areas else ''))
+         if edge_rebuild_preflight_options else edge_rebuild_preflight.msg }}
+  when: edge_rebuild_preflight.msg is defined
+  vars:
+    edge_rebuild_preflight_areas: >-
+      {{ edge_rebuild_preflight.unreplayable | default([]) | map(attribute='area') | unique(case_sensitive=true) | list
+         if ' in acknowledge' in edge_rebuild_preflight.msg else [] }}
+    edge_rebuild_preflight_options: >-
+      {{ (['ignore_drift as -e edge_rebuild_ignore_drift=true'] if 'set ignore_drift' in edge_rebuild_preflight.msg else [])
+         + (['acknowledge as -e edge_rebuild_acknowledge=' ~ edge_rebuild_preflight_areas | join(',')]
+            if ' in acknowledge' in edge_rebuild_preflight.msg else []) }}
 
 # Every portal the edge holds is drained, declared or not, since the rebuild
 # destroys its writes either way: the declared one, and any other whose hub
@@ -91,13 +181,13 @@
 - name: Find every portal the edge holds, and the inventory host of each one's hub
   ansible.builtin.set_fact:
     edge_rebuild_portals: >-
-      {%- set declared = (hostvars[qumulo_portal.hub].qumulo_cluster_uuid | lower) if qumulo_portal is defined else '' -%}
+      {%- set declared = (hostvars[qumulo_portal.hub].qumulo_cluster_uuid | default('', true) | lower) if qumulo_portal | default(none) is not none else '' -%}
       {%- set found = namespace(portals=[]) -%}
       {%- set live = edge_rebuild_capture_portals.portals.spokes | map(attribute='hub_cluster_uuid') | map('lower') | list -%}
-      {%- for uuid in (live + ([declared] if declared else [])) | unique -%}
+      {%- for uuid in (live + ([declared] if declared else [])) | unique(case_sensitive=true) -%}
         {%- set hub = namespace(host=qumulo_portal.hub if uuid == declared else none) -%}
         {%- for host in groups['qumulo_hubs'] | default([]) if hub.host is none
-              and (hostvars[host].qumulo_cluster_uuid | default('') | lower) == uuid -%}
+              and (hostvars[host].qumulo_cluster_uuid | default('', true) | lower) == uuid -%}
           {%- set hub.host = host -%}
         {%- endfor -%}
         {%- set found.portals = found.portals + [{'hub': hub.host, 'hub_cluster_uuid': uuid, 'declared': uuid == declared,
@@ -105,6 +195,7 @@
       {%- endfor -%}
       {{ found.portals }}
     edge_rebuild_drains: []
+    edge_rebuild_drains_started: []
 
 - name: Refuse to delete without a drain a portal whose hub is not in the inventory
   ansible.builtin.assert:
@@ -113,10 +204,29 @@
       {{ inventory_hostname }}: the edge has a portal to the hub {{ edge_rebuild_unreachable | join(', ') }}, which no
       host in qumulo_hubs names as its qumulo_cluster_uuid, so the predestroy phase cannot drain it. Add the hub to the
       inventory; or, to delete the portal without a drain and lose the writes the edge made that the hub has not
-      received, set edge_rebuild_allow_data_loss.
+      received, pass -e edge_rebuild_allow_data_loss=true on a run limited to this edge (-l {{ inventory_hostname }}).
     quiet: true
   vars:
     edge_rebuild_unreachable: "{{ edge_rebuild_portals | selectattr('hub', 'none') | map(attribute='hub_cluster_uuid') | list }}"
+
+# Every hub the drain reaches is named by its inventory host, which needs that host's address; without it the drain
+# could not reach a hub that may be up, and edge_rebuild_allow_data_loss would force the spoke's delete.
+- name: Refuse a portal whose hub's inventory host has no qumulo_api_host, before any drain
+  ansible.builtin.assert:
+    that: edge_rebuild_unaddressed_hubs | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }}: the edge has a portal to the hub {{ edge_rebuild_unaddressed_hubs | join(', ') }}, whose
+      inventory host has no qumulo_api_host, so the predestroy phase cannot drain it or delete its record there: set it
+      to the address of the cluster's REST API
+    quiet: true
+  vars:
+    edge_rebuild_unaddressed_hubs: >-
+      {%- set found = namespace(hosts=[]) -%}
+      {%- for portal in edge_rebuild_portals if portal.hub is not none
+            and hostvars[portal.hub].qumulo_api_host | default('', true) | length == 0 -%}
+        {%- set found.hosts = found.hosts + [portal.hub] -%}
+      {%- endfor -%}
+      {{ found.hosts }}
 
 - name: Drain each portal to its hub, then delete it on both sides
   ansible.builtin.include_tasks: drain.yml
@@ -128,13 +238,13 @@
 - name: Leave the domain, which with credentials deletes the edge's computer account
   qumulo.cluster.ad_domain:
     domain: "{{ qumulo_ad.domain }}"
-    join_user: "{{ qumulo_ad.join_user | default(omit) }}"
-    join_password: "{{ qumulo_ad.join_password | default(omit) }}"
+    join_user: "{{ omit if qumulo_ad.join_user | default(none) is none else qumulo_ad.join_user }}"
+    join_password: "{{ omit if qumulo_ad.join_password | default(none) is none else qumulo_ad.join_password }}"
     state: absent
   register: edge_rebuild_ad
   when:
-    - qumulo_ad is defined
-    - edge_rebuild_ad_leave | bool
+    - qumulo_ad | default(none) is not none
+    - edge_rebuild_leaves_domain | bool
 
 - name: Remove the edge's Nexus registration
   qumulo.cluster.nexus_registration:
@@ -149,22 +259,30 @@
     cluster_uuid: "{{ qumulo_cluster_uuid }}"
     allow_connected: true
     nexus_api_token: "{{ qumulo_nexus_api_token }}"
-    nexus_api_url: "{{ qumulo_nexus_api_url | default(omit) }}"
+    nexus_api_url: "{{ omit if qumulo_nexus_api_url | default(none) is none else qumulo_nexus_api_url }}"
   register: edge_rebuild_nexus_retired
   when:
     - edge_rebuild_nexus_deregister | bool
-    - qumulo_nexus_api_token | default('') | length > 0
+    - qumulo_nexus_api_token | default('', true) | length > 0
 
 - name: Write the predestroy record, which says the edge is safe to destroy
   ansible.builtin.include_tasks: record.yml
   vars:
     edge_rebuild_record_safe: true
 
+# Each acknowledged area with its details, joined as the preflight's refusal
+# joins them: a network detail holds commas of its own. Then what the preflight
+# could not tell, from the record, which a check run sets too.
 - name: Report that the edge is safe to destroy
   ansible.builtin.debug:
     msg: >-
       {{ inventory_hostname }}:
       {{ 'check run: nothing was drained or left, and no record was written' if ansible_check_mode else
-         'drained and safe to destroy; the record is ' ~ edge_rebuild_host_dir ~ '/predestroy-' ~ edge_rebuild_stamp ~ '.yml' }}{{
-         ('. The rebuild loses ' ~ edge_rebuild_predestroy.acknowledged | map(attribute='detail') | join(', '))
-         if edge_rebuild_predestroy.acknowledged else '' }}
+         'drained and safe to destroy; the record is ' ~ edge_rebuild_host_dir ~ '/predestroy-' ~ edge_rebuild_stamp ~ '.yml' }}{%
+         if edge_rebuild_predestroy.acknowledged %}. Acknowledged as lost: {%
+         for area in edge_rebuild_predestroy.acknowledged | map(attribute='area') | unique(case_sensitive=true)
+         %}{{ '' if loop.first else '; ' }}{{ area }} ({{
+         edge_rebuild_predestroy.acknowledged | selectattr('area', 'equalto', area) | map(attribute='detail')
+         | join('; ' if area == 'network' else ', ') }}){% endfor %}{% endif %}{%
+         if edge_rebuild_predestroy.unconfirmed | default([]) %}. The preflight could not tell: {{
+         edge_rebuild_predestroy.unconfirmed | join('; ') }}{% endif %}

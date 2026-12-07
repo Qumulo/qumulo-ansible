@@ -31,13 +31,17 @@ playbooks give the roles a connection and hosts.
   replicas and back ([Replication](replication.md#failing-over)).
   [edge_rebuild](../../roles/edge_rebuild/) and [edge_cache_resize](../../roles/edge_cache_resize/) replace or resize
   an edge, and [cluster_upgrade](../../roles/cluster_upgrade/) follows an upgrade plan.
-- **Playbooks** set the connection for their plays and call the roles or modules, and the header comment of each says how
-  to run it. [Playbooks and roles](../reference/playbooks-and-roles.md) lists them.
-  A playbook of your own copies the `module_defaults` block from [baseline.yml](../../playbooks/baseline.yml), as [Set up
-  an inventory](../how-to/set-up-inventory.md) shows.
+- **Playbooks** call the roles or modules for their plays, and the header comment of each says how to run it.
+  [Playbooks and roles](../reference/playbooks-and-roles.md) lists them.
+  A playbook of your own needs no connection header, since its tasks take the play host's variables, as [Set up an
+  inventory](../how-to/set-up-inventory.md) shows.
 - **The inventory plugin** [terraform](../../plugins/inventory/terraform.py) turns a Terraform root's output into hosts.
   The **filters** (`artifact_dir`, `warn`, and helpers for the upgrade, the restore, tenancy, lock keys, the
-  ownership check and capture) and one **action plugin**, `replication_restore_lock`, serve the roles and playbooks.
+  ownership check and capture) serve the roles and playbooks.
+  `meta/runtime.yml` routes each module of the `qumulo` action group to one **action plugin**,
+  [cluster_connection.py](../../plugins/action/cluster_connection.py), which binds `QumuloAction` from
+  [connection.py](../../plugins/plugin_utils/connection.py) and decides the module's connection on the controller.
+  `replication_restore_lock` is the other action plugin, because that module does its work on the controller.
 
 The inventory is the source of truth for what the baseline applies.
 [State management](state-management.md) explains how a declaration in it becomes a change.
@@ -78,37 +82,55 @@ Three consequences follow.
 ## How connection settings reach the modules
 
 Every module that talks to a cluster takes the same connection options: `api_host`, `api_port`, `api_username`,
-`api_password`, `api_token`, `validate_certs`, `ca_path`, `request_timeout`, `retry_timeout` and
-`expected_cluster_uuid`.
-`client.py` defines them once, and each can also come from a `QUMULO_*`
-environment variable.
+`api_password`, `api_token`, `validate_certs`, `ca_path`, `request_timeout`, `retry_timeout`,
+`expected_cluster_uuid` and `cluster`.
+`client.py` defines them once, and each but `cluster` can also come from a `QUMULO_*`
+environment variable. [The `cluster` option](../reference/variables.md#the-cluster-option) says how the environment
+fills what a host leaves unset when a task gives `cluster`.
 [Authentication](authentication.md) explains what each one does and what the module checks before it sends a password.
 
 A task does not repeat them.
 [meta/runtime.yml](../../meta/runtime.yml) declares an action group, `qumulo`, that holds the modules that talk to a
-cluster, and a play sets the options for the whole group once:
-
-```yaml
-module_defaults:
-  group/qumulo.cluster.qumulo:
-    api_host: "{{ qumulo_api_host }}"
-    api_password: "{{ qumulo_api_password | default('') }}"
-    expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
-    # ...
-```
-
-[playbooks/baseline.yml](../../playbooks/baseline.yml) has the full block.
-Ansible templates `module_defaults` for each task, so a fact the baseline sets in the middle of a run, such as the new
+cluster, and the collection's action plugin runs on the controller in front of each of them.
+For a task that names no cluster, the plugin reads the play host's `qumulo_*` variables and hands the module the options
+they give, and a task adds only the options it differs on.
+[A task that names no cluster](../reference/variables.md#a-task-that-names-no-cluster) says when it does.
+Ansible reads the variables for each task, so a fact the baseline sets in the middle of a run, such as the new
 address after a network change, reaches the tasks after it.
-`cluster_baseline`, `edge_rebuild`, `edge_cache_resize` and `cluster_upgrade` run under the play's defaults for the
-play's own cluster, so one of them and a task of your own in the same play share one setup.
-A role that works on a pair of clusters takes one set of connection options per side, and runs once per pair.
-`portal_pair` takes the spoke and the hub, and `replication_pair` the source and the target.
-Each of its tasks sets `module_defaults` for the side it addresses.
-The baseline builds both sets from `hostvars` (`connections.yml`).
+`cluster_baseline`, `edge_rebuild`, `edge_cache_resize` and `cluster_upgrade` take the play's connection as any task of
+the play does, so one of them and a task of your own in the same play share one setup. On a play host with none of the
+`qumulo_*` connection variables they differ: the role's tasks are refused, where a task of your own takes the `QUMULO_*`
+environment variables.
+`edge_rebuild`, and `edge_cache_resize` when it rebuilds an edge, also name each portal's hub and each replication
+peer by its inventory host in `cluster`, as `portal_pair` names its two sides below, so a `module_defaults` header of
+your own over the role that sets connection options other than `request_timeout` and `retry_timeout` is refused at the
+first task that names one.
+`portal_pair` takes the inventory hosts of the spoke and the hub, and `replication_pair` those of the source and the
+target, and each of their module tasks names the side it addresses in `cluster`, apart from the reads of
+`replication_pair`'s restore that reach the edge, its play host. Each role runs once per pair.
+`replication_failover` names its source host and each relationship's target host in `cluster` the same way, and runs
+once per source host.
 
-The inventory variables are named `qumulo_*` and the module options are not, and the play's `module_defaults` block joins the two.
+The inventory variables are named `qumulo_*` and the module options are not, and the action plugin joins the two.
 [Inventory variables](../reference/variables.md) lists the connection variables and the option each feeds.
+
+A task gets the connection of the play's own host unless it says otherwise. A task for another cluster has two
+ways to get that cluster's connection: its own options, copied out of `hostvars`, or `cluster`, the name of an inventory
+host.
+A module sees only its own arguments, so it cannot read another host's variables; the controller can, since it holds the
+whole inventory.
+So the action plugin reads that host's `qumulo_*` variables and hands the module the options they give, and the module
+never learns that `cluster` was there.
+
+The plugin refuses a task that gives `cluster` beside any connection option but the two timeouts, which includes the
+options a play's `module_defaults` merge into it, rather than send one host's credentials to another's address.
+A play whose `module_defaults` header sets `api_host`, `api_username` and others therefore cannot give `cluster` in a
+task: the plugin refuses those options.
+The plugin also refuses a host it cannot read rather than fall back to the play's own host or to the environment.
+Both mistakes would send a password to the wrong cluster, and
+[the identity guard](authentication.md#the-identity-guard) catches that only when the expected UUID is set.
+[The `cluster` option](../reference/variables.md#the-cluster-option) lists where the plugin reads each variable, what a
+task may give beside `cluster`, and where to find the refusals.
 
 ## Modules that connect to nothing
 
@@ -205,15 +227,29 @@ The step numbers are those in the role's documentation,
 **Checks come first, and all of them before a write.**
 The guard (step 1) confirms the cluster is the one the inventory names and waits until it is ready.
 The role skips it when the `edge_rebuild` role has just checked the cluster itself.
-Step 2 runs five checks, and all of them fail before anything is written: that no declared area belongs to Terraform,
-that no quota, snapshot policy or S3 bucket lies under a spoke root of the portal (the cluster refuses the first two
-there, and a bucket there would serve the hub's data), that no path declares both a mode and an ACL, that no keytab is
-declared to install beside a domain join (a joined cluster takes no keytab; [Where Kerberos for NFS gets its
+The first two of step 2's checks, that the inventory gives no run-level consent and that a `qumulo_replication_release`
+the run gives is a list of well-formed entries, need no cluster and run before the guard, so a refusal needs no cluster that
+answers.
+Step 2 runs seventeen checks, and all of them fail before anything is written: first, that the inventory gives no
+run-level consent of the baseline ([A consent](refusals-and-guards.md#a-consent)); then that a
+`qumulo_replication_release` the run gives is a list of well-formed entries; then that no key a variable requires
+(`qumulo_ad.domain`, `qumulo_portal.hub`, `qumulo_ssl.certificate` or `qumulo_ssl.private_key`) is set to null, which
+the argument check passes; that no directory `mode`, and no share `default_file_create_mode` or
+`default_directory_create_mode`, is a number or another value that is not a string (while `qumulo_portal` declares type
+`paused` or `suspended`, step 17 checks it when the run applies the entry); that no declared area belongs to Terraform,
+that no quota, snapshot policy or S3 bucket lies
+under a spoke root of the portal (the cluster refuses the first two there, and a bucket there would serve the hub's
+data), that no path declares both a mode and an ACL, that no NFS export restriction's `host_restrictions`, `read_only` or
+`require_privileged_port` and no SMB share network permission's `address_ranges` is set to null (left out, each would take the module's default, which matches every host or address or is false), that no entry of the `qumulo_directories` of the target of a relationship that is not `absent`, and no relationship into such a target, has a `state` other than `present` or `absent` (step 21's check, which names the host and the entry), that the target host of a `present` relationship does not declare the target path with a key other than `path` and `state`, or with `state: absent` (step 21's check of the target path, which names the relationship), then that the hub's `qumulo_portal_hosts`, and the `qumulo_directories` of each relationship's target with an edge target's `qumulo_capacity`, take only what the baseline's argument specification takes (steps 16 and 21 hand the hub's `qumulo_portal_hosts` to `portal_pair` and each target's `qumulo_directories` to `replication_pair`, and `replication_pair` checks an edge target's `qumulo_capacity`, which it reads from that host's own variables, against the same options; each of those checks would refuse a bad key only at its step, after earlier steps have written), that no keytab is declared to install beside a domain join (a
+joined cluster takes no keytab; [Where Kerberos for NFS gets its
 keys](identity.md#where-kerberos-for-nfs-gets-its-keys)), and that the key store holds the lock key of each snapshot
 policy that declares one, unless `qumulo_allow_deferred_policy_lock_keys` consents ([A
-consent](refusals-and-guards.md#a-consent)).
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
+consent](refusals-and-guards.md#a-consent)). The other four concern local users and groups: that every entry of
+`qumulo_local_users` and `qumulo_local_groups` has a name (the argument specification takes a null or empty one); that
+no built-in user or group (`admin`, `guest`, `Users` or `Guests`) is declared `absent`, since the cluster never deletes
+them; that, when the play connects with a password, no `qumulo_local_users` entry declared `absent` names the user the
+play connects as; and that no two entries of `qumulo_local_users` and `qumulo_local_groups` together have names that
+match in any letter case, because the cluster keeps those names unique together, without regard to letter case.
 When the inventory declares tenants, networks, shares, exports, NFS settings or factory defaults, step 2 also reads the
 cluster's tenants, network document, shares and exports once, and `tenancy_plan` judges every write of steps 3a to 20a against them: the inventory's
 own rules, and the continuity rule for each write that could cut the play off.
@@ -223,8 +259,6 @@ ownership](terraform-ownership.md) explains the first check, and [Tenants and th
 rule](multitenancy.md#the-continuity-rule) explains the tenancy checks.
 
 **Tenants around the network (steps 3a, 3 and 3b).**
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
 The tenants and the network document are written in three parts, so that every service turned off comes after every
 network is bound.
 Step 3a renames the tenants, turns services on and creates tenants. Step 3 writes the one network document, with each
@@ -322,8 +356,6 @@ and the local users of step 13, one of which the anonymous user names.
 They apply on local paths only, because the server refuses a spoke path for both, and step 2 has already refused one.
 
 **A tenant is deleted last (step 20a).**
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
 The baseline deletes a tenant declared absent after everything that was declared under it is gone: its networks at step 3,
 its shares and exports at the start of steps 18 and 19, and then at step 20a its SMB and NFS overrides and the tenant.
 The cluster would delete the content with the tenant, but it leaves stale entries in the export tree, so the baseline
@@ -347,7 +379,9 @@ A second run of the baseline changes nothing, apart from local passwords declare
 
 ## The inventory drives every role
 
-The `portal_pair` role, and `replication_pair`'s main entry point, take no inventory variables.
+The `portal_pair` role reads only the connection variables and `qumulo_cluster_uuid` of the two inventory hosts it is
+given, and `replication_pair`'s main entry point takes no inventory variable as an argument: it reads variables of the
+two hosts it is given, which [Playbooks and roles](../reference/playbooks-and-roles.md#roles) lists.
 `cluster_baseline` builds their arguments from `qumulo_portal` and `qumulo_portal_hosts`, and from
 `qumulo_replication_relationships` and the target host's variables.
 Declaring a relationship in the inventory therefore makes the baseline pair it.

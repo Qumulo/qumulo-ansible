@@ -9,6 +9,26 @@
 # edge_rebuild_drains, from what the steps did rather than what was asked, and
 # the record is written again, so that a run that fails later keeps it. A
 # portal an earlier run of this UUID recorded as drained counts as drained.
+
+# portal_pair makes the portal read-only before it deletes the spoke's side. The record names the hub before the drain
+# starts, so that a rerun after a run that stopped between the two, failed or cut off, finds that read-only to be this
+# drain's rather than drift (the preflight's drains_started). Both tasks stay outside the drain's block: a record that
+# cannot be written is not a failed drain, which the rescue would let edge_rebuild_allow_data_loss force.
+- name: Note that the drain of this portal starts
+  ansible.builtin.set_fact:
+    edge_rebuild_drains_started: "{{ edge_rebuild_drains_started | default([]) + [edge_rebuild_portal.hub_cluster_uuid] }}"
+  when:
+    - edge_rebuild_portal.hub is not none
+    - edge_rebuild_portal.on_edge
+
+- name: Write the record so far, naming the drain that starts
+  ansible.builtin.include_tasks: record.yml
+  vars:
+    edge_rebuild_record_safe: false
+  when:
+    - edge_rebuild_portal.hub is not none
+    - edge_rebuild_portal.on_edge
+
 - name: Drain the portal through the hub's inventory host
   when: edge_rebuild_portal.hub is not none
   vars:
@@ -19,39 +39,43 @@
       {{ edge_rebuild_allow_data_loss | bool and not edge_rebuild_portal.on_edge
          and edge_rebuild_hub_record.state | default('') == 'DELETING' }}
   block:
-    - name: Record how to connect to the edge and to the hub
-      ansible.builtin.include_role:
-        name: qumulo.cluster.cluster_baseline
-        tasks_from: connections.yml
-      vars:
-        cluster_baseline_connection_hosts: ["{{ inventory_hostname }}", "{{ edge_rebuild_portal.hub }}"]
-
     # The rescue reads what the portal_pair role did in this run, so an earlier
     # portal's results must not stand in for this one's.
     - name: Forget the results of an earlier drain
       ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
         portal_pair_hub_portal: null
         portal_pair_drained: {skipped: true}
+        portal_pair_pause_drained: false
         portal_pair_spoke_deleted: {changed: false}
-        edge_rebuild_hub_record: null
+        portal_pair_undrainable: false
+        portal_pair_unreachable_status: DISCONNECTED
+        edge_rebuild_hub_record: {}
 
     # Only the declared hub can hold a record the edge has no portal for. If
     # that hub is down, there is nothing on the edge to drain, and the record
     # says the hub's side is not known.
     - name: Read the hub's record of the edge, which has no portal to it
       qumulo.cluster.portal_info:
+        cluster: "{{ edge_rebuild_portal.hub }}"
         gather_subset: [hubs]
-      module_defaults:
-        group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections[edge_rebuild_portal.hub] }}"
       register: edge_rebuild_hub_side
       ignore_errors: true
       when: not edge_rebuild_portal.on_edge
 
+    # A read the connection plugin refused, as for a play's own header, never reached the hub, which may be up; the
+    # rescue stops on it.
+    - name: Fail on a read of the hub that the connection plugin refused
+      ansible.builtin.assert:
+        that: not edge_rebuild_hub_side.qumulo_connection_refused | default(false)
+        quiet: true
+      when: not edge_rebuild_portal.on_edge
+
+    # The record, or {} when the hub holds none.
     - name: Keep the hub's record of the edge
       ansible.builtin.set_fact:
         edge_rebuild_hub_record: >-
           {{ edge_rebuild_hub_side.portals.hubs | selectattr('spoke_cluster_uuid', 'equalto', qumulo_cluster_uuid | lower)
-             | first | default(none) }}
+             | first | default({}) }}
       when:
         - not edge_rebuild_portal.on_edge
         - edge_rebuild_hub_side is succeeded
@@ -63,43 +87,68 @@
                'drained': false, 'deleted': false, 'forced': false, 'hub_record_left': edge_rebuild_hub_side is failed})] }}
       when:
         - not edge_rebuild_portal.on_edge
-        - edge_rebuild_hub_side is failed or edge_rebuild_hub_record is none
+        - edge_rebuild_hub_side is failed or edge_rebuild_hub_record | length == 0
 
     - name: Drain the edge into the hub and delete the portal on both sides
       ansible.builtin.include_role:
         name: qumulo.cluster.portal_pair
       vars:
-        portal_pair_spoke: "{{ cluster_baseline_connections[inventory_hostname] }}"
-        portal_pair_hub: "{{ cluster_baseline_connections[edge_rebuild_portal.hub] }}"
+        portal_pair_spoke: "{{ inventory_hostname }}"
+        portal_pair_hub: "{{ edge_rebuild_portal.hub }}"
         portal_pair_state: absent
         portal_pair_wait_timeout: "{{ edge_rebuild_drain_timeout }}"
         portal_pair_allow_data_loss: "{{ edge_rebuild_forced_delete }}"
-      when: edge_rebuild_portal.on_edge or edge_rebuild_hub_record is not none
+      when: edge_rebuild_portal.on_edge or edge_rebuild_hub_record | length > 0
 
+    # A pause or a suspension drained a portal that portal_pair found paused or suspended, or saw settle so, and
+    # portal_pair deletes it without a drain of its own (specs/005-portal-pairing, Paused and suspended portals).
     - name: Record the drain
       ansible.builtin.set_fact:
         edge_rebuild_drains: >-
           {{ edge_rebuild_drains + [edge_rebuild_portal | combine({
                'drained': portal_pair_drained is not skipped
-                          or (portal_pair_hub_portal.state | default('') == 'DELETING' and edge_rebuild_drained_before | bool),
-               'deleted': edge_rebuild_portal.on_edge or portal_pair_hub_portal is not none,
+                          or (portal_pair_hub_portal.state | default('') == 'DELETING' and edge_rebuild_drained_before | bool)
+                          or portal_pair_pause_drained | bool,
+               'deleted': edge_rebuild_portal.on_edge or portal_pair_hub_portal | default({}, true) | length > 0,
                'forced': edge_rebuild_forced_delete | bool, 'hub_record_left': false})] }}
-      when: edge_rebuild_portal.on_edge or edge_rebuild_hub_record is not none
+      when: edge_rebuild_portal.on_edge or edge_rebuild_hub_record | length > 0
 
     - name: Write the record so far
       ansible.builtin.include_tasks: record.yml
       vars:
         edge_rebuild_record_safe: false
   rescue:
+    # The deletes below are forced only for a drain that reached the clusters and failed. A call the connection plugin
+    # refused reached neither, and the hub may be up.
+    - name: Stop when the connection plugin refused the read of the hub
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: the read of the hub {{ edge_rebuild_portal.hub }}'s record of this edge was refused
+          before it reached that cluster, so the predestroy phase stops: {{ edge_rebuild_hub_side.msg }}
+      when: edge_rebuild_hub_side.qumulo_connection_refused | default(false)
+
+    - name: Stop, forcing nothing, when the connection plugin refused a call of the drain
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: the drain of the portal to {{ edge_rebuild_portal.hub }} was refused before it reached
+          a cluster, so the predestroy phase stops and forces no delete: {{ ansible_failed_result.msg }}
+      when: ansible_failed_result.qumulo_connection_refused | default(false)
+
     - name: Read whether the edge still has the portal
       qumulo.cluster.portal_info:
         gather_subset: [spokes]
       register: edge_rebuild_spoke_after
       ignore_errors: true
 
+    # portal_pair's refusals end by naming its own consent, which a rebuild refuses at its start (consents.yml), and
+    # the modules' by naming their allow_data_loss option: the messages below name the rebuild's consent instead.
     - name: Work out what the failed drain did
       ansible.builtin.set_fact:
-        edge_rebuild_drain_failure: "{{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+        edge_rebuild_drain_failure: >-
+          {{ ansible_failed_result.msg | default(ansible_failed_result)
+             | regex_replace(' *To delete the portal (and lose|once)[^,]*, pass portal_pair_allow_data_loss.*$', '')
+             | regex_replace('; set allow_data_loss=true to force the delete[.]?$', '')
+             | regex_replace('[.]$', '') }}
         edge_rebuild_spoke_gone: >-
           {{ edge_rebuild_spoke_after is succeeded
              and edge_rebuild_spoke_after.portals.spokes | map(attribute='hub_cluster_uuid') | map('lower')
@@ -108,14 +157,20 @@
         edge_rebuild_deleting_before: >-
           {{ not edge_rebuild_portal.on_edge
              and (edge_rebuild_hub_record.state | default(portal_pair_hub_portal.state | default(''))) == 'DELETING' }}
+        # Qumulo Core 7.10.0.3 refuses making a portal read-only, so below 7.10.3 a read-only portal was proposed
+        # read-only and the edge never wrote through it.
+        edge_rebuild_paired_read_only: >-
+          {{ portal_pair_hub_portal.type | default('') == 'read_only' and portal_pair_unreachable_status == 'DEGRADED' }}
 
-    # The decommission deletes the spoke portal only after the drain, if any, has settled.
+    # The decommission deletes the spoke portal only after the drain, if any, has settled. A pause or a suspension the
+    # decommission saw settle drained the edge whether or not the spoke portal is gone.
     - name: Work out whether the edge's writes reached the hub
       ansible.builtin.set_fact:
         edge_rebuild_spoke_deleted: "{{ edge_rebuild_portal.on_edge and edge_rebuild_spoke_gone | bool }}"
         edge_rebuild_drained: >-
           {{ (portal_pair_drained is not skipped and edge_rebuild_spoke_gone | bool)
-             or (edge_rebuild_deleting_before | bool and edge_rebuild_drained_before | bool) }}
+             or (edge_rebuild_deleting_before | bool and edge_rebuild_drained_before | bool)
+             or portal_pair_pause_drained | bool }}
 
     - name: Record what the failed drain did, before stopping
       ansible.builtin.set_fact:
@@ -134,31 +189,56 @@
         - not edge_rebuild_allow_data_loss | bool
         - edge_rebuild_spoke_deleted | bool or edge_rebuild_deleting_before | bool
 
+    # portal_pair refuses, before any change, to delete a read-write portal on a hub below Qumulo Core 7.10.3, where
+    # the collection does not drain, and names its own variable; the edge's operator sets this role's.
+    - name: Stop, since the collection does not drain on the hub's release, unless losing the edge's undrained writes is allowed
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: the hub {{ edge_rebuild_portal.hub }} runs Qumulo Core
+          {{ portal_pair_hub_version.cluster.version | default('') }}, and the collection drains a portal only on 7.10.3
+          or later (Qumulo Core 7.10.0.3 refuses making a portal read-only), so the writes of the edge cannot be drained
+          into it before the delete. Nothing on the edge has been left or deleted. Upgrade the hub and the edge to 7.10.3
+          or later to drain them; or, to delete the portal without the drain and lose the writes the edge made that the
+          hub has not received, pass -e edge_rebuild_allow_data_loss=true on a run limited to this edge (-l {{ inventory_hostname }}).
+      when:
+        - not edge_rebuild_allow_data_loss | bool
+        - portal_pair_undrainable | bool
+
     - name: Stop, unless losing the edge's undrained writes is allowed
       ansible.builtin.fail:
         msg: >-
           {{ inventory_hostname }}: the drain of the portal to {{ edge_rebuild_portal.hub }} failed:
           {{ edge_rebuild_drain_failure }}.
-          {{ ('The drain finished and the spoke portal is deleted, so the writes of the edge are on the hub, but the
-              record of ' ~ qumulo_cluster_uuid ~ ' on the hub is left, and the predestroy record says so. Run the
-              predestroy phase again to wait for the record to go; or set edge_rebuild_allow_data_loss to force its
-              delete, which now loses nothing.')
+          {{ (("The " ~ {'paused': 'pause', 'suspended': 'suspension'}[portal_pair_hub_portal.type]
+               ~ ' drained the edge' if portal_pair_pause_drained | bool else 'The drain finished')
+              ~ ' and the spoke portal is deleted, so the writes of the edge are on the hub, but the record of '
+              ~ qumulo_cluster_uuid ~ ' on the hub is left, and the predestroy record says so. Run the predestroy phase
+              again ' ~ ('once the hub can reach the edge' if portal_pair_pause_drained | bool else 'to wait for the record to go')
+              ~ '; or pass -e edge_rebuild_allow_data_loss=true on a run limited to this edge (-l ' ~ inventory_hostname
+              ~ ') to force its delete, which now loses nothing.')
              if edge_rebuild_spoke_deleted | bool and edge_rebuild_drained | bool else
              ('The spoke portal is deleted, without a drain since the record on the hub was PENDING or already DELETING,
               but the record of ' ~ qumulo_cluster_uuid ~ ' on the hub is left. Run the predestroy phase again to wait
-              for the record to go; or set edge_rebuild_allow_data_loss to force its delete.')
+              for the record to go; or pass -e edge_rebuild_allow_data_loss=true
+              on a run limited to this edge (-l ' ~ inventory_hostname ~ ') to force its delete.')
              if edge_rebuild_spoke_deleted | bool else
              ('The edge holds no portal to this hub: an earlier run deleted it'
               ~ (', after a drain a predestroy record shows' if edge_rebuild_drained_before | bool else '')
               ~ ', and the record of ' ~ qumulo_cluster_uuid ~ ' on the hub is still DELETING. Run the predestroy phase
-              again to wait for the record to go; or set edge_rebuild_allow_data_loss to force its delete'
+              again to wait for the record to go; or pass -e edge_rebuild_allow_data_loss=true
+              on a run limited to this edge (-l ' ~ inventory_hostname ~ ') to force its delete'
               ~ (', which loses nothing.' if edge_rebuild_drained_before | bool else '.'))
              if edge_rebuild_deleting_before | bool else
              (('The hub has made the portal read-only, so the clients of the edge cannot write through it until a rerun
                finishes the drain or playbooks/baseline.yml sets its type back. ' if portal_pair_drained is changed else '')
-              ~ 'Nothing on the edge has been left or deleted. Fix the cause and run the predestroy phase again; or, to
-              delete the portal without the drain and lose the writes the edge made that the hub has not received, set
-              edge_rebuild_allow_data_loss.')
+              ~ 'Nothing on the edge has been left or deleted. Fix the cause and run the predestroy phase again; or'
+              ~ (' pass -e edge_rebuild_allow_data_loss=true on a run limited to this edge (-l ' ~ inventory_hostname ~ ') to force the delete, which loses
+                 nothing, since the '
+                 ~ ({'paused': 'pause', 'suspended': 'suspension'}[portal_pair_hub_portal.type] ~ ' drained the edge.'
+                    if portal_pair_pause_drained | bool else 'portal is read-only.')
+                 if portal_pair_pause_drained | bool or edge_rebuild_paired_read_only | bool else
+                 ', to delete the portal without the drain and lose the writes the edge made that the hub has not
+                 received, pass -e edge_rebuild_allow_data_loss=true on a run limited to this edge (-l ' ~ inventory_hostname ~ ').'))
              if edge_rebuild_spoke_after is succeeded else
              ('The edge did not answer afterwards, so whether its portal is deleted is not known. Run the predestroy phase
               again once the edge answers.') }}
@@ -175,12 +255,11 @@
     # left here, keyed on this edge's UUID, if the hub is the declared one.
     - name: Force the deletion of the hub portal, if the hub answers
       qumulo.cluster.portal_hub:
+        cluster: "{{ edge_rebuild_portal.hub }}"
         spoke_cluster_uuid: "{{ qumulo_cluster_uuid }}"
         state: absent
         allow_data_loss: true
         wait_timeout: 60
-      module_defaults:
-        group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections[edge_rebuild_portal.hub] }}"
       throttle: 1
       register: edge_rebuild_hub_forced
       ignore_errors: true

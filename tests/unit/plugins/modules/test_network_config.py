@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import copy
+import socket
 from urllib.error import URLError
 
 import pytest
+from ansible_collections.qumulo.cluster.plugins.module_utils import continuity
 from ansible_collections.qumulo.cluster.plugins.modules import network_config
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID, NO_HEADER
 
@@ -360,7 +362,7 @@ def test_check_mode_reports_what_the_cluster_would_refuse(fake_api, run_module):
 
     assert result["failed"] is True
     assert "the cluster refuses this network document" in result["msg"]
-    assert "network_static_not_allowed_error" in result["msg"]
+    assert (result["status"], result["error_class"]) == (400, "network_static_not_allowed_error")
 
 
 def test_check_mode_without_validate_sends_nothing(fake_api, run_module):
@@ -428,6 +430,7 @@ def test_allowed_disruption_reads_back_through_api_host_after(fake_api, run_modu
 
 def test_api_host_after_an_ipv6_address_is_bracketed_in_the_read_back(fake_api, run_module):
     fake = fake_api()
+    fake.serve(STATUS, [], optional=True)  # issue #640: a move to an address no range holds reads it
     fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
     moved = document(static(ip_ranges=["10.20.0.7"]))
     fake.expect("PUT", NETWORK, body=moved, status=202)
@@ -495,6 +498,203 @@ def test_412_reread_that_already_matches_sends_no_second_put(fake_api, run_modul
     assert result["network_config"]["frontend_networks"][0]["name"] == "it-network"
 
 
+def test_412_reread_that_already_matches_still_moves_the_connection_to_api_host_after(fake_api, run_module):
+    """Issue #591: another client wrote the document this task asks for, so the cluster is where the task would leave it,
+    and later tasks connect to api_host_after as after the task's own write."""
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+    moved = document(static(ip_ranges=["10.20.0.7"]))
+    fake.expect("PUT", NETWORK, body=moved, if_match='"1"', status=412, response={"error_class": "http_precondition_failed_error"})
+    fake.expect("GET", NETWORK, response=moved, etag='"2"')
+
+    want = {**STATIC_WANT, "ip_ranges": ["10.20.0.7"]}
+    args = {"frontend_networks": [want], "allow_management_disruption": True, "api_host_after": "10.20.0.7"}
+    result = run_module(network_config, {**CONNECTION, **args})
+
+    assert result["changed"] is False, result.get("msg")
+    assert [e.path for e in writes(fake)] == [NETWORK]
+    assert result["api_host"] == "10.20.0.7"
+
+
+# Issue #618: the module moves to api_host_after and reads its write back there, so a document that drops that address
+# cuts the play off whatever allow_management_disruption says.
+AFTER_DROPPED = (
+    "the new network document would drop {}, the address this task connects to after the write, which would cut this "
+    "play off from the cluster; set api_host_after to an address that document keeps, or leave it unset where the "
+    "document keeps api_host"
+)
+SAME_DROPPED = (
+    "the new network document would drop {0}, the address this task connects to before and after the write, which would "
+    "cut this play off from the cluster; set allow_management_disruption: true and set api_host_after to an address that "
+    "document keeps, or keep {0} in that document"
+)
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["run", "check mode"])
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+def test_a_document_that_drops_api_host_after_is_refused_whatever_the_flag(fake_api, run_module, allow, check_mode):
+    """The document keeps api_host, 10.20.0.5, and drops 10.20.0.6, where the module would read its write back. Review of
+    #618 (W648-7): check mode refuses it too, before the validate PUT."""
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+
+    want = {**STATIC_WANT, "ip_ranges": ["10.20.0.5"]}
+    args = {**CONNECTION, "frontend_networks": [want], "api_host_after": "10.20.0.6", "allow_management_disruption": allow}
+    result = run_module(network_config, args, check_mode=check_mode)
+
+    assert result.get("failed"), result
+    assert result["msg"] == AFTER_DROPPED.format("10.20.0.6")
+    assert writes(fake) == []
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+def test_a_document_that_drops_api_host_after_that_is_api_host_s_own_address_is_refused_once(fake_api, run_module, allow):
+    """api_host_after is api_host's own address, which the document drops: one refusal gives the remedy that works, since
+    dropping api_host needs the flag and the move needs an address the document keeps. Review of #618 (H648-3): with the
+    flag on, it asks only for the address."""
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+
+    want = {**STATIC_WANT, "ip_ranges": ["10.20.0.7"]}
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [want], "api_host_after": "10.20.0.5", "allow_management_disruption": allow})
+
+    assert result.get("failed"), result
+    expected = SAME_DROPPED.replace("set allow_management_disruption: true and set", "set") if allow else SAME_DROPPED
+    assert result["msg"] == expected.format("10.20.0.5")
+    assert writes(fake) == []
+
+
+@pytest.mark.parametrize(
+    ("ip_ranges", "options", "moved_to"),
+    [
+        pytest.param(["10.20.0.5"], {"api_host_after": "10.20.0.50"}, "10.20.0.50", id="api_host_after an address the document keeps"),
+        pytest.param(["10.20.0.5"], {}, None, id="api_host_after unset where the document keeps api_host"),
+        pytest.param(
+            ["10.20.0.7"], {"api_host_after": "10.20.0.7", "allow_management_disruption": True}, "10.20.0.7", id="the same address: the flag and a kept one"
+        ),
+        pytest.param(["10.20.0.5", "10.20.0.7"], {"api_host_after": "10.20.0.5"}, "10.20.0.5", id="the same address kept in the document"),
+        pytest.param(["10.20.0.5"], {"api_host_after": "203.0.113.9"}, "203.0.113.9", id="an address no range holds, behind NAT"),
+    ],
+)
+def test_the_remedies_of_a_dropped_api_host_after_let_the_write_through(fake_api, run_module, ip_ranges, options, moved_to):
+    """Each remedy the two refusals above give, followed, writes and reads back where the module moved; an address no
+    range holds stays unjudged."""
+    fake = fake_api()
+    fake.serve(STATUS, [], optional=True)  # issue #640: a move to an address no range holds reads it
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+    written = document(static(ip_ranges=ip_ranges))
+    fake.expect("PUT", NETWORK, body=written, status=202)
+    fake.expect("GET", NETWORK, response=written, etag='"2"')
+
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [{**STATIC_WANT, "ip_ranges": ip_ranges}], **options})
+
+    assert result["changed"] is True, result.get("msg")
+    assert result.get("api_host") == moved_to
+    assert fake.log[-1].netloc == f"{moved_to or CONNECTION['api_host']}:8000"
+
+
+def test_after_the_move_a_name_that_does_not_resolve_is_named_in_the_error(fake_api, run_module, monkeypatch):
+    """Issue #618: the read-back goes to api_host_after, so a failure to resolve names that address and that option. The
+    name resolves on the controller when the module checks the document, and no longer when the client reads back."""
+    resolving(monkeypatch, "10.20.0.7")
+    fake = fake_api()
+    fake.serve(STATUS, [], optional=True)
+    fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
+    fake.expect("PUT", NETWORK, body=document(host(name="it-network")), status=202)
+    fake.expect("GET", NETWORK, raises=URLError(socket.gaierror(socket.EAI_NONAME, "Name or service not known")))
+
+    args = {"frontend_networks": [{"id": 1, "name": "it-network", "type": "HOST"}], "api_host_after": "moved.example.com"}
+    result = run_module(network_config, {**CONNECTION, **args})
+
+    assert result.get("failed"), result
+    assert "https://moved.example.com:8000: cannot resolve moved.example.com (" in result["msg"]
+    assert "; check api_host_after;" in result["msg"]
+
+
+def resolving(monkeypatch, *addresses):
+    """Stub the controller's resolver: every name resolves to addresses, IPv4 here."""
+    answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (text, 0)) for text in addresses]
+    monkeypatch.setattr(continuity.socket, "getaddrinfo", lambda host, port, **kw: answers)
+
+
+NAMED = {**CONNECTION, "api_host": "cluster.example.com"}
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+def test_a_document_that_drops_a_named_api_host_s_address_is_refused_without_api_host_after(fake_api, run_module, monkeypatch, allow):
+    """Issue #639: api_host is a name for 10.20.0.5, which the document drops, and the task stays on the name."""
+    resolving(monkeypatch, "10.20.0.5")
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+
+    want = {**STATIC_WANT, "ip_ranges": ["10.20.0.7"]}
+    result = run_module(network_config, {**NAMED, "frontend_networks": [want], "allow_management_disruption": allow})
+
+    assert result.get("failed"), result
+    assert result["msg"] == (
+        "the new network document would drop cluster.example.com (10.20.0.5), the address this task connects to, which would "
+        "cut this play off from the cluster; set api_host_after to an address that document keeps, or keep "
+        "cluster.example.com (10.20.0.5) in that document"
+    )
+    assert writes(fake) == []
+
+
+def test_a_document_that_drops_one_of_a_named_api_host_s_addresses_says_the_task_may_stall_there(fake_api, run_module, monkeypatch):
+    """Review of #639 (W648-2): api_host is a name for 10.20.0.5, which the document drops, and 10.20.0.50, which it
+    keeps. The client tries each address in turn, so the task may get through after a wait on the dropped one; it is
+    refused all the same, and the refusal names the address kept."""
+    resolving(monkeypatch, "10.20.0.5", "10.20.0.50")
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+
+    want = {**STATIC_WANT, "ip_ranges": ["10.20.0.7"]}
+    result = run_module(network_config, {**NAMED, "frontend_networks": [want]})
+
+    assert result.get("failed"), result
+    assert result["msg"] == (
+        "the new network document would drop cluster.example.com (10.20.0.5) and keep 10.20.0.50; this task, which stays on "
+        "cluster.example.com, may try 10.20.0.5 first on every request after the write and wait out request_timeout there, "
+        "or reach whatever answers on it; set api_host_after to 10.20.0.50, or keep cluster.example.com (10.20.0.5) in that "
+        "document"
+    )
+    assert writes(fake) == []
+
+
+def test_a_document_that_drops_a_named_api_host_s_address_beside_one_behind_nat_says_the_task_is_cut_off(fake_api, run_module, monkeypatch):
+    """Second look (R2-2): the name's other address, 203.0.113.9, is held by no range of the document, so the document
+    does not keep it, and the refusal neither names it as kept nor offers it."""
+    resolving(monkeypatch, "10.20.0.5", "203.0.113.9")
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+
+    want = {**STATIC_WANT, "ip_ranges": ["10.20.0.7"]}
+    result = run_module(network_config, {**NAMED, "frontend_networks": [want]})
+
+    assert result.get("failed"), result
+    assert result["msg"] == (
+        "the new network document would drop cluster.example.com (10.20.0.5), the address this task connects to, which would "
+        "cut this play off from the cluster; set api_host_after to an address that document keeps, or keep "
+        "cluster.example.com (10.20.0.5) in that document"
+    )
+    assert writes(fake) == []
+
+
+def test_a_named_api_host_moved_to_an_address_the_document_keeps_needs_no_flag(fake_api, run_module, monkeypatch):
+    """The refusal's remedy, followed: the task reads its write back on api_host_after, which the document keeps."""
+    resolving(monkeypatch, "10.20.0.5")
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+    written = document(static(ip_ranges=["10.20.0.7"]))
+    fake.expect("PUT", NETWORK, body=written, status=202)
+    fake.expect("GET", NETWORK, response=written, etag='"2"')
+
+    want = {**STATIC_WANT, "ip_ranges": ["10.20.0.7"]}
+    result = run_module(network_config, {**NAMED, "frontend_networks": [want], "api_host_after": "10.20.0.7"})
+
+    assert result["changed"] is True, result.get("msg")
+    assert result["api_host"] == "10.20.0.7"
+
+
 def test_412_reread_that_still_differs_puts_against_the_new_etag(fake_api, run_module):
     fake = fake_api()
     fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
@@ -522,6 +722,59 @@ def test_412_reread_settles_against_the_parts_it_did_not_own_as_last_read(fake_a
 
     assert not result.get("failed"), result.get("msg")
     assert result["changed"] is True
+
+
+def test_the_diff_after_a_412_retry_that_writes_shows_the_parts_it_did_not_own_as_last_read(fake_api, run_module):
+    """The floating addresses Terraform moved between the reads are in the re-read the PUT was built on, so the diff does not show them as the task's."""
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host(floating=["10.20.0.50"])), etag='"1"')
+    fake.expect("PUT", NETWORK, if_match='"1"', status=412, response={"error_class": "http_precondition_failed_error"})
+    fake.expect("GET", NETWORK, response=document(host(floating=["10.20.0.60"])), etag='"2"')
+    renamed = document(host(name="edge", floating=["10.20.0.60"]))
+    fake.expect("PUT", NETWORK, body=renamed, if_match='"2"', status=202)
+    fake.expect("GET", NETWORK, response=renamed, etag='"3"')
+
+    result = run_module(
+        network_config, {**CONNECTION, "managed_by": "terraform_provider", "frontend_networks": [{"id": 1, "name": "edge", "type": "HOST"}]}, diff=True
+    )
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    before, after = result["diff"]["before"]["frontend_networks"], result["diff"]["after"]["frontend_networks"]
+    assert [(n["name"], n["floating_ip_ranges"]) for n in before] == [("Default", ["10.20.0.60"])]
+    assert [(n["name"], n["floating_ip_ranges"]) for n in after] == [("edge", ["10.20.0.60"])]
+
+
+def test_the_diff_after_a_412_retry_whose_put_is_lost_shows_the_read_it_was_built_on(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host(floating=["10.20.0.50"])), etag='"1"')
+    fake.expect("PUT", NETWORK, if_match='"1"', status=412, response={"error_class": "http_precondition_failed_error"})
+    fake.expect("GET", NETWORK, response=document(host(floating=["10.20.0.60"])), etag='"2"')
+    fake.expect("PUT", NETWORK, if_match='"2"', raises=URLError(ConnectionResetError(104, "Connection reset by peer")))
+    fake.expect("GET", NETWORK, response=document(host(name="edge", floating=["10.20.0.60"])), etag='"3"')
+
+    result = run_module(
+        network_config, {**CONNECTION, "managed_by": "terraform_provider", "frontend_networks": [{"id": 1, "name": "edge", "type": "HOST"}]}, diff=True
+    )
+
+    assert not result.get("failed"), result.get("msg")
+    assert "write reconciled after a lost connection" in result["notes"]
+    before = result["diff"]["before"]["frontend_networks"]
+    assert [(n["name"], n["floating_ip_ranges"]) for n in before] == [("Default", ["10.20.0.60"])]
+
+
+def test_the_diff_after_a_412_whose_re_read_already_holds_the_document_shows_no_change(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
+    fake.expect("PUT", NETWORK, body=document(host(name="it-network")), if_match='"1"', status=412, response={"error_class": "http_precondition_failed_error"})
+    fake.expect("GET", NETWORK, response=document(host(name="it-network")), etag='"2"')
+
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [{"id": 1, "name": "it-network", "type": "HOST"}]}, diff=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["diff"]["before"] == result["diff"]["after"]
+    assert result["diff"]["before"]["frontend_networks"][0]["name"] == "it-network"
 
 
 @pytest.mark.parametrize("bad", ["10.20.0.300", "10.20.0.9-10.20.0.5", "not-an-address"])
@@ -1093,3 +1346,263 @@ def test_a_rebinding_write_a_412_reread_finds_already_made_sends_nothing_and_war
 
     assert result["changed"] is False, result.get("msg")
     assert not any("static routes" in w for w in result["warnings"])
+
+
+DENIED = {"error_class": "permission_denied_error", "description": "denied"}
+
+
+def test_a_lost_put_whose_read_back_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
+    fake.expect("PUT", NETWORK, raises=URLError(ConnectionResetError(104, "Connection reset by peer")))
+    fake.expect("GET", NETWORK, status=403, response=DENIED)
+
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [{"id": 1, "name": "it-network", "type": "HOST"}]})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading back failed: GET" in result["msg"]
+
+
+def test_a_lost_put_the_read_back_does_not_confirm_fails_as_maybe_applied(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
+    fake.expect("PUT", NETWORK, raises=URLError(ConnectionResetError(104, "Connection reset by peer")))
+    fake.expect("GET", NETWORK, response=document(host()), etag='"2"')
+
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [{"id": 1, "name": "it-network", "type": "HOST"}]})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back did not confirm it" in result["msg"]
+    assert result["expected"]["frontend_networks"][0]["name"] == "it-network"
+
+
+def test_an_answered_put_whose_read_back_is_refused_fails_as_a_change_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
+    fake.expect("PUT", NETWORK, body=document(host(name="it-network")), status=202)
+    fake.expect("GET", NETWORK, status=403, response=DENIED)
+
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [{"id": 1, "name": "it-network", "type": "HOST"}]})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "maybe_applied" not in result
+    assert "this task had already written the network document" in result["msg"]
+
+
+@pytest.mark.parametrize("put", [{"status": 202}, {"raises": URLError(ConnectionResetError(104, "Connection reset by peer"))}], ids=["answered", "lost"])
+def test_a_rebinding_put_whose_read_back_is_refused_still_warns_of_the_static_routes(fake_api, run_module, put):
+    """The PUT may have gone out, so the routes may be gone, though the read-back failed."""
+    fake = fake_api(*TWO_TENANTS, tenant(3, "finance"))
+    fake.expect("GET", NETWORK, response=two_networks(), etag='"1"')
+    fake.expect("PUT", NETWORK, **put)
+    fake.expect("GET", NETWORK, status=403, response=DENIED)
+
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [DEFAULT_NET, {**ENG_NET, "tenant": "finance"}]})
+
+    assert (result["failed"], result["changed"], result["status"]) == (True, True, 403)
+    assert any("removes the static routes of every node" in w for w in result["warnings"])
+
+
+# Issue #640: an api_host_after that only the network status places, here a host address of HOST network 1, is cut off by
+# a document that removes that network, as one the document drops is. Run alone, the module reads the status for it,
+# once, and only where the write moves the task to an address no range holds; the role gives it step 2's.
+HOSTED_STATUS = [
+    {
+        "node_id": 1,
+        "devices": [
+            {
+                "name": "eth0",
+                "network_details": {
+                    "use_for": "FRONTEND_AND_BACKEND",
+                    "host_routable_ip_addresses": ["10.20.0.5", "10.20.0.9"],
+                    "qumulo_ip_addresses": [{"network_id": 1, "assigned_by": "HOST", "address": "", "floating_addresses": []}],
+                },
+            }
+        ],
+    }
+]
+OTHER_HOST = {"id": 2, "name": "other", "type": "HOST"}
+REMOVED = (
+    "the new network document would remove network 1 (Default), on which the network status shows 10.20.0.9, the address "
+    "this task connects to after the write, which would cut this play off from the cluster; keep network 1 (Default) in "
+    "that document"
+)
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["run", "check mode"])
+@pytest.mark.parametrize(
+    ("given", "reads"),
+    [pytest.param({}, 1, id="run alone, reading the status"), pytest.param({"network_status": HOSTED_STATUS}, 0, id="given step 2's status")],
+)
+def test_a_document_that_removes_the_network_the_status_places_api_host_after_on_is_refused(fake_api, run_module, given, reads, check_mode):
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
+    fake.serve(STATUS, HOSTED_STATUS, optional=True)
+
+    args = {**CONNECTION, "frontend_networks": [OTHER_HOST], "api_host_after": "10.20.0.9", "allow_management_disruption": True, **given}
+    result = run_module(network_config, args, check_mode=check_mode)
+
+    assert result.get("failed"), result
+    assert result["msg"] == REMOVED
+    assert writes(fake) == []
+    assert [e.path for e in fake.log].count(STATUS) == reads
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param({"api_host_after": "10.20.0.5"}, id="api_host_after api_host's own text"),
+        pytest.param({"network_status_unavailable": "HTTP 500 on host-managed networking", "api_host_after": "10.20.0.9"}, id="step 2's status unavailable"),
+        pytest.param({}, id="api_host_after unset"),
+    ],
+)
+def test_a_write_that_does_not_move_the_task_or_has_step_2_s_answer_reads_no_status(fake_api, run_module, args):
+    """One tenant, so the continuity rule reads none either; the document keeps network 1."""
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
+    written = document(host(name="renamed"))
+    fake.expect("PUT", NETWORK, body=written, status=202)
+    fake.expect("GET", NETWORK, response=written, etag='"2"')
+
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [{"id": 1, "name": "renamed", "type": "HOST"}], **args})
+
+    assert result["changed"] is True, result.get("msg")
+    assert STATUS not in [e.path for e in fake.log]
+
+
+# Review round 1 of PR 701 (hunt F7): DHCP network 2, on which the status shows 10.20.0.9, beside STATIC network 1.
+DHCP_LAB = {"id": 2, "name": "lab", "tenant_id": 1, "addresses": {"type": "DHCP", "dhcp_addresses": {"floating_ip_ranges": [], "netmask": None}}}
+LAB_STATUS = [
+    {
+        "node_id": 1,
+        "devices": [
+            {
+                "name": "eth0",
+                "network_details": {
+                    "use_for": "FRONTEND_AND_BACKEND",
+                    "host_routable_ip_addresses": [],
+                    "qumulo_ip_addresses": [
+                        {"network_id": 0, "assigned_by": "STATIC", "address": "10.20.0.5", "floating_addresses": ["10.20.0.50"]},
+                        {"network_id": 1, "assigned_by": "DHCP", "address": "10.20.0.9", "floating_addresses": []},
+                    ],
+                },
+            }
+        ],
+    }
+]
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["flag off", "flag on"])
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param(document(static(), DHCP_LAB), "10.20.0.9", id="a DHCP address the document moves into network 1's ranges"),
+        pytest.param(document(static()), "10.20.0.7", id="an address the document adds to network 1's ranges"),
+    ],
+)
+def test_a_move_to_an_address_the_document_s_ranges_keep_reads_no_status_and_passes(fake_api, run_module, before, after, allow):
+    """The new ranges carry api_host_after whatever the status shows, so no status answer could change the verdict, and
+    none is read: a removed DHCP network that the status places it on does not count."""
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=before, etag='"1"')
+    fake.serve(STATUS, LAB_STATUS, optional=True)
+
+    want = [{**STATIC_WANT, "ip_ranges": ["10.20.0.5", "10.20.0.6", after]}]
+    args = {**CONNECTION, "frontend_networks": want, "api_host_after": after, "allow_management_disruption": allow, "validate": False}
+    result = run_module(network_config, args, check_mode=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert STATUS not in [e.path for e in fake.log]
+
+
+# Review round 1 of PR 701 (walk F8): two HOST networks, and the status shows 10.20.0.5 and 10.20.0.9 as host addresses
+# without telling which network carries them. The document removes network 2.
+TWO_HOSTS = document(host(), host(2, "other"))
+UNTOLD = "but cannot tell which of HOST networks 1 (Default) and 2 (other) carries it"
+
+
+@pytest.mark.parametrize(
+    ("given", "warned"), [pytest.param({}, True, id="run alone"), pytest.param({"network_status": HOSTED_STATUS}, False, id="given step 2's status")]
+)
+def test_the_cannot_tell_warning_is_left_to_step_2_where_its_status_is_given(fake_api, run_module, given, warned):
+    """In the role, step 2 gives the warning; the check task and step 3, which take its status, do not repeat it."""
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=TWO_HOSTS, etag='"1"')
+    fake.serve(STATUS, HOSTED_STATUS, optional=True)
+
+    args = {**CONNECTION, "frontend_networks": [{"id": 1, "name": "Default", "type": "HOST"}], "api_host_after": "10.20.0.9", "validate": False}
+    result = run_module(network_config, {**args, "allow_management_disruption": True, **given}, check_mode=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert any(UNTOLD in warning for warning in result.get("warnings", [])) is warned
+
+
+@pytest.mark.parametrize(
+    ("status", "where"),
+    [
+        pytest.param([{"devices": "eth0"}], "network_status[0].devices", id="devices not a list"),
+        pytest.param(
+            [{"devices": [{"name": "eth0", "network_details": ["FRONTEND"]}]}], "network_status[0].devices[0].network_details", id="details not a dict"
+        ),
+        pytest.param(
+            [{"devices": [{"name": "eth0", "network_details": {"use_for": "FRONTEND", "qumulo_ip_addresses": ["10.20.0.9"]}}]}],
+            "network_status[0].devices[0].network_details.qumulo_ip_addresses[0]",
+            id="an address entry not a dict",
+        ),
+    ],
+)
+def test_a_malformed_network_status_fails_with_a_message(fake_api, run_module, status, where):
+    """Review round 1 of PR 701 (walk F9): a value that is not network_info's status subset fails cleanly, not with a
+    traceback from the address checks."""
+    fake = fake_api()
+    fake.serve(NETWORK, TWO_HOSTS, optional=True)
+
+    args = {**CONNECTION, "frontend_networks": [{"id": 1, "name": "Default", "type": "HOST"}], "api_host_after": "10.20.0.9", "validate": False}
+    result = run_module(network_config, {**args, "allow_management_disruption": True, "network_status": status}, check_mode=True)
+
+    assert result.get("failed"), result
+    assert result["msg"].startswith(f"{where} is not as network_info's status subset returns it"), result["msg"]
+
+
+def test_network_status_and_network_status_unavailable_are_given_one_at_a_time(fake_api, run_module):
+    fake_api()
+
+    result = run_module(network_config, {**CONNECTION, "network_status": HOSTED_STATUS, "network_status_unavailable": "HTTP 500"})
+
+    assert result.get("failed"), result
+    assert "mutually exclusive" in result["msg"]
+
+
+def test_an_api_host_after_that_resolves_to_no_address_is_refused_before_the_write(fake_api, run_module, monkeypatch):
+    """Issue #640: without the refusal the module would write, move, and fail at its read-back with the change made."""
+    resolving(monkeypatch)
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(host()), etag='"1"')
+
+    args = {"frontend_networks": [{"id": 1, "name": "renamed", "type": "HOST"}], "api_host_after": "nowhere.example.com"}
+    result = run_module(network_config, {**CONNECTION, **args})
+
+    assert result.get("failed"), result
+    assert result["msg"] == (
+        "api_host_after nowhere.example.com resolves to no address on the controller, so this task could not reach the "
+        "cluster once it has written the new document; set api_host_after to a name that resolves or to an IP address, or "
+        "leave it unset where the document keeps api_host"
+    )
+    assert writes(fake) == []
+
+
+def test_a_dropped_api_host_with_api_host_after_set_asks_only_for_the_flag(fake_api, run_module):
+    """Issue #640: api_host_after is an address the document keeps, so only allow_management_disruption is missing."""
+    fake = fake_api()
+    fake.expect("GET", NETWORK, response=document(static()), etag='"1"')
+
+    want = {**STATIC_WANT, "ip_ranges": ["10.20.0.6-7"]}
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [want], "api_host_after": "10.20.0.50"})
+
+    assert result.get("failed"), result
+    assert result["msg"] == (
+        "the new network document would drop 10.20.0.5, the address this task connects to; with api_host_after set, that "
+        "needs only allow_management_disruption: true; set it, or keep 10.20.0.5 in that document"
+    )

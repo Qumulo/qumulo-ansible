@@ -33,8 +33,8 @@ options:
     default: joined
   domain_netbios:
     description:
-      - The domain's NetBIOS name. Unset lets the cluster derive it from the first label of O(domain).
-      - Set only by a join. A different value on a joined cluster fails the task.
+      - The domain's NetBIOS name. Unset or empty lets the cluster derive it from the first label of O(domain).
+      - Set only by a join. A different value on a joined cluster fails the task, but an empty one matches any name.
     type: str
   ou:
     description:
@@ -97,12 +97,69 @@ notes:
   - A join needs the cluster to resolve the domain's names (M(qumulo.cluster.dns_settings)) and its time to be within
     Kerberos's tolerance of the domain's (M(qumulo.cluster.time_settings)).
   - The cluster's name (M(qumulo.cluster.cluster_settings)) is the name of its computer account.
+  - The join, the change of settings and the leave are each sent once and never resent. With O(wait=true), when the
+    connection was lost after the request was sent, or a gateway answered it with HTTP 502 or 504, the module reads the
+    AD monitor until the operation ends, and then the membership. A failed read of either, or a wait that runs out,
+    fails the task with C(changed) and RV(maybe_applied) true. The message starts with the lost request's and goes on
+    C(reading back failed:) with that read's error and C(; run the task again once the cluster answers), or with
+    C(<operation> is still <state> after <n>s). With O(wait=false), a lost answer fails at once with RV(maybe_applied)
+    true. With O(wait=true), RV(ad_domain) is the membership read after the wait, so it shows whether the leave or the
+    change took effect.
+  - With O(wait=true), after a lost answer, once the monitor shows no operation in progress, the module compares the
+    monitor's C(last_action_time), C(status) and C(domain) with their values in the monitor read before the request.
+    When none changed, it reads the monitor once more after a poll interval, for a request still on its way. When none
+    changed then either, the monitor still shows the operation it showed before the request, so the request may not have
+    reached the cluster. The task fails with C(changed) and RV(maybe_applied) true, and a message that starts with the
+    lost request's and goes on C(the AD monitor shows no sign of joining <domain>), C(of changing the settings of
+    <domain>) or C(of leaving <domain>), then C(, only the operation it showed before the request; run the task again).
+  - >-
+    With O(wait=true), when the monitor shows an operation that ended after the request and a join's monitor status is
+    not V(JOIN_SUCCEEDED), or a change's monitor shows an error, the task fails with C(changed) true and a message
+    that has C(joining <domain> failed:) or C(changing the settings of <domain> failed:) and the monitor's error. After
+    a lost answer the message starts with the lost request's and the result has RV(maybe_applied) true, since nothing
+    ties the operation that ended to the request. After an answered request the message has no such start, and the
+    result has C(changed) true alone.
+  - >-
+    When the cluster ended the operation because the node running it was lost before it finished, the error of a join
+    or a change is C(qfsd_error: the node running it was lost before it finished; run the task again), for an answered
+    request as for a lost one. A leave that ended that way succeeded, since the cluster has left the domain, and warns
+    C(left <domain>, but the node running the leave was lost before it finished (qfsd_error): its computer account may
+    remain in Active Directory).
+  - With O(wait=true), after a lost answer, when the operation ran and did not fail, the module compares the membership
+    it reads after the wait with what the task declared. A leave is confirmed when the read no longer shows the cluster
+    joined to O(domain), so a read joined to another domain is confirmed. A change is confirmed when the read shows each
+    setting the task sent. A join is confirmed when the read shows RV(ad_domain.status) V(JOINED_TO_DOMAIN), RV(ad_domain.domain)
+    and each option the task sets, except an empty O(ou) or O(domain_netbios), which the cluster chooses, and the domain
+    controllers that cannot be read back (G-AD-DCS). An empty O(base_dn) is compared as the default the cluster stores.
+    When the read does not show it, the task fails with the lost request's message, then C(reading back did not confirm
+    it), with C(changed) and RV(maybe_applied) true, and RV(expected) and RV(observed) hold the settings that differ.
+    A leave's warning that the computer account could not be deleted comes only after this check. After an answered
+    request nothing is compared and the task succeeds when the wait ends without a failure.
+  - A leave warns C(left <domain>, but its computer account could not be deleted:) with the monitor's error only when
+    the monitor's C(last_action_time) differs from its value in the read before the leave, whether the answer was lost or
+    not.
+  - A new C(last_action_time) shows that some operation ended after the read before the request, not that it is this
+    task's. It can come from another client's join, change or leave, from a cancel, or from a dismissal of the AD error.
+    After a lost answer, such a request is taken for this task's operation only when the read after it also shows what
+    the task declared; else the task fails with C(reading back did not confirm it). A cancel of this task's own
+    operation still reads as its success when the read shows the change. A request still on its way when the monitor is
+    last read may yet run after the task fails, which is why the failure carries RV(maybe_applied). A rerun waits for an
+    operation still running, reads the membership and sends only what the cluster still lacks.
+  - When the cluster answered the request, a failed read of the monitor during the wait, or of the membership after it,
+    fails the task with C(changed) true, and a message that ends with what the task had already done, C(this task had
+    already asked the cluster to join <domain>), C(to change the settings of <domain>) or C(to leave <domain>). A wait
+    that runs out after an answered request fails with C(changed) true alone. The wait for an operation that was
+    already running before the task changes nothing, so a failure of it fails with C(changed) false.
+  - When the cluster answered a failed read with an error, the result also has RV(status) and RV(error_class); when it
+    did not answer before the retry deadline, it has RV(cluster_unanswered) true; when it answered as a cluster that is not
+    ready, it has RV(cluster_not_ready) true.
   - "Registers: G-AD-JOIN, G-AD-DCS."
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # The cluster's name becomes its computer account, which cannot be renamed while joined. A join under a name whose
 # computer account already exists takes that account over and resets its password, which breaks another cluster
 # that still uses it. Name the cluster, and give it the domain's DNS and a time source the domain agrees with, first.
@@ -122,6 +179,8 @@ EXAMPLES = r"""
         source: API_TIME_SOURCE_NTP
         ntp_servers: [ntp1.corp.example.com, ntp2.corp.example.com]
 
+# Make join_user a domain account delegated only the rights docs/how-to/active-directory.md lists for the OU, never a
+# domain admin.
 - name: Join the edge to the domain under its own name
   qumulo.cluster.ad_domain:
     domain: corp.example.com
@@ -256,9 +315,59 @@ notes:
   type: list
   elements: str
   sample: ["the cluster is joined to other.example.com, not corp.example.com; left as it is"]
+status:
+  description:
+    - The HTTP status of a request the cluster answered with an error, such as a refused read of the AD monitor.
+    - After a join, a change of settings or a leave, it is the status of the read that failed after it, and the task fails
+      with C(changed) true.
+    - The collection-wide return keys are listed in C(docs/reference/README.md).
+  returned: on a failure the cluster answered with an HTTP error
+  type: int
+  sample: 403
+error_class:
+  description: The error class the cluster named for that request, or V(unknown).
+  returned: on a failure the cluster answered with an HTTP error
+  type: str
+  sample: permission_denied_error
+cluster_unanswered:
+  description: V(true) when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused.
+  returned: on a failure because the cluster did not answer
+  type: bool
+  sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
+expected:
+  description:
+    - The settings the read after a lost join, change or leave had to show, for the ones that differ, as RV(ad_domain)
+      holds them. A leave expects RV(ad_domain.status) V(NOT_IN_DOMAIN).
+  returned: when the read after a lost request did not show what the task declared, beside RV(maybe_applied)
+  type: dict
+  sample: {status: NOT_IN_DOMAIN}
+observed:
+  description:
+    - The values the cluster returned instead, for the same settings.
+  returned: when the read after a lost request did not show what the task declared, beside RV(maybe_applied)
+  type: dict
+  sample: {status: JOINED_TO_DOMAIN}
 maybe_applied:
-  description: V(true) when the join, change or leave request was sent and the connection was lost before the cluster answered.
-  returned: on a failure after such a request, only with O(wait=false)
+  description:
+    - V(true) when the join, change or leave request was sent and the connection was lost before the cluster answered, or a
+      gateway answered it with HTTP 502 or 504, so the module cannot tell whether it took effect. The module fails with
+      C(changed) true, and never sends the request again.
+    - With O(wait=false), the task fails at once. With O(wait=true), it fails when the read of the AD monitor during the
+      wait, or of the membership after it, fails, when the wait runs out, when the monitor shows no operation that ended
+      after the request, when a join or a change fails on the monitor, and when the membership read after the wait does
+      not show what the task declared.
+  returned: >-
+    on a failure after such a request, at once with O(wait=false); with O(wait=true), when a read of the AD monitor or of
+    the membership fails, the wait runs out, the monitor shows no operation that ended after the request, the monitor
+    shows the join or the change failed, or the membership read after the wait does not show what the task declared
   type: bool
   sample: true
 """

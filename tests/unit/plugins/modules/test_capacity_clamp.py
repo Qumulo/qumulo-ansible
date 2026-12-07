@@ -435,6 +435,7 @@ def test_lost_connection_whose_read_back_fails_reports_maybe_applied(fake_api, r
 
     assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
     assert "reading back failed" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "http_forbidden")
     assert len(writes(fake)) == 1
 
 

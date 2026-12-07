@@ -7,7 +7,13 @@ from __future__ import annotations
 from ansible_collections.qumulo.cluster.plugins.module_utils import files
 from ansible_collections.qumulo.cluster.plugins.modules import filesystem_info
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
-from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures_local_data import attributes, attributes_path, error
+from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures_local_data import (
+    RESTORED_ARCHIVAL,
+    attributes,
+    attributes_7_11_0,
+    attributes_path,
+    error,
+)
 
 CONNECTION = {"api_host": "qumulo.example.com", "api_password": "secret", "expected_cluster_uuid": CLUSTER_ID}
 FILE_SYSTEM = {"block_size_bytes": 4096, "total_size_bytes": "1000", "free_size_bytes": "600", "snapshot_size_bytes": "0", "portal_cache_size_bytes": "0"}
@@ -112,3 +118,19 @@ def test_check_mode_sends_the_same_reads_and_returns_the_same_result(fake_api, r
     assert checked == run
     assert checked["changed"] is False
     assert [(e.method, e.path) for e in second.log] == [(e.method, e.path) for e in first.log]
+
+
+def test_the_root_and_a_restored_file_in_the_7_11_0_shape_report_only_their_named_fields(fake_api, run_module):
+    """7.11.0 adds file_revision and archival, whose status gains RESTORED; root and found_files keep their keys."""
+    fake = fake_api()
+    fake.expect("GET", attributes_path("/"), response=attributes_7_11_0("/", mode="0777"), etag='"r"')
+    restored = attributes_7_11_0("/data/report.pdf", file_id="1004", kind="FS_FILE_TYPE_FILE", archival=RESTORED_ARCHIVAL)
+    fake.expect("GET", attributes_path("/data/report.pdf"), response=restored)
+
+    result = run_module(filesystem_info, {**CONNECTION, "gather_subset": ["root"], "find_files": ["/data/report.pdf"]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["filesystem"] == {
+        "root": {"path": "/", "mode": "0777", "owner": "local:admin", "group": "local:Users"},
+        "found_files": {"/data/report.pdf": {"found": True, "path": "/data/report.pdf", "id": "1004", "type": "FS_FILE_TYPE_FILE"}},
+    }

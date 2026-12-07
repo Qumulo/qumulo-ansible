@@ -1,0 +1,38 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The check of every play host's qumulo_portal and qumulo_replication_relationships against cluster_baseline's options
+# for them, which the role's argument spec leaves open: its check would refuse per host, and the refused host would
+# leave the play while the others took their first hop. One host checks every host, and its refusal fails them all.
+# The role reads a portal's hub and a relationship's target and paths only where they are set, so required is left out
+# of the options and of the two levels of suboptions under them, as deep as the baseline's go. The role's main.yml runs
+# this file before any write, and playbooks/upgrade.yml before its first read, each right after its state check.
+
+- name: Refuse a key or value of any play host's portal or relationships that cluster_baseline refuses
+  ansible.builtin.validate_argument_spec:
+    # validate_argument_spec fills an option the item lacks from this host's own variables, so the spec holds only the item's.
+    argument_spec: "{{ cluster_upgrade_keyed_options | dict2items | selectattr('key', 'in', hostvars[item]) | items2dict }}"
+    provided_arguments: >-
+      {{ dict(cluster_upgrade_keyed_options | select('in', hostvars[item])
+              | zip(cluster_upgrade_keyed_options | select('in', hostvars[item]) | map('extract', hostvars[item]))) }}
+  loop: "{{ ansible_play_hosts }}"
+  run_once: true
+  vars:
+    cluster_upgrade_keyed_options: >-
+      {%- set baseline = (lookup('ansible.builtin.file', role_path ~ '/../cluster_baseline/meta/argument_specs.yml') | from_yaml)
+                         .argument_specs.main.options -%}
+      {%- set found = namespace(options={}) -%}
+      {%- for name in ['qumulo_portal', 'qumulo_replication_relationships'] -%}
+        {%- set subs = namespace(options={}) -%}
+        {%- for sub, option in (baseline[name].options | default({})).items() -%}
+          {%- set leaves = namespace(options={}) -%}
+          {%- for leaf, leaf_option in (option.options | default({})).items() -%}
+            {%- set leaves.options = leaves.options | combine({leaf: leaf_option | dict2items | rejectattr('key', 'equalto', 'required') | items2dict}) -%}
+          {%- endfor -%}
+          {%- set kept = option | dict2items | rejectattr('key', 'equalto', 'required') | items2dict -%}
+          {%- set subs.options = subs.options | combine({sub: kept | combine({'options': leaves.options}) if option.options is defined else kept}) -%}
+        {%- endfor -%}
+        {%- set kept = baseline[name] | dict2items | rejectattr('key', 'equalto', 'required') | items2dict -%}
+        {%- set found.options = found.options | combine({name: kept | combine({'options': subs.options})}) -%}
+      {%- endfor -%}
+      {{ found.options }}

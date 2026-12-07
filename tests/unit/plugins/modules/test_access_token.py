@@ -307,6 +307,26 @@ def test_an_expiration_time_outside_the_form_fails_before_any_request(fake_api, 
     assert [e for e in fake.log if not e.background] == []
 
 
+def test_a_bearer_the_file_cannot_take_whose_token_cannot_be_deleted_fails_with_the_delete_s_status(fake_api, run_module, monkeypatch, secrets):
+    from ansible_collections.qumulo.cluster.plugins.module_utils import access_tokens
+
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(access_tokens, "write_secret_file", full)
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing(token(OLD)))
+    fake.expect("POST", TOKENS, response={"id": NEW, "bearer_token": BEARER})
+    fake.expect("DELETE", f"{TOKENS}{NEW}", status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, secrets, state="rotated")
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert f"remove {NEW} by hand" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    no_bearer_outside_its_key(result)
+
+
 def test_a_past_expiration_time_for_a_token_the_task_would_make_fails_before_any_write(fake_api, run_module, secrets):
     fake = fake_with_identities(fake_api)
     fake.expect("GET", GUEST_TOKENS, response=listing())
@@ -522,6 +542,68 @@ def test_absent_in_check_mode_deletes_nothing(fake_api, run_module):
     assert writes(fake) == []
 
 
+def test_absent_on_a_token_another_client_deleted_first_is_no_change_with_a_note(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing(token(OLD)))
+    fake.expect("DELETE", f"{TOKENS}{OLD}", status=404, response=error("unknown_access_token_error"))
+
+    result = run(run_module, state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["notes"] == [f"another client deleted access token {OLD} of local:guest after this task read it"]
+    assert result["access_tokens"] == []
+
+
+def test_absent_that_deletes_a_token_beside_one_another_client_deleted_is_a_change_with_a_note(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing(token(OLD), token(OTHER)))
+    fake.expect("DELETE", f"{TOKENS}{OLD}", status=404, response=error("unknown_access_token_error"))
+    fake.expect("DELETE", f"{TOKENS}{OTHER}")
+
+    result = run(run_module, state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["notes"] == [f"another client deleted access token {OLD} of local:guest after this task read it"]
+
+
+def test_the_diff_of_absent_leaves_out_a_token_another_client_deleted(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing(token(OLD), token(OTHER)))
+    fake.expect("DELETE", f"{TOKENS}{OLD}", status=404, response=error("unknown_access_token_error"))
+    fake.expect("DELETE", f"{TOKENS}{OTHER}")
+
+    result = run(run_module, state="absent", diff=True)
+
+    assert [entry["id"] for entry in result["diff"]["before"]["access_tokens"]] == [OTHER]
+    assert result["diff"]["after"]["access_tokens"] == []
+
+
+def test_the_diff_of_absent_whose_every_delete_answered_404_shows_no_removal(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing(token(OLD)))
+    fake.expect("DELETE", f"{TOKENS}{OLD}", status=404, response=error("unknown_access_token_error"))
+
+    result = run(run_module, state="absent", diff=True)
+
+    assert result["changed"] is False
+    assert result["diff"]["before"] == result["diff"]["after"] == {"user": "local:guest", "access_tokens": []}
+
+
+def test_absent_whose_delete_answers_404_of_another_class_fails_without_a_change_or_a_note(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing(token(OLD)))
+    fake.expect("DELETE", f"{TOKENS}{OLD}", status=404, response=error("http_not_found_error"))
+
+    result = run(run_module, state="absent")
+
+    assert result["failed"] is True
+    assert not result.get("changed")
+    assert (result["status"], result["error_class"]) == (404, "http_not_found_error")
+    assert "notes" not in result
+
+
 def test_absent_for_a_user_that_does_not_exist_changes_nothing(fake_api, run_module):
     fake = fake_with_identities(fake_api)
 
@@ -574,6 +656,20 @@ def test_a_failure_after_the_bearer_is_stored_names_the_new_token_and_its_file_a
     assert result["access_token_id"] == NEW
     assert result["secret_file"] == str(secrets / f"access-token-local_guest-{NEW}.yml")
     assert (secrets / f"access-token-local_guest-{NEW}.yml").exists()
+    no_bearer_outside_its_key(result)
+
+
+def test_a_made_token_whose_confirming_listing_is_refused_returns_the_listing_s_status(fake_api, run_module, secrets):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing(token(OLD)))
+    fake.expect("POST", TOKENS, body={"user": {"auth_id": GUEST["auth_id"]}}, response={"id": NEW, "bearer_token": BEARER})
+    fake.expect("GET", GUEST_TOKENS, status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, secrets, state="rotated")
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result["access_token_id"] == NEW
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
     no_bearer_outside_its_key(result)
 
 
@@ -631,6 +727,7 @@ def test_a_lost_create_whose_listing_fails_too_says_a_token_may_be_left(fake_api
     assert result["changed"] is True
     assert result["maybe_applied"] is True
     assert "state: rotated" in result["msg"]
+    assert (result["status"], result["error_class"]) == (500, "internal_error")
 
 
 def test_a_failure_after_the_bearer_is_stored_is_warned_about_since_no_log_hides_the_message(fake_api, run_module, secrets):
@@ -705,6 +802,21 @@ def test_a_lost_create_whose_stray_token_cannot_be_deleted_says_to_remove_it_by_
     assert result["failed"] is True
     assert result["changed"] is True
     assert NEW in result["msg"] and "by hand" in result["msg"]
+    assert (result["status"], result["error_class"]) == (500, "internal_error")
+
+
+def test_a_missing_token_that_cannot_be_deleted_names_the_kept_file_with_the_delete_s_status(fake_api, run_module, secrets):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing())
+    fake.expect("POST", TOKENS, response={"id": NEW, "bearer_token": BEARER})
+    fake.expect("GET", GUEST_TOKENS, response=listing())
+    fake.expect("DELETE", f"{TOKENS}{NEW}", status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, secrets)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert f"access token {NEW} is missing after it was made, and deleting it failed" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
 
 
 def test_a_missing_token_whose_file_cannot_be_removed_reports_a_change(fake_api, run_module, monkeypatch, secrets):
@@ -805,3 +917,18 @@ def test_rotating_the_token_in_use_into_a_disabled_one_is_refused(fake_api, run_
     assert result["failed"] is True
     assert "enabled: false" in result["msg"]
     assert writes(fake) == []
+
+
+def test_absent_whose_delete_is_refused_after_another_clients_delete_reports_no_change(fake_api, run_module):
+    """A 404 is another client's delete, so a refusal after it follows no delete of this task."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", GUEST_TOKENS, response=listing(token(OLD), token(OTHER)))
+    fake.expect("DELETE", f"{TOKENS}{OLD}", status=404, response=error("unknown_access_token_error"))
+    fake.expect("DELETE", f"{TOKENS}{OTHER}", status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, state="absent")
+
+    assert result["failed"] is True
+    assert not result.get("changed")
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "deleted access tokens" not in result["msg"]

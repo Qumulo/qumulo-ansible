@@ -67,12 +67,21 @@ attributes:
       - Compared by the certificate each probed address serves; an address that is not probed is not compared.
 notes:
   - "API: PUT /v2/cluster/settings/ssl/certificate; TLS connections to each probed address."
+  - When the PUT lost its connection, or a gateway answered it with HTTP 502 or 504, the module does not send it again.
+    It waits for the probed addresses as it does after an answered PUT. When one does not serve the new certificate after
+    O(wait_timeout), the task fails with C(changed) true, RV(maybe_applied) true and RV(served), and a message that
+    starts with the lost PUT's and goes on C(the new certificate is not served after <n>s:) and each address that does
+    not serve it, sorted by address, with its own state, C(<address> serves <digest>) for one that serves another
+    certificate and C(<address> is unreachable (<error>)) for one that did not answer. After an answered PUT, that
+    message reads C(installed the certificate, but it is not served after <n>s:) and the same list, and the result has
+    C(changed) and RV(served) without RV(maybe_applied).
   - "Registers: G-SSL-READBACK."
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Serve the edge's certificate on the REST API port
   qumulo.cluster.ssl_certificate:
     certificate: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/../files/edge01.pem') }}"
@@ -139,9 +148,42 @@ ssl_certificate:
   sample: {sha256: 9f2a0cad..., served: {"edge01.example.com:8000": 9f2a0cad...}}
 served:
   description: The digest each probed address serves, or V(unreachable (reason)), by V(host:port), an IPv6 host without brackets.
-  returned: when the install was sent but a probed address still served another certificate after O(wait_timeout)
+  returned: when the install was sent but a probed address does not serve the new certificate after O(wait_timeout)
   type: dict
   sample: {"edge01.example.com:8000": 9f2a0cad..., "edge01.example.com:443": "unreachable (timed out)"}
+status:
+  description:
+    - The HTTP status of a request the cluster answered with an error, such as a refused PUT of the certificate.
+    - The collection-wide return keys are listed in C(docs/reference/README.md).
+  returned: on a failure the cluster answered with an HTTP error
+  type: int
+  sample: 403
+error_class:
+  description: The error class the cluster named for the request that failed, or V(unknown).
+  returned: on a failure the cluster answered with an HTTP error
+  type: str
+  sample: permission_denied_error
+cluster_unanswered:
+  description: V(true) when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused.
+  returned: on a failure because the cluster did not answer
+  type: bool
+  sample: true
+cluster_not_ready:
+  description: >-
+    V(true) when the client took the failure for a cluster that is not ready, as for a gateway's 404 while a node
+    restarts, or a name the controller's resolver could not resolve for now. A wait polls on past it, and it tells a
+    cluster that is not ready from one that refused.
+  returned: on a failure the client takes for a cluster that is not ready
+  type: bool
+  sample: true
+maybe_applied:
+  description:
+    - V(true) when the PUT of the certificate lost its connection, or a gateway answered it with HTTP 502 or 504, and a
+      probed address does not serve the new certificate after O(wait_timeout), so the cluster may not have taken the PUT.
+      The module fails with C(changed) true and RV(served), and never sends the PUT again.
+  returned: on a failure after such a PUT
+  type: bool
+  sample: true
 """
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import SslCertificate

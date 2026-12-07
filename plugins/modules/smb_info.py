@@ -38,15 +38,12 @@ notes:
     override; V(sessions) GET /v1/smb/sessions/, paged. V(shares) and V(tenant_settings) also GET
     /v1/multitenancy/tenants/ for the tenant names, which needs PRIVILEGE_TENANT_READ. V(tenant_settings) reads the
     override list only when it could read the tenant list."
-  - Qumulo marks the C(/v3/smb/shares/) route the V(shares) subset reads as preview in Qumulo Core 7.10.3 and 7.11.0; a
-    later Qumulo Core release may change it.
-  - The C(tenant) of the V(shares) subset and the V(tenant_settings) subset resolve through the multitenancy REST API,
-    which Qumulo marks as preview; a later Qumulo Core release may change it.
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Read the shares, the server settings and the open sessions
   qumulo.cluster.smb_info:
   register: smb
@@ -163,12 +160,36 @@ smb:
           signing_required: true
     sessions:
       description:
-        - The open SMB sessions, as the cluster reports them.
+        - The open SMB sessions, each entry as the cluster reports it from C(GET /v1/smb/sessions/).
+        - Each entry names the session's user in C(user), an identity with C(domain), C(auth_id), C(sid) and C(name),
+          which may also hold C(uid) and C(gid). It also holds C(originator), C(server_address), C(share_names),
+          C(location), C(num_opens), C(time_open) and C(time_idle) (each an object holding C(nanoseconds) as a
+          string), C(is_guest), C(is_encrypted), C(signing_required) and C(tenant_id).
+        - Qumulo Core 7.11.0 also reports C(credential), which holds the session's C(user) as an identity,
+          its C(groups) as a list of identities and its C(privileges) as a list of privilege names such as
+          V(PRIVILEGE_SMB_SHARE_READ). Qumulo Core 7.10.3 leaves C(credential) out.
+        - Qumulo Core 7.10.0.3 leaves out both C(credential) and C(signing_required).
         - The cluster may report more fields than the sample shows.
       type: list
       elements: dict
       sample:
-        - {identity: {domain: LOCAL, auth_id: "500"}, originator: 10.0.0.5, share_names: [Files], location: "1:1"}
+        - user: {domain: LOCAL, auth_id: "500", sid: S-1-5-21-1-2-3-500, name: admin}
+          originator: 10.0.0.5
+          server_address: 10.0.0.1
+          share_names: [Files]
+          location: "1:1"
+          num_opens: 1
+          time_open: {nanoseconds: "60000000000"}
+          time_idle: {nanoseconds: "1000000000"}
+          is_guest: false
+          is_encrypted: false
+          signing_required: true
+          tenant_id: 1
+          credential:
+            user: {domain: LOCAL, auth_id: "500", sid: S-1-5-21-1-2-3-500, name: admin}
+            groups:
+              - {domain: LOCAL, auth_id: "513", sid: S-1-5-21-1-2-3-513, name: Users}
+            privileges: [PRIVILEGE_SMB_SHARE_READ]
 """
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import qumulo_module, run_info

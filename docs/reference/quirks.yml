@@ -60,8 +60,10 @@
   first_seen: "7.10.3"
 - id: QUIRK-005
   behaviour: >-
-    A same-value portal PATCH bumps the revision and re-checks connectivity. A same-value PATCH returns a new revision
-    ETag; an empty PATCH does not.
+    A same-value portal PATCH bumps the revision and re-checks connectivity. Portal GETs carry no ETag
+    (G-PORTAL-ETAG), and the hub GET has no revision field; a `PATCH /v2/portal/hubs/{id}` answers with an ETag that
+    counts the hub record's revisions. An empty hub PATCH leaves the revision alone on Qumulo Core 7.10.3 and bumps it
+    on Qumulo Core 7.10.0.3.
   workaround: Diff before any PATCH
   workaround_owner: [portal_hub, portal_spoke]
   status: implemented
@@ -87,9 +89,9 @@
 - id: QUIRK-008
   behaviour: Snapshot and snapshot policy DELETE advertise If-Match but ignore it.
   workaround: >-
-    The snapshot policy route declares `etag=omit`; the snapshot module takes snapshots and deletes none, so no
-    snapshot DELETE is sent
-  workaround_owner: snapshot_policy
+    Neither DELETE carries If-Match: `snapshot_policy` deletes the policy, and `replication_reverse` the snapshot a
+    reconnect takes to compare the directory with the recovery point; both routes also declare `etag=omit`
+  workaround_owner: [snapshot_policy, replication_reverse]
   status: implemented
   unit_pin: tests/unit/plugins/modules/test_snapshot_policy.py::test_policy_delete_never_sends_if_match
   integration_pin: quirk_snapshot_delete_etag
@@ -261,6 +263,8 @@
     Once the authoritative DNS settings were written, the ETag from `GET /v1/authoritative-dns/settings` never matches
     what `PATCH` checks, so a PATCH that sends it is refused with 412 `db_revision_mismatch_error` although nothing
     changed in between. On a cluster whose settings were never written, the first such PATCH passes.
+    Qumulo Core 7.10.0.3 does not show it: there a PATCH with the GET's ETag succeeds after the settings were written,
+    where Qumulo Core 7.10.3 refuses it.
   workaround: The authoritative DNS route never sends If-Match (`etag=omit`); last writer wins
   workaround_owner: authoritative_dns
   status: implemented
@@ -272,9 +276,13 @@
     `GET /v1/auth/roles/{name}` and `GET /v1/auth/roles/{name}/members` for a role that does not exist answer 404
     `http_not_found_error`, the error class of a route that does not exist.
   workaround: >-
-    role finds a role in `GET /v1/auth/roles/`, by its name in any case, and never reads one by name first;
-    role_member reads that list when the members route answers 404, and says the role does not exist
-  workaround_owner: auth.find_role
+    role finds a role in `GET /v1/auth/roles/`, by its name in any case, and never reads one by name first; once the
+    list holds the role, role takes this 404 on its read of the role before a PATCH, or on the PATCH itself when the
+    re-read that follows answers it too, as a role deleted since the list was read; role takes this 404 on the members
+    read before its delete, on its delete's read of the role for the ETag, or on the DELETE, as a role already
+    deleted when the list then lacks it, so the delete reports no change; role_member reads that list when the members
+    route answers 404, and says the role does not exist
+  workaround_owner: [auth.find_role, auth.role_members, auth.Role.fetch, auth.Role.update, resource.Resource._delete]
   status: implemented
   unit_pin: tests/unit/plugins/modules/test_role.py::test_a_role_is_found_in_the_list_never_by_its_own_get
   integration_pin: role
@@ -321,9 +329,12 @@
     `http_not_found_error`, the class the API gives a route the release lacks.
   workaround: >-
     Checks that a directory the S3 modules name exists, and finds buckets and keys by listing them, before any request
-    that names one, so that a 404 on a read or a create means a missing route; a DELETE's 404 right after a listing is
-    taken as another client's delete
-  workaround_owner: [s3_access_key, s3_bucket, s3_bucket_policy, s3_settings]
+    that names one, so that a 404 on a read or a create means a missing route; s3_access_key takes a DELETE's 404 as
+    another client's delete only when a new listing of the user's keys then lacks the key; and s3_bucket and
+    s3_bucket_policy take a 404 to their delete, or to s3_bucket's read of the bucket's unfinished uploads, as a bucket
+    already deleted when the bucket list then lacks it, so the delete reports no change, unless s3_bucket had already
+    aborted an unfinished upload
+  workaround_owner: [s3_access_key, s3_bucket, s3_bucket_policy, s3_settings, resource.Resource._delete, resource.Resource._check_delete]
   status: implemented
   unit_pin: tests/unit/plugins/modules/test_s3_settings.py::test_missing_base_path_fails_before_the_patch
   integration_pin: s3_settings
@@ -362,8 +373,8 @@
 - id: QUIRK-061
   behaviour: >-
     `PUT /v2/cluster/settings/ssl/ciphers` stores an empty list as the one suite it adds (QUIRK-060), and a `tls_1_2`
-    name that names no suite as written; it refuses only unknown `tls_1_3` names and `tls_1_2` names that let in RC4 or
-    anonymous suites.
+    name that names no suite as written; it refuses unknown `tls_1_3` names and, from Qumulo Core 7.10.3 on, `tls_1_2`
+    names that let in RC4 or anonymous suites, while Qumulo Core 7.10.0.3 stores a `tls_1_2` list holding `ALL`.
   workaround: >-
     `ssl_ciphers` refuses an empty list before any request; it cannot tell an unknown TLS 1.2 name, and its
     documentation says so
@@ -404,10 +415,16 @@
   first_seen: "7.10.3"
 - id: QUIRK-092
   behaviour: >-
-    On the docker container, verify and prepare answer 500 `os_error_ENOENT` naming the installer's verify script,
-    whatever the image path, since the image carries no installer.
-  workaround: The `upgrade` module refuses the cluster as one that cannot upgrade in band (F8)
-  workaround_owner: upgrade.Upgrade._server_refusal
+    On the docker container below 7.11.1, verify and prepare answer 500 `os_error_ENOENT` naming the installer's verify
+    script, whatever the image path, since the image carries no installer. From 7.11.1, `GET /v2/upgrade/blocked` reads
+    `is_blocked: true` with `cluster_degraded: false` and a reason saying that software upgrades are externally managed
+    for this deployment, with no error class to tell it from background work that clears, and verify and prepare
+    answer 400 `upgrade_externally_managed_error`.
+  workaround: >-
+    The `upgrade` module refuses the cluster as one that cannot upgrade in band (F8), on verify's or prepare's answer,
+    and from 7.11.1 on the preflight's reason before any write, without waiting for it to clear, in check mode too. The
+    `cluster_upgrade` role's step 1 does not wait on that reason either, and leaves the refusal to step 2's prepare
+  workaround_owner: [upgrade.Upgrade._server_refusal, upgrade.Upgrade._preflight, upgrade.Upgrade._preflight_wait]
   status: implemented
   unit_pin: tests/unit/plugins/modules/test_upgrade.py::test_the_containers_missing_installer_is_f8
   integration_pin: quirk_upgrade_container
@@ -523,7 +540,9 @@
     `tenant_does_not_exist_error`.
   workaround: >-
     `smb_settings` and `nfs_settings` with `tenant` read only the "does not exist" class as no override, which `state:
-    inherit` already satisfies; any other error fails the module
+    inherit` already satisfies; under `state: inherit` a 404 of another class is no override too when a new read of the
+    tenant list lacks the tenant, which another client deleted, and its overrides with it, after the task read the
+    list; any other error fails the module
   workaround_owner: overrides.TenantOverride.fetch
   status: implemented
   unit_pin: tests/unit/plugins/modules/test_smb_settings.py::test_only_the_missing_override_class_reads_as_no_override

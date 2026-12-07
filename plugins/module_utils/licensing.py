@@ -11,7 +11,7 @@ active at once, so nothing waits for one (G-LICENSE).
 from __future__ import annotations
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.capacity import EDGE_FLOOR, FLOOR_MARGIN
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, Route, after_writes, reading_back
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import CLUSTER_INFO_SUBSETS, LICENSE_STATUS, license_facts, node_state
 
 # Both take the license document as Nexus issued it, and both need PRIVILEGE_DEBUG.
@@ -118,7 +118,8 @@ class License:
             self.client.post(activate, body=self.document)
         except QumuloMaybeApplied as e:
             lost = e  # settled by the license the cluster reports
-        after, key = read_license(self.client)
+        with reading_back(lost) if lost else after_writes(["activated the license document"]):
+            after, key = read_license(self.client)
         if not self._holds(after, key):
             if lost:
                 raise lost
@@ -140,15 +141,15 @@ class License:
             if e.status == 403:
                 raise QumuloError(
                     f"{e}; applying a license document uses {validate.path} and {activate.path}, which need the PRIVILEGE_DEBUG privilege (G-LICENSE)",
-                    changed=False,
+                    **{**e.details, "changed": False},
                 ) from None
             if e.status == 404:
                 raise QumuloError(
                     f"this Qumulo Core version offers no route to apply a license document ({validate.path} answered 404) (G-LICENSE)",
-                    changed=False,
+                    **{**e.details, "changed": False},
                 ) from None
             if e.status == 400:
-                raise QumuloError(f"the cluster refused the license document: {e.description or e}", changed=False) from None
+                raise QumuloError(f"the cluster refused the license document: {e.description or e}", **{**e.details, "changed": False}) from None
             raise
 
     def _result(self, changed, before, after=None, held=False, activated=False):

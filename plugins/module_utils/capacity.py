@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError, QumuloMaybeApplied
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError, QumuloMaybeApplied, reading_back
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import (
     ACTIVE,
     CAPACITY_CLAMP,
@@ -107,11 +107,9 @@ class Clamp:
 
     def _reconcile(self, lost, action):
         """Wait for the cluster even without wait, since only reading the clamp back tells whether the PUT took effect."""
-        try:
+        with reading_back(lost):
             self._await_bounce_and_ready()
             observed = bytes_or_none(self.client.get(CAPACITY_CLAMP).data["capacity_clamp"])
-        except QumuloError as e:
-            raise QumuloError(f"{lost}; reading back failed: {e}", changed=True, maybe_applied=True) from None
         if not self._applied(observed, action):
             raise QumuloError(
                 f"{lost}; reading back shows the clamp is {_shown(observed)}, not the requested {self.requested} bytes; it was not sent again",

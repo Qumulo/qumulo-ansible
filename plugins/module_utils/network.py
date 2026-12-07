@@ -6,16 +6,25 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import ClassVar
+from typing import ClassVar, NamedTuple
 
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.qumulo.cluster.plugins.module_utils import continuity
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import READ_ONLY_WHY, QumuloApiError, QumuloError, QumuloMaybeApplied, Route, base_url
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import (
+    READ_ONLY_WHY,
+    QumuloApiError,
+    QumuloError,
+    QumuloMaybeApplied,
+    Route,
+    after_writes,
+    reading_back,
+)
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import NOT_OFFERED_STATUS, _read, _require_configured, get_offered
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import SubsetUnavailable
 from ansible_collections.qumulo.cluster.plugins.module_utils.continuity import Unavailable, require_continuity
 from ansible_collections.qumulo.cluster.plugins.module_utils.identity import Pending
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Action, Field, Settings
+from ansible_collections.qumulo.cluster.plugins.module_utils.version import require
 
 DNS = Route("/v1/dns/configs/system", ("GET", "PATCH"))
 TIME = Route("/v2/time/settings", ("GET", "PATCH"))
@@ -213,7 +222,8 @@ class TimeSettings(Settings):
             if "time_configuration_disabled" in e.error_class:
                 raise QumuloError(
                     f"this cluster's time is managed by Qumulo, so it refuses time settings ({e.error_class}); "
-                    "remove the time settings from this cluster's baseline"
+                    "remove the time settings from this cluster's baseline",
+                    **e.details,
                 ) from None
             raise
 
@@ -535,6 +545,32 @@ def read_status(client):
     return client.memo["network_status"]
 
 
+def checked_status(status, name):
+    """status, a /v3/network/status answer given as an option called name, once the parts the address checks read have
+    the shapes network_info's status subset gives them; else QumuloError, rather than a traceback from those checks."""
+
+    def items(value, where):
+        """The items of value, a list or absent, each of them a dict."""
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise QumuloError(f"{where} is not as network_info's status subset returns it: a list is expected")
+        for index, item in enumerate(value):
+            if not isinstance(item, dict):
+                raise QumuloError(f"{where}[{index}] is not as network_info's status subset returns it: a dict is expected")
+        return value
+
+    for n, node in enumerate(items(status, name)):
+        for d, device in enumerate(items(node.get("devices"), f"{name}[{n}].devices")):
+            for key in ("network_details", "api_network_specific_fields"):
+                where = f"{name}[{n}].devices[{d}].{key}"
+                details = device.get(key)
+                if details is not None and not isinstance(details, dict):
+                    raise QumuloError(f"{where} is not as network_info's status subset returns it: a dict is expected")
+                items((details or {}).get("qumulo_ip_addresses"), f"{where}.qumulo_ip_addresses")
+    return status
+
+
 def _status_address(text):
     """An address as status writes it, which may carry a prefix length; None for an empty or unparsable one."""
     try:
@@ -586,6 +622,12 @@ def _of_kind(document, kind):
     """The ids of a canonical document's frontend networks of type kind, off the backend bond."""
     backend = backend_networks(document)
     return [network["id"] for network in document["frontend_networks"] if network["type"] == kind and network["id"] not in backend]
+
+
+def host_networks(document):
+    """The ids of a canonical document's HOST frontend networks, off the backend bond: those the network status chooses
+    among for an address no range holds."""
+    return _of_kind(document, "HOST")
 
 
 def _only(document, kind):
@@ -756,34 +798,395 @@ def gateway_refusals(before, after, warnings):
     return refusals
 
 
-def check_api_host_kept(params, before, after, in_role=False):
-    """Refuse a canonical document, after, that drops the literal address in params' api_host from before's ranges.
+def _new_hosts(cluster, after):
+    """The ids of the HOST networks of a canonical document, after, that cluster, the document on the cluster before
+    after is written, does not hold as HOST networks: none is on a device until the host puts it there, so its floating
+    range carries no address yet (P18)."""
+    held = {network["id"] for network in cluster["frontend_networks"] if network["type"] == "HOST"}
+    return {network["id"] for network in after["frontend_networks"] if network["type"] == "HOST" and network["id"] not in held}
 
-    params holds api_host, allow_management_disruption and api_host_after, as network_config's options name them; the
-    flag with api_host_after lets the document through. in_role words the refusal for the cluster_baseline role's step
-    2, which judges step 3's document, with the inventory's variables.
+
+def keeping(after, address, cluster):
+    """The network of a canonical document, after, whose ranges hold address and that can carry it once after is
+    written over cluster: any but a HOST network that after adds; else None."""
+    network = holding(after, address)
+    return None if network is None or network["id"] in _new_hosts(cluster, after) else network
+
+
+def dropped(addresses, before, after, cluster=None):
+    """The addresses, each an IP address's text, that the ranges of a canonical document, before, hold and that after
+    does not keep: a client that connects to one is cut off once after is written. cluster is the document on the
+    cluster before the write, which tells the HOST networks after adds; before when None."""
+    cluster = before if cluster is None else cluster
+    return [address for address in addresses if holding(before, address) is not None and keeping(after, address, cluster) is None]
+
+
+def _gone(before, after, network_id):
+    """Whether a canonical document, after, removes network network_id of before or changes its type."""
+    kept = next((network for network in after["frontend_networks"] if network["id"] == network_id), None)
+    was = next(network for network in before["frontend_networks"] if network["id"] == network_id)
+    return kept is None or kept["type"] != was["type"]
+
+
+def _status_placed(address, before, after):
+    """Whether only the network status can tell if a canonical document, after, written over before, keeps address: no
+    range of before holds it, and after keeps it in none, whichever network carried it."""
+    return holding(before, address) is None and keeping(after, address, before) is None
+
+
+def status_cut(status, before, after, addresses):
+    """(cut, untold) for addresses no range of a canonical document, before, holds and after keeps in none (keeping), by
+    status, a /v3/network/status answer: cut maps each address status places on a network of before to that network's
+    id, where after removes the network or changes its type (_gone); untold lists (address, its assignment, the networks status cannot tell apart,
+    those of them after removes or retypes) where status cannot tell which network carries it. Both are empty for an
+    Unavailable or a NotRead status."""
+    cut, untold = {}, []
+    if not isinstance(status, list):
+        return cut, untold
+    for address in addresses:
+        if not _status_placed(address, before, after):
+            continue
+        network_id = carrying(status, before, address)
+        if network_id is not None:
+            if _gone(before, after, network_id):
+                cut[address] = network_id
+            continue
+        unsure = _untold(status, before, address)
+        gone = [] if unsure is None else [i for i in unsure[1] if _gone(before, after, i)]
+        if gone:
+            untold.append((address, unsure[0], unsure[1], gone))
+    return cut, untold
+
+
+def _fresh(addresses, after, cluster):
+    """Each of addresses that a canonical document, after, holds only in a HOST network it adds to cluster, the document
+    on the cluster before the write, to that network's id."""
+    new = _new_hosts(cluster, after)
+    held = {address: holding(after, address) for address in addresses}
+    return {address: network["id"] for address, network in held.items() if network is not None and network["id"] in new}
+
+
+def _shown(host, addresses):
+    """host for a refusal: alone where it is the one address given, as an IP address in any form; else with addresses."""
+    literal = literal_address(host)
+    return host if literal is not None and addresses == [literal] else f"{host} ({', '.join(addresses)})"
+
+
+def _names(document):
+    return {network["id"]: network["name"] for network in document["frontend_networks"]}
+
+
+def _networks(ids, names):
+    return ("networks " if len(ids) > 1 else "network ") + continuity.listed(named_network(i, names) for i in ids)
+
+
+def _changes(ids, before, after):
+    """(what after does to the networks ids of before, the remedy that undoes it): remove network 1 (Default) and keep
+    network 1 (Default) in that document, or change network 2 (lab) from DHCP to STATIC and keep network 2 (lab) a DHCP
+    network in that document."""
+    names, was = _names(before), {network["id"]: network["type"] for network in before["frontend_networks"]}
+    now = {network["id"]: network["type"] for network in after["frontend_networks"]}
+    removed = [i for i in ids if i not in now]
+    changes, keeps = [], []
+    if removed:
+        changes.append(f"remove {_networks(removed, names)}")
+        keeps.append(f"keep {_networks(removed, names)} in that document")
+    for i in (i for i in ids if i in now):
+        changes.append(f"change network {named_network(i, names)} from {was[i]} to {now[i]}")
+        keeps.append(f"keep network {named_network(i, names)} a {was[i]} network in that document")
+    return " and ".join(changes), ", or ".join(keeps)
+
+
+class _Words(NamedTuple):
+    """How a refusal names the options and the write: in the cluster_baseline role's step 2, or in network_config."""
+
+    after: str  # the option of the address the play moves to
+    host: str  # the option of the address the play is on
+    keeps: str  # what keeps an address, as in "leave it unset where step 3 keeps qumulo_api_host"
+    flag: str  # how to turn allow_management_disruption on
+    allow: str  # the flag and the move together, before "<after> to <address>"
+
+
+ROLE_WORDS = _Words(
+    "qumulo_api_host_after",
+    "qumulo_api_host",
+    "step 3 keeps",
+    "-e qumulo_allow_management_disruption=true on a run limited to this cluster",
+    "pass -e qumulo_allow_management_disruption=true on a run limited to this cluster and set",
+)
+TASK_WORDS = _Words("api_host_after", "api_host", "the document keeps", "allow_management_disruption: true", "set allow_management_disruption: true and set")
+
+
+def _ways(words, first, unset, keep):
+    """The remedies, lower case, joined with "or": set the option to first, leave it unset, keep; each given or not."""
+    ways = [f"set {words.after} to {first}"] if first else []
+    if unset:
+        ways.append(f"leave {'it' if ways else words.after} unset where {words.keeps} {words.host}")
+    if keep:
+        ways.append(keep)
+    return ", or ".join(ways)
+
+
+def _sentence(text):
+    return text[:1].upper() + text[1:] + "."
+
+
+def _first_remedy(before, after):
+    """The address a refusal asks the play to move to: one after keeps, on a network the cluster already has where after
+    adds a HOST network, which carries no address yet; None where after keeps no network the cluster has."""
+    new = _new_hosts(before, after)
+    if all(network["id"] in new for network in after["frontend_networks"]):
+        return None
+    return "an address that document keeps on a network the cluster already has" if new else "an address that document keeps"
+
+
+def _host_kept(api_host, before, after, status):
+    """Whether after keeps every address of api_host, by before's ranges and by status: only then does leaving the
+    after option unset keep the play's connection."""
+    addresses = continuity.api_host_addresses(api_host)
+    return not dropped(addresses, before, after) and not status_cut(status, before, after, addresses)[0]
+
+
+def _warn_untold(untold, host, when, before, after, words, warn):
+    """warn, where given, of each address of host whose network status cannot tell among networks after removes or
+    retypes: the run passes, since a refusal would stop runs that keep their connection (the maintainer's ruling on
+    #640: what the run cannot tell passes with a warning)."""
+    names = _names(before)
+    for address, kind, ids, gone in untold if warn else ():
+        _change, keep = _changes(gone, before, after)
+        shown = host if literal_address(host) == address else f"{host} ({address})"
+        document, keeper = ("step 3's network document", "step 3") if words is ROLE_WORDS else ("the new network document", "the document")
+        warn(
+            f"The network status shows {shown}, the address this play connects to{when}, as assigned by {kind}, but cannot "
+            f"tell which of {kind} {_networks(ids, names)} carries it, and {document} would {_change}. The run goes on; if "
+            f"{address} is on {_networks(gone, names)}, the write cuts this play off from the cluster. To be sure, {keep}, or "
+            f"set {words.after} to an address in the ranges of a network {keeper} keeps."
+        )
+
+
+def _removes_host(ids, before):
+    """Whether one of the networks ids of before is HOST: the status places an address no range holds on a HOST network
+    only where it is the document's one HOST network (carrying), so once it goes every HOST network left is new, on no
+    device yet, and keeping the network is the one remedy."""
+    return any(network["type"] == "HOST" for network in before["frontend_networks"] if network["id"] in ids)
+
+
+def _cut(host, addresses, before, after, status, words, when="", unset=False, flagged=False):
+    """(the change, the refusal, the remedy that undoes the change) where status places addresses of host, which no range of before holds, on a network
+    after removes or retypes, as the play's address; None where it places none there. when says when the play connects
+    to it, unset whether leaving the after option unset keeps the play's connection, and flagged that the move to another
+    address needs the flag too."""
+    cut = status_cut(status, before, after, addresses)[0]
+    if not cut:
+        return None
+    ids = sorted(set(cut.values()))
+    changes, keep = _changes(ids, before, after)
+    shown = _shown(host, [address for address in addresses if address in cut])
+    host_network = _removes_host(ids, before)
+    ways = _ways(words, None if host_network else _first_remedy(before, after), unset and not host_network, keep)
+    if flagged and ways.startswith("set "):
+        ways = words.allow + ways[len("set") :]
+    if words is ROLE_WORDS:
+        change = f"Step 3's network document would {changes}, on which the network status shows {shown}, the address this play connects to{when}"
+        return change, f"{change}, which would cut this play off from the cluster at step 3. {_sentence(ways)}", keep
+    change = f"the new network document would {changes}, on which the network status shows {shown}, the address this task connects to{when}"
+    return change, f"{change}, which would cut this play off from the cluster; {ways}", keep
+
+
+def check_api_host_kept(params, before, after, in_role=False, status=None, warn=None, after_refused=False):
+    """Refuse a canonical document, after, that drops an address of params' api_host from before's ranges, or removes or
+    retypes the network status, a /v3/network/status answer, places it on.
+
+    params holds api_host, allow_management_disruption and api_host_after, as network_config's options name them. For
+    an IP address the flag with api_host_after lets the document through. A name is resolved on the controller, where
+    the client resolves it too; any of its addresses dropped is refused, as dropped_after refuses for api_host_after,
+    and only while api_host_after is unset, since the write then moves the play there. in_role words the refusal for
+    the cluster_baseline role's step 2, which judges step 3's document, with the inventory's variables. warn, where
+    given, takes the warning for an address status cannot place among networks after removes. after_refused says that
+    step 2 refuses api_host_after itself too, so that the flag alone would not let the run through.
     """
     host = params["api_host"]
+    words = ROLE_WORDS if in_role else TASK_WORDS
     address = literal_address(host)
     if address is None:
-        return  # a name: whether it still resolves to the cluster cannot be told from the document
-    if holding(before, address) is None or holding(after, address) is not None:
+        _check_name_kept(params, before, after, words, status, warn)
         return
+    _warn_untold(status_cut(status, before, after, [address])[1], host, "", before, after, words, warn)
+    allowed, after_set = params.get("allow_management_disruption"), bool(params.get("api_host_after"))
+    if dropped([address], before, after):
+        cut, keep = None, f"keep {host} in that document"
+        if in_role:
+            change = f"Step 3's network document would drop {host}, the address this play connects to"
+        else:
+            change = f"the new network document would drop {host}, the address this task connects to"
+    else:
+        cut = _cut(host, [address], before, after, status, words, flagged=not allowed)
+        if cut is None:
+            return
+        change, _message, keep = cut
+    if allowed and after_set:
+        return
+    if after_set and not after_refused:  # issue #640: only the flag is missing
+        if in_role:
+            raise QumuloError(f"{change}. With {words.after} set, that needs only {words.flag}; pass it, or {keep}.")
+        raise QumuloError(f"{change}; with api_host_after set, that needs only {words.flag}; set it, or {keep}")
+    if cut is not None:
+        raise QumuloError(cut[1])
+    later = "the address the play connects to after step 3" if in_role else "the address later tasks connect to"
     if in_role:
-        change = f"Step 3's network document would drop {host}, the address this play connects to"
-        later = "the address the play connects to after step 3"
-        if not params.get("allow_management_disruption"):
-            raise QumuloError(
-                f"{change}, which would cut this play off from the cluster. Set qumulo_allow_management_disruption: true, and set "
-                f"qumulo_api_host_after to {later}."
-            )
-        if not params.get("api_host_after"):
-            raise QumuloError(f"{change}. Set qumulo_api_host_after to {later}.")
+        if not allowed:
+            raise QumuloError(f"{change}, which would cut this play off from the cluster. Pass {words.flag}, and set qumulo_api_host_after to {later}.")
+        raise QumuloError(f"{change}. Set qumulo_api_host_after to {later}.")
+    require_continuity(params, change, f"set api_host_after to {later}")
+    raise QumuloError(f"{change}; set api_host_after to {later}")
+
+
+def _check_name_kept(params, before, after, words, status=None, warn=None):
+    """check_api_host_kept for api_host a name. An address no range of before holds, behind NAT or a load balancer, is
+    not judged, unless status places it on a network after removes or retypes.
+
+    Where a range of after holds another of the name's addresses, the client, which tries each address in turn, may get
+    through after a wait on the dropped one, so the refusal says the play may stall there rather than that it is cut
+    off. An address no range of after holds is not one after keeps, so it is neither named nor offered.
+    """
+    if params.get("api_host_after"):
         return
-    change = f"the new network document would drop {host}, the address this task connects to"
-    require_continuity(params, change, "set api_host_after to the address later tasks connect to")
-    if not params.get("api_host_after"):
-        raise QumuloError(f"{change}; set api_host_after to the address later tasks connect to")
+    host = params["api_host"]
+    addresses = continuity.api_host_addresses(host)
+    _warn_untold(status_cut(status, before, after, addresses)[1], host, "", before, after, words, warn)
+    lost = dropped(addresses, before, after)
+    cut = _cut(host, addresses, before, after, status, words)
+    cut = cut and cut[1]
+    if not lost:
+        if cut:
+            raise QumuloError(cut)
+        return
+    shown = f"{host} ({', '.join(lost)})"
+    kept = [address for address in addresses if address not in lost and keeping(after, address, before) is not None]
+    if kept and not cut:
+        raise QumuloError(_partly_dropped(host, lost, kept, words is ROLE_WORDS))
+    ways = _ways(words, _first_remedy(before, after), False, f"keep {shown} in that document")
+    if words is ROLE_WORDS:
+        message = (
+            f"Step 3's network document would drop {shown}, the address this play connects to, which would cut this play off "
+            f"from the cluster at step 3. {_sentence(ways)}"
+        )
+    else:
+        message = f"the new network document would drop {shown}, the address this task connects to, which would cut this play off from the cluster; {ways}"
+    raise QumuloError(f"{message} {cut}" if cut else message)
+
+
+def _partly_dropped(host, lost, kept, in_role):
+    """_check_name_kept's refusal of a document that drops lost, some of the addresses of host, a name, and keeps the rest."""
+    lost, either = ", ".join(lost), kept[0] if len(kept) == 1 else f"one of {', '.join(kept)}"
+    if in_role:
+        return (
+            f"Step 3's network document would drop {host} ({lost}) and keep {', '.join(kept)}; the play, which stays on "
+            f"{host}, may try {lost} first on every request from step 3 on and wait out request_timeout there, or reach "
+            f"whatever answers on it. Set qumulo_api_host_after to {either}, or keep {host} ({lost}) in that document."
+        )
+    return (
+        f"the new network document would drop {host} ({lost}) and keep {', '.join(kept)}; this task, which stays on {host}, "
+        f"may try {lost} first on every request after the write and wait out request_timeout there, or reach whatever "
+        f"answers on it; set api_host_after to {either}, or keep {host} ({lost}) in that document"
+    )
+
+
+def dropped_after(
+    api_host_after, addresses, same, before, after, api_host_literal, allowed, in_role=False, status=None, api_host=None, held=None, kept=None, warn=None
+):
+    """The refusal of a canonical document, after, where it drops an address of api_host_after that before's ranges
+    hold, removes or retypes the network status places one on, or holds one only in a HOST network it adds; or where
+    api_host_after resolves to no address. network_config moves the play to api_host_after when it writes after, and
+    reads its write back there, flag or not. None where it keeps them.
+
+    held is the canonical document whose ranges the drop is judged against, before when None: a rebuild's preflight
+    gives the old edge's, since the newly formed edge's before holds none of its ranges. kept words the address the
+    role's refusal tells the play to move to, for an address that is not api_host's own, where "an address that document
+    keeps" would name one the play cannot reach; the role gives neither.
+
+    addresses are api_host_after's, and same says that they are api_host's own. api_host_literal says that api_host is
+    an IP address, whose drop needs the flag beside api_host_after, as a name's does not (check_api_host_kept), and
+    allowed that the flag is on, so the refusal asks for it only where it is off. in_role words the refusal for the
+    cluster_baseline role's step 2, which judges step 3's document, with the inventory's variables. status is the
+    /v3/network/status answer, which places an address no range of before holds; an Unavailable or a NotRead places
+    none. api_host is the play's address before the write: the refusal offers to leave api_host_after unset only where
+    after keeps all of its addresses. warn, where given, takes the warning for an address status cannot place among
+    networks after removes.
+
+    Each refusal offers only remedies that keep the play's connection (review of #640).
+    """
+    words = ROLE_WORDS if in_role else TASK_WORDS
+    if not addresses:
+        return _unresolved(api_host_after, words, api_host is None or _host_kept(api_host, before, after, status))
+    if in_role:
+        when = " before step 3 and from step 3 on" if same else " from step 3 on"
+    else:
+        when = " before and after the write" if same else " after the write"
+    _warn_untold(status_cut(status, before, after, addresses)[1], api_host_after, when, before, after, words, warn)
+    judged = before if held is None else held
+    unset = not same and (api_host is None or _host_kept(api_host, before, after, status))
+    # Where after drops or removes the network of an IP address in api_host, leaving it needs the flag too.
+    flagged = not same and not unset and api_host_literal and not allowed
+    removed = _cut(api_host_after, addresses, before, after, status, words, when, unset, flagged)
+    removed = removed and removed[1]
+    first = kept or _first_remedy(before, after)
+    # An address after holds only in a HOST network it adds gets the refusal that says so, held before or not.
+    fresh = {} if same else _fresh(addresses, after, before)
+    lost = [address for address in dropped(addresses, judged, after, before) if address not in fresh]
+    messages = [_on_new_host(api_host_after, fresh, after, words, first, unset, flagged)] if fresh else []
+    if lost:
+        messages.append(_dropped_message(api_host_after, lost, same, words, when, first, unset, api_host_literal and not allowed if same else flagged))
+    # Where the name has an address the status places on a network after removes too, keeping the dropped one is not enough.
+    messages += [removed] if removed else []
+    return " ".join(messages) or None
+
+
+def _dropped_message(api_host_after, lost, same, words, when, first, unset, flagged):
+    """dropped_after's refusal of the addresses of api_host_after, lost, that after drops from the ranges; flagged says
+    that a move to another address needs the flag too, since after drops api_host, an IP address, with the flag off."""
+    shown = _shown(api_host_after, lost)
+    if same:
+        ways = f"set {words.after} to {first}, or keep {shown} in that document" if first else f"keep {shown} in that document"
+    else:
+        ways = _ways(words, first, unset, None if first or unset else f"keep {shown} in that document")
+    if flagged and ways.startswith("set "):
+        ways = words.allow + ways[len("set") :]
+    if words is ROLE_WORDS:
+        return (
+            f"Step 3's network document would drop {shown}, the address this play connects to{when}, which would cut this "
+            f"play off from the cluster at step 3. {_sentence(ways)}"
+        )
+    return f"the new network document would drop {shown}, the address this task connects to{when}, which would cut this play off from the cluster; {ways}"
+
+
+def _unresolved(api_host_after, words, unset):
+    """dropped_after's refusal of an api_host_after that resolves to no address on the controller, where the client
+    resolves it too: the write would go out, and its read-back fail at the new address."""
+    ways = _ways(words, "a name that resolves or to an IP address", unset, None)
+    if words is ROLE_WORDS:
+        return (
+            f"From step 3 on this play connects to qumulo_api_host_after, {api_host_after}, which resolves to no address on the "
+            f"controller, so the play could not reach the cluster once step 3 has written its document. {_sentence(ways)}"
+        )
+    return (
+        f"api_host_after {api_host_after} resolves to no address on the controller, so this task could not reach the cluster "
+        f"once it has written the new document; {ways}"
+    )
+
+
+def _on_new_host(api_host_after, fresh, after, words, first, unset, flagged):
+    """dropped_after's refusal where after holds addresses of api_host_after, fresh, only in HOST networks it adds."""
+    names = _names(after)
+    ids = sorted(set(fresh.values()))
+    shown = _shown(api_host_after, sorted(fresh))
+    ways = _ways(words, first, unset, None) or f"keep {words.after} on a network the cluster already has"
+    if flagged and ways.startswith("set "):
+        ways = words.allow + ways[len("set") :]
+    on = f"HOST {_networks(ids, names)}, which {'is' if len(ids) == 1 else 'are'} not on the cluster yet and so cannot carry this play's connection"
+    if words is ROLE_WORDS:
+        return f"From step 3 on this play connects to qumulo_api_host_after, {api_host_after}, but {shown} is on {on}. {_sentence(ways)}"
+    return f"api_host_after {api_host_after} is the address this task connects to after the write, but {shown} is on {on}; {ways}"
 
 
 class NetworkConfig:
@@ -824,6 +1227,7 @@ class NetworkConfig:
         after = canonical_document(document)
         changed = not same_document(after, before)
         result = {}
+        shown_before = before  # the diff's before; _write gives the latest read, which its PUT was built on
         if not changed:
             after = before
         else:
@@ -839,7 +1243,7 @@ class NetworkConfig:
                 self._validate(document)
             else:
                 try:
-                    changed, after = self._write(response, result)
+                    changed, shown_before, after = self._write(response, result)
                 except QumuloError as e:
                     if rebound and e.details.get("changed"):  # the PUT went out, though its read-back did not confirm it
                         self.client.warnings.append(routes)
@@ -852,7 +1256,7 @@ class NetworkConfig:
         if self.notes:
             result["notes"] = self.notes
         if self.module._diff:
-            result["diff"] = {"before": self._named(before), "after": result[self.RETURN_KEY]}
+            result["diff"] = {"before": self._named(shown_before), "after": result[self.RETURN_KEY]}
         return result
 
     def _read_tenants(self):
@@ -948,7 +1352,36 @@ class NetworkConfig:
     def _check_continuity(self, before, after, tenants):
         if not self.params["allow_management_disruption"]:
             self._judge(before, after, dict(tenants))
-        check_api_host_kept(self.params, before, after)
+        host, moved_to = self.params["api_host"], self.params.get("api_host_after")
+        addresses = continuity.api_host_addresses(moved_to) if moved_to else []
+        # The refusal of an api_host_after that resolves to no address needs no status: it is not read for it.
+        status = self._status_for_addresses(before, after) if addresses or not moved_to else None
+        # Given step 2's status, the role's step 2 has given the cannot-tell warning.
+        warn = None if self.params.get("network_status") is not None else self.client.warnings.append
+        same = bool(moved_to) and continuity.same_addresses(host, moved_to)
+        if moved_to:  # the write moves the connection there
+            literal = literal_address(host) is not None
+            allowed = self.params["allow_management_disruption"]
+            message = dropped_after(moved_to, addresses, same, before, after, literal, allowed, status=status, api_host=host, warn=warn)
+            if message:  # for the same address it is check_api_host_kept's refusal too
+                raise QumuloError(message)
+        check_api_host_kept(self.params, before, after, status=status, warn=None if same else warn)
+
+    def _status_for_addresses(self, before, after):
+        """The network status that places the play's addresses for the drop checks: the one the role's step 2 read, when
+        given; else one read here where the write moves the play to api_host_after and an address of either is in no
+        range of before and kept in no range of after, which only the status can judge; else the one the continuity rule
+        read, if it did."""
+        if self.params.get("network_status") is not None:
+            return checked_status(self.params["network_status"], "network_status")
+        if self.params.get("network_status_unavailable") is not None:
+            return Unavailable(self.params["network_status_unavailable"])
+        host, moved_to = self.params["api_host"], self.params.get("api_host_after")
+        if continuity.moves(host, moved_to):
+            addresses = continuity.api_host_addresses(moved_to) + continuity.api_host_addresses(host)
+            if any(_status_placed(address, before, after) for address in addresses):
+                return read_status(self.client)
+        return self.client.memo.get("network_status")
 
     def _judge(self, before, after, tenants):
         """Spec 014's continuity rule on this task's own document: its PUT is a judged write."""
@@ -994,10 +1427,14 @@ class NetworkConfig:
         try:
             self.client.put(NETWORK_VALIDATE, body=sendable(document))
         except QumuloApiError as e:
-            raise QumuloError(f"the cluster refuses this network document: {e}") from None
+            raise QumuloError(f"the cluster refuses this network document: {e}", **e.details) from None
 
     def _write(self, response, result):
-        """(changed, the document after); a 412 re-read that already holds the wanted document writes nothing."""
+        """(changed, the document before, the document after); a 412 re-read that already holds the wanted document writes nothing.
+
+        The document before is the latest read, which after a 412 is the re-read: another client's change to a part the
+        task leaves alone stands, so the diff must not show it as the task's.
+        """
         last = {}
 
         def build(data):
@@ -1010,23 +1447,25 @@ class NetworkConfig:
         except QumuloMaybeApplied as lost:
             self.notes.append("write reconciled after a lost connection")
             self._move_connection(result)
-            return True, self._settle(last["want"], lost)
+            return True, last["have"], self._settle(last["want"], lost)
         self._move_connection(result)
         if written is None:
-            return False, last["have"]
-        return True, self._settle(last["want"])
+            return False, last["have"], last["have"]
+        return True, last["have"], self._settle(last["want"])
 
     def _move_connection(self, result):
         after = self.params.get("api_host_after")
         if after:
-            self.client.base = base_url(after, self.params["api_port"])
+            self.client.move_to(after, "api_host_after")
             result["api_host"] = after
 
     def _settle(self, want, lost=None):
-        observed = canonical_document(self.client.get(NETWORK).data)
+        with reading_back(lost) if lost else after_writes(["written the network document"]):
+            observed = canonical_document(self.client.get(NETWORK).data)
         if not same_document(want, observed):
-            cause = f"{lost}; reading back did not confirm it" if lost else "the network document did not converge"
-            raise QumuloError(cause, changed=True, expected=want, observed=observed)
+            if lost:
+                raise QumuloError(f"{lost}; reading back did not confirm it", changed=True, maybe_applied=True, expected=want, observed=observed)
+            raise QumuloError("the network document did not converge", changed=True, expected=want, observed=observed)
         return observed
 
 
@@ -1034,11 +1473,15 @@ AUTHORITATIVE_DNS = Route(
     "/v1/authoritative-dns/settings",
     ("GET", "PATCH"),
     etag="omit",
-    why="once the settings were written, the GET ETag never matches what PATCH checks, so an If-Match from it always fails 412 (QUIRK-024)",
+    why=(
+        "on Qumulo Core 7.10.3 and later, once the settings were written, the GET ETag never matches what PATCH checks, so an If-Match "
+        "from it fails 412 (QUIRK-024)"
+    ),
 )
 FQDN_AREA = "dns.fqdn"  # the part of the dns area the Terraform provider can own: the name, and whether the server answers
 FQDN_OPTIONS = ("enabled", "fqdn")
 MAX_RECORD_TTL = 3600
+TTL_GATE = "authoritative_dns.record_ttl_seconds"
 DNS_LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 MAX_NAME = 253
 
@@ -1083,6 +1526,18 @@ class AuthoritativeDns(Settings):
         ttl = self.params.get("record_ttl_seconds")
         if ttl is not None and not 0 <= ttl <= MAX_RECORD_TTL:
             raise QumuloError(f"record_ttl_seconds: {ttl} is not between 0 and {MAX_RECORD_TTL}")
+
+    @classmethod
+    def options(cls, data):
+        """The settings in the module's shape; record_ttl_seconds is null on a release whose settings have none, such as 7.10.0.3."""
+        return {**super().options(data), "record_ttl_seconds": data.get("record_ttl_seconds")}
+
+    def fetch(self):
+        # 0 is the API's default, which a capture of 7.10.3 or later holds where the TTL was never set. desired() keeps it
+        # off the wire on a release without the setting, so such a capture replays onto 7.10.0.3 with no write and no refusal.
+        if self.params.get("record_ttl_seconds"):
+            require(self.client, TTL_GATE, "record_ttl_seconds")
+        return super().fetch()
 
     def _check_ownership(self):
         if FQDN_AREA not in self.params["terraform_owned_areas"] or self.params["take_over_from_terraform"]:
@@ -1132,6 +1587,9 @@ class AuthoritativeDns(Settings):
             after["fqdn"] = self.fqdn
         if self.host_restrictions is not None:
             after["host_restrictions"] = self.host_restrictions
+        if self.params.get("record_ttl_seconds") == 0 and before["record_ttl_seconds"] is None:
+            # A read without the TTL is a release without the setting, such as 7.10.0.3, where 0 is what it already does.
+            after["record_ttl_seconds"] = None
         if self.params.get("enabled") and not after.get("fqdn"):
             raise QumuloError("enabled: true needs fqdn, since the cluster has no name to answer for")
         return after

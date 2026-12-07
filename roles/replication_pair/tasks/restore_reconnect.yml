@@ -1,9 +1,12 @@
 ---
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
-# Step 8's reconnect, after the record is marked. A definite refusal, one with no maybe_applied, clears the mark only
-# while R still reads DISCONNECTED on the target, so the next run may send it again; a lost answer keeps the mark, so
-# no second reconnect is ever sent. Either way the relationship fails with the action's way on.
+# Step 8's reconnect, after the record is marked. A failure with no maybe_applied clears the mark only while R still
+# reads DISCONNECTED on the target, so the next run may send it again; a lost answer keeps the mark, so no second
+# reconnect is ever sent. A refusal is such a failure, and so is the failed read of the record after a reconnect that
+# was answered, or lost and confirmed by reading, which has changed: true; there R no longer reads DISCONNECTED, so the
+# mark stays. The relationship then fails with the action's way on. When the role's own read of R fails too, the mark
+# stays, and the relationship fails with that read's error instead.
 - name: Reconnect R on the target, with no wait
   qumulo.cluster.replication_reverse:
     relationship_id: "{{ replication_pair_restore_action.options.relationship_id }}"

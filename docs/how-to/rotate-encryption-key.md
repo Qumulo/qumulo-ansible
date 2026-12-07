@@ -27,7 +27,7 @@ This section is for a cluster with its own key store.
 With a KMS key store, use [Rotate a KMS key](#rotate-a-kms-key) instead.
 
 Save this play as `rotate-key.yml` in the project directory.
-The `module_defaults` block is the header every playbook of the collection starts with
+The `module_defaults` block hands the inventory's connection variables to each module
 ([Check the connection](set-up-inventory.md#check-the-connection) shows it).
 
 ```yaml
@@ -43,7 +43,7 @@ The `module_defaults` block is the header every playbook of the collection start
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Rotate the encryption key when it is older than 90 days
@@ -148,17 +148,17 @@ from the configuration.
 ## If a run stops
 
 The module never sends a rotation twice.
-When the connection is lost after the module sent it, the module reads the key store again.
+When the connection is lost after the module sent it, or a gateway answers it with HTTP 502 or 504, the module reads the key store again.
 If the key store shows the rotation, the task succeeds and `notes` says it was confirmed by reading back.
-If it does not, the task fails with `maybe_applied: true`.
+If it does not, or the read fails, the task fails with `maybe_applied: true`.
 
 Run the check again and read what it says.
 If the key is still due, run the play again.
 [A run that stopped in the middle](respond-to-a-refusal.md#a-run-that-stopped-in-the-middle) says what to do with
 `maybe_applied`, and [why](../explanation/state-management.md#maybe-applied) the module never resends.
 
-If the cluster accepts the rotation but the key store still shows the old rotation time (or the old key), the task fails
-with `changed: true`.
+If the cluster accepts the rotation but the key store still shows the old rotation time (or the old key), or the read of
+the key store after the rotation fails, the task fails with `changed: true`.
 Run the check again before you retry.
 
 ## What next

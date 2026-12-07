@@ -11,13 +11,16 @@
     target_host: "{{ replication_failover_item.entry.target }}"
     source_cluster_uuid: "{{ qumulo_cluster_uuid }}"
     target_cluster_uuid: "{{ hostvars[replication_failover_item.entry.target].qumulo_cluster_uuid }}"
-    source_previous_cluster_uuids: "{{ qumulo_previous_cluster_uuids | default([]) }}"
-    source_replication_address: "{{ qumulo_replication_address | default(omit) }}"
-    source_replication_port: "{{ qumulo_replication_port | default(3712) }}"
-    target_replication_address: "{{ hostvars[replication_failover_item.entry.target].qumulo_replication_address | default(omit) }}"
-    target_replication_port: "{{ hostvars[replication_failover_item.entry.target].qumulo_replication_port | default(3712) }}"
+    source_previous_cluster_uuids: "{{ qumulo_previous_cluster_uuids | default([], true) }}"
+    source_replication_address: "{{ omit if qumulo_replication_address | default(none) is none else qumulo_replication_address }}"
+    source_replication_port: "{{ qumulo_replication_port | default(omit, true) }}"
+    target_replication_address: >-
+      {{ hostvars[replication_failover_item.entry.target].qumulo_replication_address
+         if hostvars[replication_failover_item.entry.target].qumulo_replication_address | default(none) is not none else omit }}
+    target_replication_port: "{{ hostvars[replication_failover_item.entry.target].qumulo_replication_port | default(omit, true) }}"
     source_relationships: >-
-      {{ omit if replication_failover_source_down | default(false) | bool else replication_failover_source_read.replication | default(omit) }}
+      {{ omit if replication_failover_source_down | default(false) | bool or replication_failover_source_read.replication | default(none) is none
+         else replication_failover_source_read.replication }}
     source_error: "{{ replication_failover_source_error | default(omit) }}"
     target_relationships: "{{ replication_failover_target_read.replication }}"
     source_tenancy: "{{ replication_failover_tenancy[inventory_hostname] | default(omit) }}"

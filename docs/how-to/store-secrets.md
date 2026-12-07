@@ -17,11 +17,11 @@ The secrets an inventory holds are:
 | The `admin` password of each cluster | `qumulo_api_password` | `vault_qumulo_api_password` in `host_vars/<host>.yml` |
 | An access token | `qumulo_api_token` | not in the example; [rotate it](rotate-access-token.md) |
 | The license document for an edge | `qumulo_capacity.license_document` | `vault_qumulo_license_document` in `host_vars/edge01.yml` |
-| The private key of the TLS certificate | `qumulo_ssl.private_key` | encrypted in place in `host_vars/edge01.yml` |
-| The password of a local user | `qumulo_local_users[].password` | encrypted in place in `host_vars/edge01.yml` |
+| The private key of the TLS certificate | `qumulo_ssl.private_key` | `vault_qumulo_ssl_private_key` in `host_vars/edge01.yml` |
+| The password of a local user | `qumulo_local_users[].password` | `vault_svc_backup_password` in `host_vars/edge01.yml` |
 | The keytab of a standalone Kerberos KDC | `qumulo_kerberos.keytab` | not in the example; [Encrypt a binary secret such as a keytab](#encrypt-a-binary-secret-such-as-a-keytab) |
 | The Active Directory join password | `qumulo_ad.join_password` | `vault_qumulo_ad_join_password` in `group_vars/qumulo_clusters.yml` |
-| A Nexus API token | `qumulo_nexus_api_token` | commented out in `group_vars/qumulo_clusters.yml`, encrypted in place |
+| A Nexus API token | `qumulo_nexus_api_token` | commented out in `group_vars/qumulo_clusters.yml`, as `vault_qumulo_nexus_api_token` |
 | A Nexus join key | `qumulo_monitoring.nexus_join_key` | not in the example |
 | The `admin` password of the new edge in an `edge_rebuild` replay | `edge_rebuild_admin_password` | not in the example; defaults to `qumulo_api_password` |
 | The new admin password during a rotation | `qumulo_api_password_after` | in `host_vars/<host>.yml` during a rotation only ([Rotate the admin password](rotate-admin-password.md)) |
@@ -93,26 +93,42 @@ afterwards: adoption writes `host_vars/<host>.yml` and refuses to replace one th
 ## Encrypt a value inside a dict or a list item
 
 A value inside a dict or a list item, such as `qumulo_ssl.private_key` or the `password` of an item in
-`qumulo_local_users`, can be encrypted in place, with no `vault_` variable:
+`qumulo_local_users`, takes the same form as a password: the encrypted value sits in a variable of its own, whose name
+starts with `vault_`, and the key refers to it.
 
-1. Run `ansible-vault encrypt_string --prompt`, press Enter at the variable name prompt to give none, and enter the
-   secret.
-2. Paste the `!vault |` block under the key, indented deeper than the key.
+1. Encrypt the secret, giving a `vault_` name, such as `vault_qumulo_ssl_private_key`, at the variable name prompt.
+
+   ```sh
+   ansible-vault encrypt_string --prompt
+   ```
+
+2. Paste the output at the top level of the host's file, not under the key.
+3. Set the key to a reference to it.
 
 ```yaml
 # inventory/host_vars/edge01.yml
+vault_qumulo_ssl_private_key: !vault |
+  $ANSIBLE_VAULT;1.1;AES256
+  ...
+vault_svc_backup_password: !vault |
+  $ANSIBLE_VAULT;1.1;AES256
+  ...
 qumulo_ssl:
   certificate: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/../files/edge01-chain.pem') }}"
-  private_key: !vault |
-    $ANSIBLE_VAULT;1.1;AES256
-    ...
+  private_key: "{{ vault_qumulo_ssl_private_key }}"
 qumulo_local_users:
   - name: svc-backup
     primary_group: Users
-    password: !vault |
-      $ANSIBLE_VAULT;1.1;AES256
-      ...
+    password: "{{ vault_svc_backup_password }}"
 ```
+
+Do not paste the `!vault |` block directly under the key.
+ansible-core 2.16 to 2.18 refuse a secret encrypted in place under a role option, at any depth or as a variable's whole
+value, before the role's first task; 2.19 and later accept it, and the `vault_` form works on all of them.
+Every secret in the table above is a role option except `qumulo_api_password`, `qumulo_api_token` and
+`qumulo_api_password_after`, which only modules take.
+[Troubleshooting](../reference/troubleshooting.md#the-inventory-and-the-cluster-disagree) has the message, and how to
+move an encrypted value into a `vault_` variable without encrypting it again.
 
 Verify with `baseline --check --diff` and the vault option from the steps above.
 A local password cannot be read back from the cluster ([G-PASSWORD](../reference/gaps.md);
@@ -256,9 +272,12 @@ read -rs QUMULO_PASSWORD_HUB01 && export QUMULO_PASSWORD_HUB01
 
 Host names must be valid in an environment variable name: letters, digits and `_`.
 
-A variable that is unset reads as an empty string, and the first task that connects fails with
-`set exactly one of api_password or api_token for <api_host>`
-([Troubleshooting](../reference/troubleshooting.md#connecting)).
+A variable that is unset reads as an empty string, which counts as no password. The first task that connects then fails
+with `set exactly one of api_password or api_token for <api_host>`
+([Troubleshooting](../reference/troubleshooting.md#connecting)), unless `QUMULO_API_PASSWORD` or `QUMULO_API_TOKEN` is
+exported too. In an inventory of one cluster, that host is then sent the exported one, when exactly one of the two is
+exported. In an inventory of several, such as the hub and the edge here, the task is refused, naming the host and the
+variable, and nothing is sent ([One cluster or several](../reference/variables.md#one-cluster-or-several)).
 A pipeline sets these variables from its secret store, as [Run the playbooks from a pipeline](pipeline.md) shows.
 
 ### From a secret store a Terraform root names

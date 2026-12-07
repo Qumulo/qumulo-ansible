@@ -9,7 +9,7 @@ import ssl
 from typing import ClassVar
 
 from ansible_collections.qumulo.cluster.plugins.module_utils import tls
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, QumuloUnreachable, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, QumuloUnreachable, Route, answered
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import SubsetUnavailable
 from ansible_collections.qumulo.cluster.plugins.module_utils.continuity import require_continuity
 from ansible_collections.qumulo.cluster.plugins.module_utils.dirsvc import joined_domain
@@ -214,8 +214,9 @@ class Readiness:
         """Poll the node state, without logging in, until it is one of wanted; check() fails a wrong cluster at once.
 
         Each read is bounded by the wait's own deadline, so an unreachable API costs wait_timeout, not retry_timeout.
-        Only an unreachable cluster or a server error is waited out; any other failure, such as a certificate that
-        does not verify or a host that is not a Qumulo cluster, fails at once.
+        An unreachable cluster, a server error and a cluster that is not ready are waited out, a 404 without Qumulo Core's
+        error class among them, which a host that is not a Qumulo cluster answers too; any other failure, such as a
+        certificate that does not verify, fails at once.
         """
         while True:
             try:
@@ -223,22 +224,32 @@ class Readiness:
             except (QumuloUnreachable, QumuloApiError) as e:
                 if not self.wait or (isinstance(e, QumuloApiError) and e.status < 500):
                     raise
-                last = f"unreachable ({e})"
+                # An unreachable read's own message names the address and says unreachable.
+                last = f"{self.host} is not ready ({e})" if answered(e) else str(e)
             else:
                 cluster_id = cluster_id or None
                 check(cluster_id, state)
                 if state in wanted or not self.wait:
                     return cluster_id, state
-                last = f"in state {state}"
+                last = f"{self.host} is in state {state}"
             if not self.pause():
-                raise QumuloError(f"{self.host} is {last}, not {' or '.join(sorted(wanted))} after {self.timeout}s")
+                raise QumuloError(f"{last}, not {' or '.join(sorted(wanted))} after {self.timeout}s")
 
     def root(self):
-        """Log in and read the root directory's attributes: the file system then serves requests."""
+        """Log in and read the root directory's attributes: the file system then serves requests.
+
+        A failure that says the cluster is not ready yet is one more poll: no answer, a status to the identity read but a
+        401, 403 or 407, a login answered 404 or 5xx, and any status to the root read but a 401 or 403, which a node still
+        starting can answer once the login has passed. An identity read answered 401, 403 or 407, and a login refused
+        with any other status, such as a redirect, a 400 or a 429, are plain QumuloErrors and fail at once: the address or
+        the credentials were refused, which polling cannot change.
+        """
         while True:
             try:
                 self.client.get(FILE_ATTRIBUTES, params={"ref": "/"}, retry_timeout=self.budget())
                 return
+            except QumuloUnreachable as e:  # such as the identity read or the login while a node restarts
+                error = e
             except QumuloApiError as e:
                 if e.status in (401, 403):
                     raise
@@ -488,8 +499,7 @@ class SslCertificate:
             self._check_continuity()
             served = {address: self.leaf for address in before}
             if not self.module.check_mode:
-                self._install()
-                served = self._wait()
+                served = self._wait(self._install())
         result = {"changed": changed, self.RETURN_KEY: {"sha256": self.leaf, "served": served}}
         if self.module._diff:
             result["diff"] = {"before": before, "after": {address: self.leaf for address in before}}
@@ -514,13 +524,15 @@ class SslCertificate:
             )
 
     def _install(self):
+        """PUT the certificate once; its lost answer when the connection was lost, else None."""
         body = {"certificate": self.params["certificate"], "private_key": self.params["private_key"]}
         try:
             self.client.put(SSL_CERTIFICATE, body=body)
-        except QumuloMaybeApplied:
-            pass  # the wait below shows whether the cluster took it
+        except QumuloMaybeApplied as lost:
+            return lost  # the wait shows whether the cluster took it
+        return None
 
-    def _wait(self):
+    def _wait(self, lost):
         """Probe until every address serves the new certificate; the cluster reloads it a moment after the PUT."""
         deadline = self.client.clock() + self.params["wait_timeout"]
         while True:
@@ -529,19 +541,23 @@ class SslCertificate:
                 try:
                     served[f"{host}:{port}"] = tls.sha256(tls.served_leaf(host, port, self.params["request_timeout"]))
                 except (OSError, ssl.SSLError) as e:
-                    served[f"{host}:{port}"] = f"unreachable ({e})"
+                    served[f"{host}:{port}"] = f"{UNREACHABLE} ({e})"
             stale = sorted(address for address, digest in served.items() if digest != self.leaf)
             if not stale:
                 return served
             left = deadline - self.client.clock()
             if left <= 0:
-                raise QumuloError(
-                    f"installed the certificate, but {', '.join(stale)} still serves {served[stale[0]]} after {self.params['wait_timeout']}s",
-                    changed=True,
-                    served=served,
+                each = ", ".join(
+                    f"{address} is {served[address]}" if served[address].startswith(UNREACHABLE) else f"{address} serves {served[address]}" for address in stale
                 )
+                unserved = f"not served after {self.params['wait_timeout']}s: {each}"
+                if lost:
+                    raise QumuloError(f"{lost}; the new certificate is {unserved}", changed=True, maybe_applied=True, served=served)
+                raise QumuloError(f"installed the certificate, but it is {unserved}", changed=True, served=served)
             self.client.sleep(min(PROBE_INTERVAL, left))
 
+
+UNREACHABLE = "unreachable"  # what served holds, with the error, for an address the probe could not read
 
 EDGE_CREATE = Route("/v2/cluster/unprotected-edge/create", ("POST",))
 

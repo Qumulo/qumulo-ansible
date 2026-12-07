@@ -40,7 +40,7 @@
                 ~ ', so its portals are not waited on.'}] -%}
         {%- elif rolling.hosts -%}
           {%- set found.reads = found.reads + [{'component': root, 'host': none, 'side': none, 'line':
-                root ~ "'s portal component took a rolling platform reboot on " ~ rolling.hosts | unique | join(', ')
+                root ~ "'s portal component took a rolling platform reboot on " ~ rolling.hosts | unique(case_sensitive=true) | join(', ')
                 ~ ', whose groups make its portals drop, so they are not waited on.'}] -%}
         {%- elif root in ansible_play_hosts -%}
           {%- set found.reads = found.reads + [{'component': root, 'host': root, 'side': 'hubs', 'line': none}] -%}
@@ -59,15 +59,26 @@
 - name: Wait for the portals to read ACTIVE
   qumulo.cluster.portal_info:
     gather_subset: ["{{ cluster_upgrade_portal_side }}"]
+    retry_timeout: 0
   vars:
     cluster_upgrade_portal_side: >-
       {{ (cluster_upgrade_portal_reads | selectattr('host', 'equalto', inventory_hostname) | first).side }}
+    cluster_upgrade_portal_active: >-
+      {{ cluster_upgrade_portal_read.portals is defined
+         and cluster_upgrade_portal_read.portals[cluster_upgrade_portal_side] | default([])
+         | rejectattr('status', 'equalto', 'ACTIVE') | list | length == 0 }}
   register: cluster_upgrade_portal_read
+  # A read that gets no answer, a cluster that is not ready and a server error are waited through, as while a node
+  # restarts; any other failed read ends the wait at once. Each read is sent once, with retry_timeout 0, and the wait
+  # ends once cluster_upgrade_peer_timeout has passed since the reading started, within one delay and one poll past
+  # it.
   until: >-
-    cluster_upgrade_portal_read.portals[cluster_upgrade_portal_side] | default([])
-    | rejectattr('status', 'equalto', 'ACTIVE') | list | length == 0
+    cluster_upgrade_portal_active | bool
+    or (cluster_upgrade_portal_read.portals is not defined and cluster_upgrade_portal_read is not qumulo.cluster.polled_past)
+    or cluster_upgrade_peer_started | qumulo.cluster.seconds_since('%Y-%m-%dT%H:%M:%S') >= cluster_upgrade_peer_timeout | int
   retries: "{{ (cluster_upgrade_peer_timeout | int / [cluster_upgrade_poll_delay | int, 1] | max) | round(0, 'ceil') | int }}"
   delay: "{{ cluster_upgrade_poll_delay | int }}"
+  failed_when: cluster_upgrade_portal_read.failed | default(false) or not cluster_upgrade_portal_active | bool
   ignore_errors: true
   when:
     - not upgrade_stop
@@ -84,8 +95,8 @@
   vars:
     cluster_upgrade_touching: >-
       {%- set found = namespace(entries=[]) -%}
-      {%- for entry in qumulo_replication_relationships | default([]) if entry.state | default('present') == 'present'
-            and (inventory_hostname in cluster_upgrade_hop.moves or entry.target | default('') in cluster_upgrade_hop.moves) -%}
+      {%- for entry in qumulo_replication_relationships | default([], true) if entry.state | default('present', true) == 'present'
+            and (inventory_hostname in cluster_upgrade_hop.moves or entry.target | default('', true) in cluster_upgrade_hop.moves) -%}
         {%- set found.entries = found.entries + [entry] -%}
       {%- endfor -%}
       {{ found.entries }}
@@ -110,20 +121,22 @@
           {%- set active = result is succeeded and result is not skipped -%}
           {%- set seconds = (((started - (ended.times | max)[:19] | to_datetime('%Y-%m-%dT%H:%M:%S')).total_seconds()
                 + ((result.attempts | default(1)) - 1) * cluster_upgrade_poll_delay | int) | int) if active and ended.times else none -%}
-          {%- set states = (result.portals | default({}))[read.side] | default([]) | map(attribute='status') | unique | join(', ') -%}
+          {%- set states = (result.portals | default({}))[read.side] | default([]) | map(attribute='status') | unique(case_sensitive=true) | join(', ') -%}
           {%- set found.entries = found.entries + [{'component': read.component, 'host': read.host, 'active': active, 'seconds': seconds,
                 'line': read.component ~ "'s portals read ACTIVE on " ~ read.host ~ '.' if active else
                         (read.component ~ "'s portals on " ~ read.host ~ ' did not read ACTIVE within ' ~ cluster_upgrade_peer_timeout
                          ~ ' seconds' ~ (': they read ' ~ states if states else '') ~ '.') if result.portals is defined else
+                        (read.component ~ "'s portals on " ~ read.host ~ ' could not be read within ' ~ cluster_upgrade_peer_timeout
+                         ~ ' seconds; its last read failed: ' ~ result.msg | default('no message')) if result is qumulo.cluster.polled_past else
                         (read.component ~ "'s portals could not be read on " ~ read.host ~ ': ' ~ result.msg | default('no message'))}] -%}
         {%- endif -%}
       {%- endfor -%}
       {%- for source in ansible_play_hosts if hostvars[source].cluster_upgrade_replication_read is defined
             and hostvars[source].cluster_upgrade_replication_read is not skipped -%}
         {%- set result = hostvars[source].cluster_upgrade_replication_read -%}
-        {%- for entry in hostvars[source].qumulo_replication_relationships | default([])
-              if entry.state | default('present') == 'present'
-              and (source in cluster_upgrade_hop.moves or entry.target | default('') in cluster_upgrade_hop.moves) -%}
+        {%- for entry in hostvars[source].qumulo_replication_relationships | default([], true)
+              if entry.state | default('present', true) == 'present'
+              and (source in cluster_upgrade_hop.moves or entry.target | default('', true) in cluster_upgrade_hop.moves) -%}
           {%- set name = source ~ ':' ~ entry.source_path ~ ' to ' ~ entry.target ~ ':' ~ entry.target_path -%}
           {%- set read = (result.replication | default({})).source_relationships | default([])
                 | selectattr('source_path', 'equalto', (entry.source_path | regex_replace('(.)/+$', '\\1')))

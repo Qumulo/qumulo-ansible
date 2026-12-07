@@ -120,3 +120,4 @@ def test_cluster_managed_by_qumulo_fails_clearly(fake_api, run_module):
     assert result["failed"] is True
     assert "this cluster's time is managed by Qumulo" in result["msg"]
     assert "remove the time settings from this cluster's baseline" in result["msg"]
+    assert (result["status"], result["error_class"]) == (400, "time_configuration_disabled_error")

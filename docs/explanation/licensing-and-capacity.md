@@ -296,6 +296,11 @@ happen from one that did:
 - When the gateway fails the cluster's call with a 5xx error page, rotate answers HTTP 400 `decode_error` with the page.
   The module reads the status and sends rotate again while the key is pending, backing off from two seconds to fifteen,
   until `retry_timeout` runs out (QUIRK-022).
+- When the read of the status after either answer fails, the task fails naming the rotate's answer and that read's
+  error, with the read's `status` and `error_class` when the cluster answered it, or `cluster_unanswered: true` when it
+  did not answer before the retry deadline, or `cluster_not_ready: true` when it answered as a cluster that is not ready.
+  The module does not take that failure for a refusal of the rotate, so it mints no new key and sends no other rotate.
+  [Troubleshooting](../reference/troubleshooting.md#a-failure-after-a-write-that-took-effect) gives the message.
 - A mint that the gateway answers with HTTP 502, 503 or 504, or whose connection is lost, is sent again until
   `retry_timeout` runs out, because nothing is stored on the cluster before the mint answers.
   A mint whose answer was lost may leave a spare key in the organization, which nothing uses.

@@ -5,7 +5,10 @@ lease."""
 
 from __future__ import annotations
 
+import json
 import math
+import os
+import shlex
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from urllib.parse import urlsplit
@@ -15,6 +18,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.client import Qumul
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import OBJECT_BACKED
 from ansible_collections.qumulo.cluster.plugins.module_utils.normalize import WEEK, canonical_days
 from ansible_collections.qumulo.cluster.plugins.module_utils.redaction import redact_text, redact_url
+from ansible_collections.qumulo.cluster.plugins.module_utils.replication import refuse_unknown_states
 from ansible_collections.qumulo.cluster.plugins.module_utils.restore_record import with_article
 from ansible_collections.qumulo.cluster.plugins.module_utils.upgrade_path import (
     Refusal,
@@ -46,7 +50,10 @@ OLDEST_TESTED_SOURCE = None
 REPLICATION_QUARTERS = 8  # replication keeps this many quarters of compatibility between its ends (Decision 2)
 UNLICENSED = frozenset({"LICENSE_STATE_NONE", "LICENSE_STATE_EXPIRED"})
 STARTED_ELSEWHERE = frozenset({"PREPARING", "COMMITTING", "COMMITTED"})  # the states F6 compares the image in
-DEFAULT_TIMEOUTS = {"wait": 3600, "reboot": 43200, "unblock": 14400, "peer": 1800}
+DEFAULT_TIMEOUTS = {"wait": 3600, "reboot": 43200, "unblock": 14400, "peer": 1800, "poll_delay": 30}
+# The seconds each of step 1's polls gets beyond the poll delay before its wait ends by the clock: the role's
+# cluster_upgrade_poll_allowance.
+POLL_ALLOWANCE = 10
 
 F11_INVENTORY = (
     "qumulo_upgrade_reboot is aggressive in the inventory for {host}. Aggressive reboots are chosen for one run only, with "
@@ -155,18 +162,12 @@ def f16_message(host, current, limit):
     )
 
 
-def w10_message(host, configured, declared, size):
-    """W10 for a declaration a platform upgrade ignores, or None: a set size, or rolling where every node reboots at once."""
-    if configured == 0:
-        if not (size or declared == "rolling"):
-            return None
-        ignored = f"; its qumulo_upgrade_reboot_set_size of {size} is ignored" if size else ""
+def w10_message(host, configured, declared):
+    """W10 for a declared rolling reboot that a platform upgrade ignores, since every node reboots at once, or None."""
+    if configured == 0 and declared == "rolling":
         return (
-            f"{host}'s configured node fault tolerance is 0, so a platform upgrade of {host} reboots every node at once, whatever "
-            f"qumulo_upgrade_reboot says{ignored}."
+            f"{host}'s configured node fault tolerance is 0, so a platform upgrade of {host} reboots every node at once, whatever qumulo_upgrade_reboot says."
         )
-    if declared == "all" and size:
-        return f"qumulo_upgrade_reboot is all for {host}, so its qumulo_upgrade_reboot_set_size of {size} is ignored."
     return None
 
 
@@ -256,16 +257,23 @@ def fleet_hops(hosts, *, limit=None, aggressive=False, timeouts=None, forks=None
     in_play, whether it is still in the play after its reads (default true); cluster_uuid, version, build, status (the
     upgrade status, its images redacted), protection ({type, configured_node_failures, remaining_node_failures}),
     license_state, unprotected_edge, cluster_kind, live_hub_portals, live_spoke_portals and unavailable_subsets, from
-    its reads; target, images (already redacted), reboot, reboot_set_size, maintenance_windows, window_timezone, after
+    its reads; target, images (already redacted), reboot, maintenance_windows, window_timezone, after
     and allow_limited_release, its qumulo_upgrade_* variables; portal_hub; relationships, its
-    qumulo_replication_relationships; and commit_record, {path, text} when a record is on disk. limit names the hosts
+    qumulo_replication_relationships; commit_record, {path, text} when a record is on disk; and restore_locks, the
+    paths of the restore lock the run takes for the host, one under each directory its restore takes its own under,
+    first the one where that restore keeps its records. limit names the hosts
     of ansible_limit, or None for the whole inventory. timeouts holds wait, reboot, unblock and peer, the role's
     cluster_upgrade_*_timeout, and forks and throttle are the play's forks and cluster_upgrade_prepare_throttle, for
     each hop's lease and its forks_warning, W6, which the role prints and the plan's warnings leave out. now is the
     run's start, as an aware datetime or an ISO 8601 string, for W11, which is not checked without it.
 
-    restore_files is {records, locks}, as qumulo.cluster.replication_restore_info lists them, for W1 (FR-016).
+    restore_files is {records, locks}, as qumulo.cluster.replication_restore_info lists them, for W1 (FR-016) and
+    lock_elsewhere, the F22 refusals of a lock host's live locks away from its restore_locks (Decision 19).
+
+    A relationship whose state upgrade.yml's state check refuses raises QumuloError, before any refusal with a code, for
+    a caller that runs without that check.
     """
+    refuse_unknown_states(relationships={h["name"]: h.get("relationships") for h in hosts})
     fleet, plan = _Fleet(hosts, limit), Plan()
     if aggressive and AGGRESSIVE_HELD:
         plan.refuse(None, "F11", F11_HELD)
@@ -274,7 +282,16 @@ def fleet_hops(hosts, *, limit=None, aggressive=False, timeouts=None, forks=None
     paths = _host_paths(fleet, plan)
     modes = {host: _reboot_mode(fleet, plan, host) for host in sorted(paths) if paths[host].hops}
     _check_reads(fleet, plan, paths)
-    output = {"hops": [], "lock_hosts": {}, "records": records, "skipped": [], "refusals": plan.refusals, "warnings": plan.warnings, "notes": plan.notes}
+    output = {
+        "hops": [],
+        "lock_hosts": {},
+        "lock_elsewhere": {},
+        "records": records,
+        "skipped": [],
+        "refusals": plan.refusals,
+        "warnings": plan.warnings,
+        "notes": plan.notes,
+    }
     if plan.refusals:
         return output
     paths = align_split(paths, list(fleet.components.values()))
@@ -285,7 +302,7 @@ def fleet_hops(hosts, *, limit=None, aggressive=False, timeouts=None, forks=None
     rebooted = {h for hop in hops for h, entry in hop["hosts"].items() if entry["reboots_only"]}
     output["lock_hosts"] = _lock_hosts(fleet, plan, moved, rebooted)
     _replication_range(fleet, plan, paths, hops)
-    _restore_warnings(fleet, plan, moved | rebooted, output["lock_hosts"], restore_files or {})
+    output["lock_elsewhere"] = _restore_files(fleet, plan, moved | rebooted, output["lock_hosts"], restore_files or {})
     timeouts = {**DEFAULT_TIMEOUTS, **(timeouts or {})}
     for hop in hops:
         sources = [paths[h].current for h in hop["moves"]]
@@ -436,7 +453,8 @@ def _check_reads(fleet, plan, paths):
                 f"qumulo.cluster.edge_license_complete -i <inventory> -l {host} before the run.",
             )
         if OLDEST_TESTED_SOURCE:
-            oldest, date = OLDEST_TESTED_SOURCE
+            # ansible-core 2.16's pylint takes OLDEST_TESTED_SOURCE for its None placeholder here, despite the if.
+            oldest, date = OLDEST_TESTED_SOURCE  # pylint: disable=unpacking-non-sequence
             if current < ClusterVersion.parse(oldest):
                 plan.warn("W5", host, f"{host} runs {current}, older than {oldest}, the oldest release the collection's tests have upgraded from ({date}).")
 
@@ -480,28 +498,18 @@ def _portal_counts(fleet, plan, host):
 
 
 def _reboot_mode(fleet, plan, host):
-    """The host's reboot mode without aggressive: F20 for a rolling prepare's count, W10 for a declaration ignored."""
+    """The host's reboot mode without aggressive, with W10 for a declaration ignored."""
     h = fleet.hosts[host]
     configured = (h.get("protection") or {}).get("configured_node_failures")
-    declared, size = h.get("reboot"), h.get("reboot_set_size")
-    warning = w10_message(host, configured, declared, size)
+    declared = h.get("reboot")
+    warning = w10_message(host, configured, declared)
     if warning:
         plan.warn("W10", host, warning)
     if configured == 0:
         if not warning and declared != "all":
             plan.note(host, f"{host} reboots every node at once on a platform upgrade, since its configured node fault tolerance is 0.")
         return "all"
-    if declared == "all":
-        return "all"
-    if size and configured is not None and size > configured:
-        plan.refuse(
-            host,
-            "F20",
-            f"{host}: qumulo_upgrade_reboot_set_size is {size}, above {host}'s configured node fault tolerance of {configured}, which "
-            f"Qumulo Core would refuse at the prepare. Set it to {configured} or lower for {host}, or leave it unset so the server "
-            "sizes the groups.",
-        )
-    return "rolling"
+    return "all" if declared == "all" else "rolling"
 
 
 def aggressive_scope(host, protection):
@@ -654,16 +662,21 @@ def _lock_hosts(fleet, plan, moved, rebooted):
     return {host: sorted({host, *fleet.targets[host]}) for host in sorted(locks)}
 
 
-def _restore_warnings(fleet, plan, touched, lock_hosts, restore_files):
-    """W1 for each open restore record, and each live restore lock on a host outside lock_hosts, once for each host
-    the plan moves or reboots among those it names (FR-016, Decision 48); a lock on a lock host is the lock step's
-    (F22).
+def _restore_files(fleet, plan, touched, lock_hosts, restore_files):
+    """What the scan's restore files mean for the run: W1 for each open restore record, and each live restore lock on a
+    host outside lock_hosts, once for each host the plan moves or reboots among those it names (FR-016, Decision 48); and
+    {lock host: [refusal]} for each live lock on a lock host anywhere but its restore_locks, the locks the run takes.
+
+    A live lock on a lock host is the lock step's (F22, Decision 19). The take refuses one at any of restore_locks, but
+    not one elsewhere, as one a restore took under an earlier setting of replication_pair_artifact_dir or
+    edge_rebuild_artifact_dir, so the playbook fails the host with each refusal here before its take. A host that gives
+    no restore_locks leaves every lock to the take.
 
     A record names its edge, its key's target host and the edge's present targets, since the key's hash leaves the
     target host out, so a record outlives a rename of it, and the restore acts on the inventory's target. A lock names
-    its host and that host's present targets.
+    its host and that host's present targets. A file the scan lists under two spellings that expand to one path counts once.
     """
-    for record in restore_files.get("records") or ():
+    for record in _once(restore_files.get("records")):
         edge, key = record["host"], record["key"]
         named = {edge, *fleet.targets.get(edge, ()), *([key["target_host"]] if key.get("target_host") else [])}
         for host in sorted(named & touched):
@@ -672,12 +685,24 @@ def _restore_warnings(fleet, plan, touched, lock_hosts, restore_files):
                 host,
                 f"{host}: an open restore record, {record['path']}, shows that the restore of {key['source_path']} on {edge} has not finished. "
                 f"The upgrade goes on, and restarts {host} between two of the restore's steps. Afterwards, run ansible-playbook "
-                f"qumulo.cluster.replication_restore -i <inventory> -l {edge}, which finishes the restore and removes the record. If the "
-                "relationship was reconnected by hand, remove the record.",
+                f"qumulo.cluster.replication_restore -i <inventory> -l {edge}{_resume(fleet, edge, _artifact_dir(record['path']))}, which finishes the restore "
+                "and removes the record. If the relationship was reconnected by hand, remove the record.",
             )
-    for lock in restore_files.get("locks") or ():
+    # A run locks its host under each of its directories, so the scan lists its lock once per directory.
+    runs = {}
+    for lock in _once(restore_files.get("locks")):
+        if lock["liveness"] == "live":
+            # A live run's files share its host, holder, controller and process, and no two live runs on one controller
+            # at a time share all four.
+            runs.setdefault((lock["host"], lock["holder"], lock["controller"], lock["pid"]), []).append(lock)
+    elsewhere = {}
+    for copies in runs.values():
+        lock = copies[0]
         edge = lock["host"]
-        if lock["liveness"] != "live" or edge in lock_hosts:
+        if edge in lock_hosts:
+            taken = fleet.hosts.get(edge, {}).get("restore_locks")
+            if not any(_is_taken(copy["path"], taken) for copy in copies):
+                elsewhere.setdefault(edge, []).append(_elsewhere_refusal(edge, lock, taken, _records_dir(fleet, edge, copies)))
             continue
         for host in sorted({edge, *fleet.targets.get(edge, ())} & touched):
             held = (
@@ -690,9 +715,86 @@ def _restore_warnings(fleet, plan, touched, lock_hosts, restore_files):
             else:
                 then = (
                     f" The upgrade goes on, and may restart {host} between two of the restore's steps. Afterwards, if that run stopped, run "
-                    f"ansible-playbook qumulo.cluster.replication_restore -i <inventory> -l {edge}, which finishes the restore and removes the record."
+                    f"ansible-playbook qumulo.cluster.replication_restore -i <inventory> -l {edge}{_resume(fleet, edge, _records_dir(fleet, edge, copies))}, "
+                    "which finishes the restore and removes the record."
                 )
             plan.warn("W1", host, held + then)
+    return elsewhere
+
+
+def _elsewhere_refusal(edge, lock, taken, records_dir):
+    """The refusal of a lock host whose live lock is none of the locks the run takes; ' under way since ' marks it F22."""
+    holder = "an upgrade" if lock["holder"] == "upgrade" else with_article(lock["holder"])
+    return (
+        f"{lock['path']} shows {holder} of {edge} under way since {lock['start_time']}, by ansible-playbook process {lock['pid']} on "
+        f"{lock['controller']}, with a lease until {lock['lease_expiry']}. It is not among the locks this run takes, {_and(taken)}: that run most likely "
+        "started under an earlier setting of replication_pair_artifact_dir or edge_rebuild_artifact_dir, or under an earlier version of this "
+        "collection. Run again once it ends or its lease runs out; if that run was a restore that stopped, resume it with "
+        f"replication_pair_artifact_dir set to {records_dir}, from {lock['controller']}, the controller that ran it. Remove the "
+        "file only if that process is gone."
+    )
+
+
+def _records_dir(fleet, edge, copies):
+    """The artifact directory where the run whose lock files of edge are copies keeps its restore records: the one its
+    take wrote into them. A lock that names none, as 0.1.0's or an upgrade's, is read by where its copies are: the
+    first of edge's directories when a copy is under it, else one outside edge's directories, as under an earlier
+    setting, else the earliest of edge's directories that holds one."""
+    named = next((copy["artifact_dir"] for copy in copies if copy.get("artifact_dir")), None)
+    if named:
+        return named
+    listed = [_expanded(_artifact_dir(path)) for path in fleet.hosts.get(edge, {}).get("restore_locks") or ()]
+
+    def rank(directory):
+        expanded = _expanded(directory)
+        if expanded not in listed:
+            return 1
+        return 0 if listed.index(expanded) == 0 else 1 + listed.index(expanded)
+
+    return min((_artifact_dir(copy["path"]) for copy in copies), key=rank)
+
+
+def _resume(fleet, edge, directory):
+    """The setting a restore of edge needs to read its records under directory, when that is not the first of edge's
+    directories, where a restore under the present settings keeps them; empty otherwise."""
+    taken = fleet.hosts.get(edge, {}).get("restore_locks")
+    if not taken or _expanded(directory) == _expanded(_artifact_dir(taken[0])):
+        return ""
+    # Quoted for -e's key=value parsing, then for the shell, so a directory with a space or a quote stays one value.
+    setting = f"replication_pair_artifact_dir={directory}" if shlex.quote(directory) == directory else f"replication_pair_artifact_dir={json.dumps(directory)}"
+    return f" -e {shlex.quote(setting)}"
+
+
+def _artifact_dir(lock_path):
+    """The artifact directory of <dir>/<host>/restore/lock."""
+    return os.path.dirname(os.path.dirname(os.path.dirname(lock_path)))
+
+
+def _once(files):
+    """Each scanned file once, by its expanded path, the first spelling kept."""
+    seen = set()
+    for found in files or ():
+        if _expanded(found["path"]) not in seen:
+            seen.add(_expanded(found["path"]))
+            yield found
+
+
+def _and(items):
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _is_taken(path, restore_locks):
+    """Whether the scanned lock at path is one of restore_locks, the locks the run takes, or any lock when restore_locks
+    is None.
+
+    All are expanded as the scan's and the take's path options expand them, environment variables then ~, and resolved
+    as the take resolves them."""
+    return restore_locks is None or _expanded(path) in {_expanded(taken) for taken in restore_locks}
+
+
+def _expanded(path):
+    """path as the kernel resolves it, through symbolic links and then .., where the lock plugin takes its locks."""
+    return os.path.realpath(os.path.expanduser(os.path.expandvars(path)))
 
 
 def _replication_range(fleet, plan, paths, hops):
@@ -1077,20 +1179,29 @@ def _batches(count, width):
     return math.ceil(count / width) if width and count else min(count, 1)
 
 
+def _step_1_clock(timeout, delay):
+    """When one of step 1's waits ends by the clock, as the role's until counts it: a retry for each delay of the
+    timeout, a delay below 1 counting as 1, each given the delay, at least 0, and POLL_ALLOWANCE more."""
+    return math.ceil(timeout / max(delay, 1)) * (max(delay, 0) + POLL_ALLOWANCE)
+
+
 def hop_lease(hop, timeouts, forks=None, throttle=None):
     """The hop's bound in seconds, the restore lock's lease for it (FR-031).
 
-    timeouts holds wait, reboot, unblock and peer, the role's cluster_upgrade_*_timeout, and request, the prepare's own
-    request timeout. Each step's part counts the batches forks makes of its hosts; step 2 and step 3's prepare-again
-    task count theirs from the smaller of forks and throttle.
+    timeouts holds wait, reboot, unblock and peer, the role's cluster_upgrade_*_timeout, poll_delay, its
+    cluster_upgrade_poll_delay, and request, the prepare's own request timeout. Step 1's two waits count at their clock,
+    not the last delay and poll each can take past it.
+    Each step's part counts the batches forks makes of its hosts; step 2 and step 3's prepare-again task count theirs
+    from the smaller of forks and throttle.
     """
     wait, reboot, request = timeouts["wait"], timeouts["reboot"], timeouts["request"]
+    step_1 = _step_1_clock(reboot, timeouts["poll_delay"]) + _step_1_clock(timeouts["unblock"], timeouts["poll_delay"])
     moved = len(hop["moves"])
     prepares = min(w for w in (forks, throttle) if w) if forks or throttle else None
-    # A prepare: its request, the wait for PREPARED, the lost answer's read-back, the wait for a count's tolerance, and
-    # the wait after a 409 "still rebooting".
+    # A prepare: its request, the wait for PREPARED, the lost answer's read-back, the preflight's wait before it, and the
+    # wait after a 409 "still rebooting".
     prepare = request + wait + request + wait + reboot
-    lease = (reboot + timeouts["unblock"]) * _batches(moved, forks) + 2 * prepare * _batches(moved, prepares) + wait * _batches(moved, forks)
+    lease = step_1 * _batches(moved, forks) + 2 * prepare * _batches(moved, prepares) + wait * _batches(moved, forks)
     split = {h for marks in hop["components"].values() if marks["split"] for h in marks["moving"]}
     for step in hop["steps"]:
         prepares_again = (step["wave"] or 0) > 0 or any(h in split for h in step["hosts"])

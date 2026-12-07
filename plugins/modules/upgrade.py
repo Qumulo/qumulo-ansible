@@ -81,8 +81,8 @@ options:
   ready_to_commit:
     description:
       - With O(state=prepared), also check that the cluster may commit now. The preflight must clear, and the image must
-        hold O(version). On a platform upgrade, the current node fault tolerance must reach O(reboot_set_size), and with
-        O(reboot=all) it must be back at the configured tolerance. Each of those is waited for up to O(wait_timeout).
+        hold O(version). On a platform upgrade with O(reboot=all), the current node fault tolerance must be back at the
+        configured tolerance. Each of those is waited for up to O(wait_timeout).
     type: bool
     default: false
   prepare:
@@ -101,18 +101,12 @@ options:
     description:
       - How a platform upgrade reboots its hosts. V(rolling) reboots them in groups, each once the cluster has
         reprotected; V(all) reboots every host at once.
-      - Unset, the reboots are rolling.
+      - Unset, the reboots are rolling. A rolling reboot takes Qumulo Core's own group size, the current node fault
+        tolerance minus one, at least one; the module sends no count.
       - A cluster whose configured node fault tolerance is 0 reboots every host at once whatever this says, with a
         warning when a declaration is ignored.
     type: str
     choices: [rolling, all]
-  reboot_set_size:
-    description:
-      - How many nodes a rolling reboot takes at once, at least 1. Unset, Qumulo Core uses its own, the current tolerance
-        minus one, at least one (G-UPGRADE-COUNT).
-      - The prepare waits up to O(wait_timeout) for the current node fault tolerance to reach it.
-      - Ignored, with a warning, when the reboot is not rolling.
-    type: int
   verify_in_check_mode:
     description:
       - In check mode, also run verify, which downloads the whole image on every node and installs nothing.
@@ -132,7 +126,7 @@ options:
       - The name this module's messages and returns give the cluster. Defaults to O(api_host).
       - The C(qumulo.cluster.cluster_upgrade) role always sets it, to the inventory host's name. When it is set, the
         refusals name the role's and the inventory's settings, such as C(cluster_upgrade_wait_timeout) and
-        C(qumulo_upgrade_reboot_set_size), in place of O(wait_timeout) and O(reboot_set_size).
+        C(cluster_upgrade_reboot_timeout), in place of O(wait_timeout) and O(reboot_timeout).
       - When it is set, the module does not warn that a reboot declaration is ignored; M(qumulo.cluster.upgrade_plan) gives
         that warning instead.
     type: str
@@ -224,94 +218,91 @@ notes:
     exception is a commit found still PREPARED, with the REST API answering throughout, which is sent once more.
   - While a reboot is under way, the preflight reads degraded for the nodes the reboot has taken, and that is waited
     out as the reboot (G-UPGRADE-BLOCKED). A degraded preflight outside a reboot fails at once.
+  - A preflight whose reason says that software upgrades are externally managed, as a Qumulo Core container's does from
+    7.11.1, fails at once, before any write, as a deployment that cannot upgrade in band (F8). Check mode refuses it with
+    the same F8 where it would otherwise list it among the waits, which is before a prepare and at the readiness check
+    of a PREPARED cluster. Check mode with O(state=verified) does not look at the preflight, so it refuses such a
+    deployment only with O(verify_in_check_mode); Qumulo Core refuses the verify, and the module gives that refusal as
+    F8 too.
   - Qumulo Core's own refusals, such as an unlicensed edge's (G-UPGRADE-LICENSE), are passed on with its words, and with
     a line saying every node must reach a URL image when the refusal could come from an unreachable URL.
-  - "Registers: G-ACTIONS, G-UPGRADE-ONESHOT, G-UPGRADE-RECORD, G-UPGRADE-LETTER, G-UPGRADE-PATH, G-UPGRADE-COUNT,
+  - "Registers: G-ACTIONS, G-UPGRADE-ONESHOT, G-UPGRADE-RECORD, G-UPGRADE-LETTER, G-UPGRADE-PATH,
     G-UPGRADE-BLOCKED, G-UPGRADE-LICENSE."
 """
 
 EXAMPLES = r"""
-# edge01_connection holds the connection options, such as {api_host: edge01.example.com, api_username: admin,
-# api_password: "{{ vault_edge01_password }}"}. image_url is the image's full URL, presigned query string included.
+# edge01 is an inventory host: each task takes its connection from the host's qumulo_* variables, through cluster.
+# image_url is the image's full URL, presigned query string included.
 - name: Upgrade one cluster to 7.11.0 and wait for its reboots
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: https://images.example.com/qumulo/qumulo_core_7.11.0.qimg
     state: rebooted
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
 
 - name: Preview the upgrade without sending anything but reads
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: /upgrades/qumulo_core_7.11.0.qimg
     version: "7.11.0"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
   check_mode: true
   diff: true
   register: upgrade_prediction
 
 - name: Preview the upgrade and run verify on every node
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: /upgrades/qumulo_core_7.11.0.qimg
     version: "7.11.0"
     verify_in_check_mode: true
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
   check_mode: true
 
 - name: Verify the image on every node, installing nothing
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: https://images.example.com/qumulo/qumulo_core_7.11.0.qimg
     state: verified
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
 
 - name: Prepare from a presigned URL, and check the cluster may commit now
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: "{{ [image_url] | qumulo.cluster.redact_images | first }}"
     image_secret: "{{ image_url | qumulo.cluster.url_secret }}"
     version: "7.11.0"
     state: prepared
     ready_to_commit: true
-    commit_record: "{{ playbook_dir }}/artifacts/{{ inventory_hostname }}/upgrade/commit.yml"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
+    commit_record: "{{ playbook_dir }}/artifacts/edge01/upgrade/commit.yml"
 
 - name: Commit a cluster that an earlier task prepared, and refuse to prepare it again
-  # image, image_secret, version, commit_record, reboot, reboot_set_size and allow_upgrade_from_limited_release must be the
-  # ones the prepare sent, or the commit is refused. This task repeats the prepare example above.
+  # image, image_secret, version, commit_record, reboot and allow_upgrade_from_limited_release must be the ones the
+  # prepare sent, or the commit is refused. This task repeats the prepare example above.
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: "{{ [image_url] | qumulo.cluster.redact_images | first }}"
     image_secret: "{{ image_url | qumulo.cluster.url_secret }}"
     version: "7.11.0"
     state: committed
     prepare: false
-    commit_record: "{{ playbook_dir }}/artifacts/{{ inventory_hostname }}/upgrade/commit.yml"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
+    commit_record: "{{ playbook_dir }}/artifacts/edge01/upgrade/commit.yml"
 
 - name: Reboot every node at once, in one outage, instead of in groups
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: https://images.example.com/qumulo/qumulo_core_7.11.0.qimg
     state: rebooted
     reboot: all
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
 
-- name: Reboot two nodes at a time and give the reboots a day
-  # Leave reboot_set_size unset to take Qumulo Core's own size, which suits most clusters.
+- name: Reboot in Qumulo Core's own rolling groups and give the reboots a day
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: https://images.example.com/qumulo/qumulo_core_7.11.0.qimg
     state: rebooted
     reboot: rolling
-    reboot_set_size: 2
     reboot_timeout: 86400
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
 
 - name: Commit only inside a weekend maintenance window
   # Outside the window the task still prepares, then refuses the commit and leaves the cluster prepared.
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: https://images.example.com/qumulo/qumulo_core_7.11.0.qimg
     maintenance_windows:
       - start_hour: 22
@@ -320,33 +311,28 @@ EXAMPLES = r"""
         end_minute: 0
         on_days: [SAT, SUN]
     window_timezone: America/Los_Angeles
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
 
 - name: Wait for the reboots of an upgrade that was already committed
   qumulo.cluster.upgrade:
+    cluster: edge01
     version: "7.11.0"
     state: rebooted
     commit: false
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
 
 - name: Upgrade a cluster that runs a limited release, at the direction of Qumulo Care
   # Set this only when Qumulo Care directs it. Below 7.11.0 the waiver needs the build Qumulo Care names.
   qumulo.cluster.upgrade:
+    cluster: edge01
     image: https://images.example.com/qumulo/qumulo_core_7.11.0.qimg
     version: "7.11.0"
     build: "393623.1.1"
     allow_upgrade_from_limited_release: true
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
 
 - name: Upgrade, and on a failure say whether a write may have been applied
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ edge01_connection }}"
   block:
     - name: Upgrade edge01 to 7.11.0
       qumulo.cluster.upgrade:
+        cluster: edge01
         image: https://images.example.com/qumulo/qumulo_core_7.11.0.qimg
   rescue:
     - name: Fail with the module's message and whether its write may have been applied
@@ -378,7 +364,7 @@ plan:
       type: list
       elements: str
     reboot:
-      description: The reboot mode the prepare sends, C(mode), and the set size, C(set_size), if any.
+      description: The reboot mode the prepare sends, C(mode).
       type: dict
     waiver:
       description: The limited-release waiver the task sends, as its C(parameter), and the rules it C(lifts).
@@ -396,14 +382,14 @@ plan:
     image_redacted: https://images.example.com/qumulo/qumulo_core_7.11.0.qimg
     phases: [prepare, commit, reboots]
     waits: []
-    reboot: {mode: rolling, set_size: null}
+    reboot: {mode: rolling}
 cluster_uuid:
   description: The cluster's UUID, read from GET /v1/node/state before any write. V(null) on a failure before it was read.
   returned: always, except on a refusal before the first request
   type: str
 image_redacted:
   description: The image without its URL's query string and user information. V(null) when no O(image) is given.
-  returned: always, except on a refusal of a missing O(image), of O(maintenance_windows) or of O(reboot_set_size)
+  returned: always, except on a refusal of a missing O(image) or of O(maintenance_windows)
   type: str
 from:
   description: The release and build the cluster ran when the task started. V(null) on a failure before the version was read.
@@ -458,9 +444,9 @@ commit_sent:
   returned: always, except on a refusal before the first request
   type: bool
 reboot:
-  description: The reboot this task's settings give. C(mode) is V(rolling) or V(all), or V(none)
-    once the image reads software-only; C(set_size) is the rolling set size sent, or V(null); C(seconds) is the seconds
-    the task waited for the reboots, or V(null) when it waited for none. V(null) on a failure before the version was read.
+  description: The reboot this task's settings give. C(mode) is V(rolling) or V(all), or V(none) once the image reads
+    software-only; C(seconds) is the seconds the task waited for the reboots, or V(null) when it waited for none. V(null)
+    on a failure before the version was read.
   returned: always, except on a refusal before the first request
   type: dict
 waiver:
@@ -513,7 +499,6 @@ ARGUMENT_SPEC = {
     "prepare": {"type": "bool", "default": True},
     "commit": {"type": "bool", "default": True},
     "reboot": {"type": "str", "choices": ["rolling", "all"]},
-    "reboot_set_size": {"type": "int"},
     "verify_in_check_mode": {"type": "bool", "default": False},
     "allow_upgrade_from_limited_release": {"type": "bool", "default": False},
     "host_name": {"type": "str"},
@@ -537,10 +522,6 @@ ARGUMENT_SPEC = {
 
 def main():
     module = qumulo_module(ARGUMENT_SPEC, required_by={"maintenance_windows": "window_timezone"})
-    size = module.params["reboot_set_size"]
-    if size is not None and size < 1:
-        # Qumulo Core refuses 0 only after every node has downloaded the image.
-        module.fail_json(msg=f"reboot_set_size must be at least 1, not {size}; leave it unset so Qumulo Core sizes the groups")
     run_resource(module, Upgrade)
 
 

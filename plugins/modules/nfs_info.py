@@ -37,15 +37,12 @@ notes:
     GET /v1/multitenancy/nfs/settings/, which answers a list of key and value pairs, one for each override.
     V(exports) and V(tenant_settings) also GET /v1/multitenancy/tenants/ for the tenant names, which needs
     PRIVILEGE_TENANT_READ. V(tenant_settings) reads the override list only when it could read the tenant list."
-  - Qumulo marks the C(/v3/nfs/exports/) route the V(exports) subset reads as preview in Qumulo Core 7.10.3 and
-    7.11.0; a later Qumulo Core release may change it.
-  - The C(tenant) of the V(exports) subset and the V(tenant_settings) subset resolve through the multitenancy REST API,
-    which Qumulo marks as preview; a later Qumulo Core release may change it.
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Read the exports and the server settings
   qumulo.cluster.nfs_info:
   register: nfs

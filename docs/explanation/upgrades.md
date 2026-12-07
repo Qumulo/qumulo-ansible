@@ -143,11 +143,11 @@ the same time.
 
 ### Why the play is linear
 
-The role runs only in a linear play without `serial`, and its first task refuses a play that runs in batches. The hops'
-barriers, the waves of a portal component and the way a failed host's unit is held across the whole play all depend on
-every host being at the same task at the same time. With `serial`, a host of a component could be several tasks ahead of
-its spoke. The role also runs its hosts with a local connection, because each module call writes its commit record on
-the controller.
+The role runs only in a linear play without `serial`, and a check at its start refuses a play that runs in batches. The
+hops' barriers, the waves of a portal component and the way a failed host's unit is held across the whole play all
+depend on every host being at the same task at the same time. With `serial`, a host of a component could be several
+tasks ahead of its spoke. The role also runs its hosts with a local connection, because each module call writes its
+commit record on the controller.
 
 Two pacing options exist for what lock-step puts on shared resources. The role reads a cluster's reboot status
 every `cluster_upgrade_poll_delay` seconds while step 1 waits out a reboot, and each read asks every node for its boot
@@ -253,13 +253,15 @@ A cluster whose configured node fault tolerance is 0, such as an unprotected edg
 three nodes, has no tolerance to roll with, so it reboots every host at once whatever `qumulo_upgrade_reboot` says. The
 plan warns where a declaration is ignored (W10).
 
-Qumulo Core sizes each rolling group at the current tolerance minus one, and at least one. This is the choice the
-collection recommends, and `qumulo_upgrade_reboot_set_size` is best left unset, for the reason G-UPGRADE-COUNT records:
-Qumulo Core checks a declared count only after every node has downloaded the image, and again after every node is armed
-to start the new build. A count above the configured tolerance is refused at plan time, and one above the current
-tolerance is waited for before the prepare and at each readiness check. A drop in the tolerance after the last of
-those checks still gets through, and then Qumulo Core refuses at the commit's own check, which leaves every node armed
-and nothing restarted. Only an unset count avoids the state, because the server then makes no check of its own.
+Qumulo Core sizes its rolling groups once, when the commit sets the reboot up, at the current tolerance minus one, and
+at least one. The collection sends no count, so a rolling reboot always takes that size. `qumulo.cluster` 0.1.0 let a
+run declare a count with `qumulo_upgrade_reboot_set_size`; 0.2.0 removed it. A declared count was checked by Qumulo Core
+only after every node had downloaded the image, and again after every node was armed to start the new build, so a drop
+in the tolerance after the collection's own last check could leave every node armed and nothing restarted. A run that
+still sets the variable fails at its start, so a run whose inventory asks for a count never takes Qumulo Core's size
+without a word. No setting makes the groups smaller; a maintenance window chooses only when each hop's commits, and so
+its reboots, begin ([Maintenance windows](#maintenance-windows)).
+
 With `all`, Qumulo Core reboots only once the cluster has reprotected fully with every node armed, so the readiness
 checks first wait for the current tolerance to equal the configured one.
 
@@ -384,8 +386,18 @@ stands.
 
 A replication restore is a sequence of steps against a source and its targets, and a restart of either between two steps
 leaves the restore half done. An upgrade restarts clusters. Both need the same cluster for hours, so the run takes the
-lock a restore takes, `<edge_rebuild_artifact_dir>/<host>/restore/lock`, on every host the plan moves or reboots, and on
-every host whose declared replication targets one of them, since a restore acts on its targets too.
+lock a restore takes, `<host>/restore/lock`, on every host the plan moves or reboots, and on every host whose declared
+replication targets one of them, since a restore acts on its targets too.
+
+The restore keeps its files under the host's `replication_pair_artifact_dir`, else its `edge_rebuild_artifact_dir`, else
+`artifacts` beside the inventory, and a run that takes its lock in one directory only is blind to a run that took it in
+another. An upgrade started with `replication_pair_artifact_dir` set, and a restore started without it, would each take
+a different file, start together, and restart the edge between two of the restore's steps. So the restore and the
+upgrade each lock the host under every directory they may use, as one lock, in sorted order, and a run refused at one
+path holds none of the others. A directory the run cannot write may be skipped rather than fail the run, since the run
+could not hold a lock there; two runs then meet only in the directories both can write.
+[Restore locks](../reference/upgrade.md#restore-locks) says when, and lists the directories and when two runs share
+one.
 
 The locks are held from the plan to the run's end, renewed at the start of every hop to a lease sized from that hop's
 own waits, and released at every end the run itself reaches: hops done, a hop that failed or stopped, a lost lock, or a
@@ -395,14 +407,17 @@ is the worse failure and a quieter one.
 
 A lock held by another run fails that host, and holds what the lock protects, the host and every host it replicates
 to, in every hop that moves them, so that no host a live restore acts on is restarted between two of the restore's
-steps. The rest of the fleet goes on, and the run ends after the first hop that moves one of them.
+steps. The rest of the fleet goes on, and the run ends after the first hop that moves one of them. A live lock on a host
+the run does lock is refused in any directory the scan reads: the take refuses a live lock at any of the files it takes,
+and the plan refuses a live lock of the host away from all of them, such as one a restore took under an earlier setting
+of its directory, which the run's take does not see.
 
 The run cannot lock what it does not move. A source outside the run cannot be locked by it, and the plan warns that a
-restore of it started meanwhile is not held off (W9). The plan does warn of an open restore record, which shows a
-restore that has not finished, and of a live lock on a host the run does not lock, when either names a host the run
-moves or reboots (W1). It warns and goes on, because the restore can finish after the upgrade, and a lock whose run is
-gone is taken over, not warned about. [Before you start](../how-to/upgrade.md#before-you-start) in Upgrade a fleet has
-the look to take before a run.
+restore of it started meanwhile is not held off (W9). The plan does warn, when either names a host the run moves or
+reboots (W1), of an open restore record, which shows a restore that has not finished, and of a live lock on a host the
+run does not lock. It warns and goes on, because the restore can finish after the upgrade, and a lock whose run is gone
+is taken over, not warned about.
+[Before you start](../how-to/upgrade.md#before-you-start) in Upgrade a fleet has the look to take before a run.
 
 A run stopped with Ctrl-C, or killed, never reaches its end and leaves its locks behind. The next run or restore on the
 same controller takes such a lock over, with a warning, once the `ansible-playbook` process that took it is gone, and
@@ -430,7 +445,7 @@ let a second run take a lock from a first that was still waiting on a reboot.
 - **It does not change what Terraform recorded.** The Terraform provider's `cluster_version` is the version it deployed,
   not the one the cluster runs after this playbook upgrades it. A Cloud Native Qumulo cluster is upgraded as any other
   cluster is, with the cloud image, and the provider's value stays as it was.
-- **It does not apply the collection's 7.10.3 floor.** The upgrade runs from older sources and prints no floor warning.
+- **It does not apply the collection's 7.10.0.3 floor.** The upgrade runs from older sources and prints no floor warning.
   Which sources are supported is what backwards testing finds, and [the
   reference](../reference/upgrade.md#supported-sources) records it. Backwards testing upgrades one cluster through
   every quarterly release rather than forming a cluster at each, because an upgraded cluster is what customers run.

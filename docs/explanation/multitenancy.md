@@ -5,9 +5,6 @@ SPDX-License-Identifier: MIT
 
 # Tenants and the continuity rule
 
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
-
 A tenant is a named set of a cluster's networks with six service switches, and a cluster with more than one tenant
 serves each service only where its tenant allows it. That rebinds every listener on the cluster, and a mistake in it
 cuts off the controller that made it. This page explains what a tenant partitions, why creating the second tenant is
@@ -130,6 +127,50 @@ The management network is undetermined when `api_host` resolves to no address, w
 addresses, when the declared id is not a network of the document, or when status is needed and unavailable. A write
 judged while it is undetermined is refused with a message that says which case applies and what to set.
 
+### Where the play connects from step 3
+
+The rule judges a write on the address the play reaches the cluster at for it. A network write can move that address:
+with `qumulo_api_host_after` set and step 3's network document different from the cluster's, `network_config` moves the
+play to `qumulo_api_host_after` at step 3, whether or not `qumulo_allow_management_disruption` is set. Its
+[`api_host_after`](../../plugins/modules/network_config.py) option says exactly when. Step 3's read-back, and steps 3b
+and 20a, then reach the cluster at the new address, which can be on another network than `qumulo_api_host`, so a write
+there can cut the new address's network off from REST while `qumulo_api_host`'s stays up. The baseline's step 2
+therefore judges step 3, 3b and 20a on `qumulo_api_host_after`, and step 3a, which runs before the move, on
+`qumulo_api_host`. A refusal judged on the new address says so.
+
+Where step 3 or 3b leaves `qumulo_api_host`'s network without REST, or step 3 drops its address, the run can pass,
+because the play has left that network. The next run connects at `qumulo_api_host` again and cannot reach the cluster
+there. After such a run, set `qumulo_api_host` to the new address in the inventory, as step 5 of
+[Change the network without cutting the play off](../how-to/inventory-recipes.md#change-the-network-without-cutting-the-play-off)
+does.
+
+`qumulo_management_network` names the network of `qumulo_api_host`, so it carries over to `qumulo_api_host_after` only
+when that resolves to the same addresses. There the write is judged as it is on `qumulo_api_host`: the messages name
+`qumulo_management_network`, and none says the play has moved. For another address, step 2 places it as it places an
+undeclared one: by the ranges of the document step 3 leaves, then by the network status. A play behind NAT or a load
+balancer usually has a new address that no range holds. Step 2 then cannot judge step 3 or the writes after it, and
+refuses, as that is safer than trusting a network that only describes the old address. With one tenant after the write
+the continuity rule does not depend on the address.
+
+Step 2 also refuses a step 3 whose network document leaves an address of `qumulo_api_host_after` in no range, where the
+cluster's ranges hold it now, as when step 3 renumbers or narrows the range. `network_config` reads its write back at
+that address, so the run would end at step 3. `qumulo_allow_management_disruption` does not lift this refusal. While
+`qumulo_api_host_after` is unset the play stays on `qumulo_api_host`, so step 2 refuses a step 3 that drops an address
+of a `qumulo_api_host` that is a name too, even where the document keeps other addresses of the name, since the play
+may try the dropped one first and wait out `request_timeout` there, and the flag does not lift that either;
+`network_config` run alone makes both. Where no range of the cluster's document holds an address of `qumulo_api_host_after`
+but the network status shows it on a network that step 3 removes, step 2 refuses that as well, with or without the
+flag, since the play would move to a network that is gone, and so does a step 3 that removes the network the status
+shows `qumulo_api_host` on. A network kept with another type, whose ranges do not hold the address, counts as removed.
+Step 2 reads the status where the cluster has two or more tenants, the run creates one, or `qumulo_api_host_after` is
+set to another address than `qumulo_api_host`, and judges nothing without it. In that last case it reads the status on
+every run, a converged rerun included, so leave `qumulo_api_host_after` out of the inventory once the move is done.
+With one tenant, no tenant create and `qumulo_api_host_after` unset, a `qumulo_api_host` that no range holds is not
+judged. `network_config` run alone reads the status as its
+[description](../../plugins/modules/network_config.py) says. A HOST network that step 3 adds is on no device yet, so an address
+only its floating range holds is not one step 3 keeps. [The
+play's connection](../reference/troubleshooting.md#the-plays-connection) has the messages.
+
 ### Status, and why a declared network is trusted without it
 
 `GET /v3/network/status` answers HTTP 500 on some clusters whose network the host manages (G-NET-APPLY). The collection
@@ -187,14 +228,20 @@ and its own input.
 ## Why the baseline removes a deleted tenant's content first
 
 Deleting a tenant on the cluster also deletes its shares, its exports and its overrides, and leaves stale entries in
-the export tree that can abort a node in a later NFSv4.1 check. The tenant's version tag does not change when a share
-is added, so a delete races with a write that it cannot see (G-TENANT-CASCADE).
+the export tree that can abort a node in a later NFSv4.1 check. The tenant's version tag does not change when a share,
+an export or an override is added, so the delete's `If-Match` does not guard them (G-TENANT-CASCADE).
 
 The collection therefore never relies on the cascade. The `tenant` module refuses a delete while the tenant holds a
-network, a share or an export. The baseline removes what an absent tenant's entry declares, and the pairs shared entries
-claim for it, before the tenant: its networks at step 3, its shares and exports at the start of steps 18 and 19, its
-overrides, and then the tenant, at step 20a. It refuses at step 2 a tenant declared absent that holds anything no entry
-declares or claims, so no share or export is lost to a delete the operator did not read.
+network, a share or an export. It reads the tenant's overrides, then its shares and exports, again just before the
+DELETE, after the read that gives the DELETE its ETag and the networks the tenant holds, and `removed_overrides` lists
+the overrides of that read. A share or override that another client creates after its read, a few requests before the
+DELETE, is still destroyed with the tenant, and an override created then is not in `removed_overrides`. The exports are
+read last, so for an export, the kind the cascade can leave as a stale entry, the window is the DELETE alone on the
+first attempt; after a 412 the continuity rule's checks come between. The baseline removes what an absent tenant's entry
+declares, and the pairs shared entries claim for it, before the tenant: its networks at step 3, its shares and exports
+at the start of steps 18 and 19, its overrides, and then the tenant, at step 20a. It refuses at step 2 a tenant declared
+absent that holds anything no entry declares or claims, so no share or export is lost to a delete the operator did not
+read.
 
 The same ordering makes a delete one line. A shared entry whose tenants include the absent one, or are `all`, claims
 that pair for removal, so no shared entry is edited when a tenant goes.
@@ -243,14 +290,16 @@ Two things go elsewhere. A share or export that is identical in several tenants 
 `tenants: all` or the list of tenants, so a copy that the operator keeps in step is declared once. A network that the
 backend bond lists, or that no tenant holds, is written in `qumulo_network.frontend_networks`, since a tenant cannot
 hold the first and no tenant holds the second. Capture notes a backend network that a tenant holds on a multi-tenant
-cluster and an unbound network on one. The baseline of an inventory it wrote shows no change in the ordinary case: where
-the cluster already holds a layout the baseline would refuse in a new document, such as two tenants on one VLAN, it warns
-and goes on. A VLAN that carries a tenant's network and an unbound one is the exception, which the check run refuses as
-declared in two places. A rebuild whose replay has several tenants refuses, in its preflight, an unbound network that the
-newly formed edge lacks (on managed networking, any network but 1; on host-managed networking, none, since the replay's
-tenant 1 pass writes every network sent with no tenant first), and otherwise the rebuild puts it in tenant 1, which the
-preflight reports as drift;
-[A network sent with no tenant](rebuilds.md#a-network-sent-with-no-tenant) says when.
+cluster and an unbound network on one. It notes an unbound network on a cluster whose one tenant is tenant 1 too: a
+replay onto that cluster leaves it unbound, but a rebuild puts it in tenant 1, and the rebuild's preflight reports the
+change as drift before anything is destroyed. [What capture writes](../reference/capture-and-clone.md#tenants) gives the
+cases. The baseline of an inventory it wrote shows no change in the ordinary case: where the cluster already holds a
+layout the baseline would refuse in a new document, such as two tenants on one VLAN, it warns and goes on. A VLAN that
+carries a tenant's network and an unbound one is the exception, which the check run refuses as declared in two places. A
+rebuild whose replay has several tenants refuses, in its preflight, an unbound network that the newly formed edge lacks
+(on managed networking, any network but 1; on host-managed networking, none, since the replay's tenant 1 pass writes
+every network sent with no tenant first), and otherwise the rebuild puts it in tenant 1, which the preflight reports as
+drift; [A network sent with no tenant](rebuilds.md#a-network-sent-with-no-tenant) says when.
 
 ## Why a clone drops a tenant's networks
 
@@ -258,7 +307,9 @@ A clone copies one cluster's configuration onto another, fresh one. The networks
 addresses, as the network document does, and the clone drops `qumulo_network` for that reason. It drops every tenant's
 `networks` for the same reason, and notes it once for each tenant that had any. It keeps each tenant's name,
 `previous_name`, switches and settings, its nested shares and exports, filtered as the flat lists are, and the shared
-entries.
+entries, unless the target's inventory defines `qumulo_tenants`: the file cannot hold the source's tenants then, and the
+clone judges each against the inventory's entries
+([the rules](../reference/capture-and-clone.md#when-the-inventory-defines-qumulo_tenants)).
 
 On managed networking the first pass of the clone's baseline then creates the source's other tenants with no network,
 and the operator declares the target's own networks afterwards. On networking the host manages, the first pass refuses

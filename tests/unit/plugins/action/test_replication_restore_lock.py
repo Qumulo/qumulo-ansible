@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -961,6 +963,374 @@ def test_the_take_needs_a_lease(controller, lock_path):
 
     assert result["failed"] is True
     assert "lease" in result["msg"]
+
+
+# paths: one lock under each of several artifact directories, taken with one token, all or none (#560).
+
+
+def under(tmp_path, *directories):
+    return [tmp_path / directory / "edge01" / "restore" / "lock" for directory in directories]
+
+
+def take_all(paths, lease=HOUR, token=None, artifact_dir=None, **kwargs):
+    args = {"paths": [str(path) for path in paths], "lease": lease, **({"token": token} if token else {})}
+    return run({**args, **({"artifact_dir": str(artifact_dir)} if artifact_dir else {})}, **kwargs)
+
+
+def remove_all(paths, token, **kwargs):
+    return run({"paths": [str(path) for path in paths], "state": "absent", "token": token}, **kwargs)
+
+
+def test_paths_are_taken_with_one_token_in_sorted_order_and_each_once(controller, tmp_path, monkeypatch):
+    """Two runs that share directories take the first shared one first, whatever order their variables give, so the
+    one refused there has taken nothing the other needs."""
+    pair, rebuild = under(tmp_path, "pair", "rebuild")
+    linked = []
+    link = os.link
+    monkeypatch.setattr(replication_restore_lock.os, "link", lambda source, destination: linked.append(destination) or link(source, destination))
+
+    result = take_all([rebuild, pair, f"{rebuild.parent}/./lock"])
+
+    assert not result.get("failed"), result.get("msg")
+    assert linked == [str(pair), str(rebuild)]
+    assert result["paths"] == [str(pair), str(rebuild)]
+    assert result["path"] == str(pair)
+    assert held(pair)["token"] == held(rebuild)["token"] == result["token"]
+    assert (result["took_over"], result["took_over_paths"]) == (False, [])
+
+
+def test_a_refusal_at_one_path_releases_each_lock_the_take_took_and_keeps_the_refused_one(controller, tmp_path):
+    """a's lock is a gone process's, which the take takes over before c refuses; the release removes it too."""
+    a, b, c = under(tmp_path, "a", "b", "c")
+    controller.processes[1717] = OTHER_TICKS
+    other_lock(a, pid=1818)
+    live = other_lock(c)
+
+    result = take_all([c, b, a])
+
+    assert result == {"failed": True, "msg": refusal(c, live)}
+    assert not a.exists() and not b.exists()
+    assert held(c) == live
+
+
+def test_a_take_that_fails_at_one_path_releases_each_lock_it_took(controller, tmp_path):
+    a, b = under(tmp_path, "a", "b")
+    b.parent.mkdir(parents=True)
+    b.write_text("", encoding="utf-8")
+
+    result = take_all([a, b])
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"Could not read {b}: it is empty")
+    assert not a.exists()
+
+
+def test_the_locks_of_a_run_killed_between_its_takes_are_each_taken_over(controller, tmp_path):
+    """The run took a and b and died before c: each path's take judges its lock by the same test."""
+    a, b, c = under(tmp_path, "a", "b", "c")
+    other_lock(a, holder="upgrade")
+    other_lock(b, holder="upgrade", controller=OTHER_HOST, lease_expiry=NOW - 1)
+
+    result = take_all([a, b, c])
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["took_over"], result["took_over_paths"]) == (True, [str(a), str(b)])
+    assert len(result["warnings"]) == 2
+    assert {held(path)["token"] for path in (a, b, c)} == {result["token"]}
+
+
+def test_a_single_directory_lock_is_refused_where_the_directories_meet(controller, tmp_path):
+    """As a restore of the released collection holds: one lock, under the directory its play names first."""
+    pair, rebuild, default = under(tmp_path, "pair", "rebuild", "default")
+    controller.processes[1717] = OTHER_TICKS
+    old = other_lock(rebuild)
+
+    assert take_all([pair, rebuild, default]) == {"failed": True, "msg": refusal(rebuild, old)}
+    assert not pair.exists() and not default.exists()
+
+
+def test_paths_renew_and_remove_each_lock(controller, tmp_path):
+    a, b = under(tmp_path, "a", "b")
+    token = take_all([a, b])["token"]
+    controller.now = NOW + 60
+
+    renewed = take_all([b, a], lease=2 * HOUR, token=token)
+
+    assert not renewed.get("failed"), renewed.get("msg")
+    assert {held(path)["lease_expiry"] for path in (a, b)} == {iso(NOW + 60 + 2 * HOUR)}
+    assert remove_all([a, b], token) == {"changed": False, "path": str(a), "paths": [str(a), str(b)], "removed": True}
+    assert not a.exists() and not b.exists()
+
+
+@pytest.mark.parametrize("lost_how", ["gone", "another token"])
+def test_a_renewal_that_finds_one_lock_lost_refuses_naming_it_and_the_removal_still_removes_the_others(controller, tmp_path, lost_how):
+    """The renewal refuses at the lost lock; the run then stops, and its release removes each lock that still holds its
+    token, and none that does not."""
+    a, b = under(tmp_path, "a", "b")
+    token = take_all([a, b])["token"]
+    other = None
+    if lost_how == "gone":
+        b.unlink()
+    else:
+        controller.processes[1717] = OTHER_TICKS
+        other = other_lock(b)
+
+    renewed = take_all([a, b], token=token)
+    removed = remove_all([a, b], token)
+
+    assert renewed["failed"] is True
+    assert renewed["msg"].startswith(f"Could not renew {b}: this run's lock is gone" if other is None else lost(b, other))
+    assert removed["removed"] is False
+    assert not a.exists()
+    assert (held(b) if b.exists() else None) == other
+
+
+def test_a_take_writes_the_artifact_directory_it_names_into_each_lock_and_a_renewal_keeps_it(controller, tmp_path):
+    """The restore names the directory it keeps its records under, which the upgrade's plan names to resume it (#560);
+    a take that names none, as the upgrade's, writes the lock as before."""
+    pair, default = under(tmp_path, "pair", "default")
+    token = take_all([pair, default], artifact_dir=tmp_path / "pair")["token"]
+
+    assert {held(path)["artifact_dir"] for path in (pair, default)} == {str(tmp_path / "pair")}
+    controller.now = NOW + 60
+    renewed = take_all([pair, default], token=token, artifact_dir=tmp_path / "pair")
+    assert not renewed.get("failed"), renewed.get("msg")
+    assert {held(path)["artifact_dir"] for path in (pair, default)} == {str(tmp_path / "pair")}
+    assert remove_all([pair, default], token)["removed"] is True
+    take_all([pair, default])
+    assert ["artifact_dir" in held(path) for path in (pair, default)] == [False, False]
+
+
+def test_check_mode_judges_each_path_and_writes_nothing(controller, tmp_path):
+    a, b = under(tmp_path, "a", "b")
+    lock = other_lock(b, controller=OTHER_HOST, lease_expiry=NOW + 1)
+
+    assert take_all([a, b], check_mode=True) == {"failed": True, "msg": refusal(b, lock)}
+    assert not a.parent.exists()
+    other_lock(b, controller=OTHER_HOST, lease_expiry=NOW - 1)
+    predicted = take_all([a, b], check_mode=True)
+    assert (predicted["took_over"], predicted["took_over_paths"]) == (True, [str(b)])
+    assert not a.parent.exists()
+
+
+def test_the_files_of_one_take_without_proc_name_one_start_and_one_lease(controller, tmp_path, monkeypatch):
+    """Without /proc the start is the take's own time, read once, so the plan counts the run's files as one run."""
+    controller.proc = False
+    ticks = iter(range(100))
+    monkeypatch.setattr(controller, "clock", lambda: NOW + next(ticks) / 1000)
+    paths = under(tmp_path, "a", "b", "c")
+
+    result = take_all(paths)
+
+    assert not result.get("failed"), result.get("msg")
+    assert len({(held(path)["start_time"], held(path)["lease_expiry"]) for path in paths}) == 1
+
+
+def test_a_refusal_whose_release_fails_names_the_lock_left_once_and_counts_one_already_gone_as_released(controller, tmp_path, monkeypatch):
+    """a's file is gone by the time the release reads it, as under a second spelling of one file on a file system that
+    ignores case; b's removal fails. The refusal names b alone, and says the refusal once."""
+    a, b, c = under(tmp_path, "a", "b", "c")
+    controller.processes[1717] = OTHER_TICKS
+    live = other_lock(c)
+    take, remove = replication_restore_lock.RestoreLock.take, replication_restore_lock.RestoreLock.remove
+
+    def take_after_a_is_gone(lock, lease, *args):
+        if lock.path == str(c):
+            a.unlink()
+        return take(lock, lease, *args)
+
+    def remove_failing_at_b(lock):
+        if lock.path == str(b):
+            raise OSError(13, "Permission denied", f"{b}.guard")
+        return remove(lock)
+
+    monkeypatch.setattr(replication_restore_lock.RestoreLock, "take", take_after_a_is_gone)
+    monkeypatch.setattr(replication_restore_lock.RestoreLock, "remove", remove_failing_at_b)
+
+    result = take_all([a, b, c])
+
+    assert result == {
+        "failed": True,
+        "msg": f"{refusal(c, live)} This run could not remove the locks it took before, {b}, which hold until its ansible-playbook process ends.",
+    }
+
+
+@pytest.mark.parametrize("through", ["a link", "a link and .."])
+def test_a_directory_reached_through_a_symbolic_link_is_one_lock_at_the_path_the_kernel_resolves(controller, tmp_path, through):
+    """Two spellings of one directory are one lock, which sorts the same in every run; a .. after a link climbs from
+    the link's target, as the kernel, the restore's records and the upgrade's scan resolve it (#560)."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "data").mkdir()
+    os.symlink(tmp_path / "real", tmp_path / "data" / "link")
+    if through == "a link":
+        given, resolved = [tmp_path / "data" / "link", tmp_path / "real"], tmp_path / "real"
+    else:
+        given, resolved = [tmp_path / "data" / "link" / ".." / "art"], tmp_path / "art"
+    (lock,) = under(tmp_path, resolved.name)
+
+    result = take_all([under(directory.parent, directory.name)[0] for directory in given], artifact_dir=given[0])
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["paths"], result["path"]) == ([str(lock)], str(lock))
+    assert held(lock) == {**result["lock"], "artifact_dir": str(resolved)}
+    assert not (tmp_path / "data" / "art").exists()
+
+
+# A directory other than the first of a take's paths that the run cannot make or write is skipped when it holds no
+# lock, so a run whose own directory can be written still runs when artifacts beside the inventory cannot (#560).
+
+
+def skipped(lock_path, directory, reason):
+    return (
+        f"Took no lock at {lock_path}, since this run cannot write {directory}: {reason}. No run holds a lock there; another "
+        "run meets this one only in a directory both can write."
+    )
+
+
+@contextlib.contextmanager
+def read_only(directory, mode=0o555):
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, mode)
+    try:
+        yield
+    finally:
+        os.chmod(directory, 0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only directory")
+@pytest.mark.parametrize("check_mode", [False, True], ids=["take", "check"])
+@pytest.mark.parametrize("exists", [False, True], ids=["to make", "to write"])
+def test_a_later_directory_the_run_cannot_write_and_that_holds_no_lock_is_skipped_with_a_warning(controller, tmp_path, check_mode, exists):
+    """The inventory's directory sorts first, but the caller names its own first; the run holds that one alone."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    blocked = inventory.parent if exists else tmp_path / "inventory"
+    with read_only(blocked):
+        result = take_all([pair, inventory], check_mode=check_mode)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["paths"] == [str(pair)]
+    assert result["warnings"] == [skipped(inventory, blocked, "Permission denied")]
+    assert not inventory.exists()
+    if check_mode:
+        assert not pair.parent.exists()
+    else:
+        assert held(pair)["token"] == result["token"]
+        assert not take_all([pair], token=result["token"]).get("failed")
+        assert remove_all([pair], result["token"])["removed"] is True
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["take", "check"])
+def test_a_later_directory_on_a_read_only_file_system_is_skipped(controller, tmp_path, monkeypatch, check_mode):
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    blocked = tmp_path / "inventory"
+    blocked.mkdir()
+    real_mkdir, real_access, real_statvfs = os.mkdir, os.access, os.statvfs
+
+    def mkdir(path, *args):
+        if str(path).startswith(str(blocked)):
+            raise OSError(errno.EROFS, os.strerror(errno.EROFS), str(path))
+        real_mkdir(path, *args)
+
+    def statvfs(path):
+        found = real_statvfs(path)
+        return MagicMock(f_flag=found.f_flag | os.ST_RDONLY) if str(path) == str(blocked) else found
+
+    monkeypatch.setattr(replication_restore_lock.os, "mkdir", mkdir)
+    monkeypatch.setattr(replication_restore_lock.os, "access", lambda path, mode: str(path) != str(blocked) and real_access(path, mode))
+    monkeypatch.setattr(replication_restore_lock.os, "statvfs", statvfs)
+
+    result = take_all([pair, inventory], check_mode=check_mode)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["paths"] == [str(pair)]
+    assert result["warnings"] == [skipped(inventory, blocked, "Read-only file system")]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only directory")
+@pytest.mark.parametrize("check_mode", [False, True], ids=["take", "check"])
+def test_the_first_directory_is_never_skipped(controller, tmp_path, check_mode):
+    """A run holds at least the lock it held before #560, under the directory its caller names first."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    with read_only(tmp_path / "pair"):
+        result = take_all([pair, inventory], check_mode=check_mode)
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"Could not take {pair}: [Errno 13] Permission denied: '{tmp_path / 'pair'}")
+    assert not inventory.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only directory")
+@pytest.mark.parametrize("check_mode", [False, True], ids=["take", "check"])
+@pytest.mark.parametrize("liveness", ["live", "gone", "expired"])
+def test_a_later_directory_the_run_cannot_write_that_holds_a_lock_is_judged(controller, tmp_path, check_mode, liveness):
+    """A live lock there refuses the run; one whose run is gone or expired needs a takeover, which needs the write, and
+    the failure says so, the same in check mode."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    if liveness == "live":
+        controller.processes[1717] = OTHER_TICKS
+    lock = other_lock(inventory, **({"controller": OTHER_HOST, "lease_expiry": NOW - 1} if liveness == "expired" else {}))
+    with read_only(inventory.parent):
+        result = take_all([pair, inventory], check_mode=check_mode)
+
+    assert result["failed"] is True
+    left = {
+        "gone": f"which started at {lock['start_time']} and is gone",
+        "expired": f"whose lease ran out at {lock['lease_expiry']}",
+    }
+    if liveness == "live":
+        assert result["msg"] == refusal(inventory, lock)
+    else:
+        assert result["msg"] == (
+            f"Could not take {inventory}: it holds a lock left by ansible-playbook process 1717 on {lock['controller']}, {left[liveness]}, and "
+            f"taking it over needs the write this run lacks on {inventory.parent} (Permission denied). Make {inventory.parent} writable, or have "
+            "a user who can write it remove the lock."
+        )
+    assert held(inventory) == lock
+    assert not pair.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists any directory")
+@pytest.mark.parametrize("check_mode", [False, True], ids=["take", "check"])
+def test_a_directory_the_run_can_write_but_not_list_is_locked(controller, tmp_path, check_mode):
+    """The take lists the directory only to remove other runs' stale temporaries, which is cleanup, so it follows write
+    access alone, as check mode predicts."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    with read_only(inventory.parent, 0o300):
+        result = take_all([pair, inventory], check_mode=check_mode)
+        found = None if check_mode else held(inventory)
+
+    assert not result.get("failed"), result.get("msg")
+    assert (result["paths"], result.get("warnings")) == ([str(inventory), str(pair)], None)
+    assert found is None or found["token"] == result["token"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+@pytest.mark.parametrize("check_mode", [False, True], ids=["take", "check"])
+def test_a_later_directory_that_cannot_be_read_refuses(controller, tmp_path, check_mode):
+    """As another user's run leaves its directory, mode 0700: whether it holds a lock cannot be told."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    with read_only(inventory.parent.parent, 0o000):
+        result = take_all([pair, inventory], check_mode=check_mode)
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"Could not read {inventory}: [Errno 13] Permission denied")
+    assert not pair.exists()
+
+
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        ({}, "one of the following is required: path, paths"),
+        ({"path": "/x/lock", "paths": ["/y/lock"]}, "parameters are mutually exclusive: path|paths"),
+        ({"paths": []}, "paths must name at least one lock."),
+    ],
+    ids=["neither", "both", "empty"],
+)
+def test_the_take_needs_path_or_paths_and_not_both(controller, args, message):
+    result = run({"lease": HOUR, **args})
+
+    assert result["failed"] is True
+    assert message in result["msg"]
 
 
 def write_proc(proc, pid, start_ticks, name="ansible-playbook"):

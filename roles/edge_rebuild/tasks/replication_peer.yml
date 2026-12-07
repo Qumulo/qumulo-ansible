@@ -5,11 +5,20 @@
 # replication.yml: none when it does not answer.
 - name: Read the relationships of {{ edge_rebuild_replication_peer }}
   qumulo.cluster.replication_info:
+    cluster: "{{ edge_rebuild_replication_peer }}"
     gather_subset: [source, target]
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ cluster_baseline_connections[edge_rebuild_replication_peer] }}"
   register: edge_rebuild_replication_read
   ignore_errors: true
+
+# A read the connection plugin refused, as for a play's own header or a variable of the peer that does not render,
+# never reached the peer, and the preflight would take it as a source it cannot read.
+- name: Stop on a read the connection plugin refused, of {{ edge_rebuild_replication_peer }}
+  ansible.builtin.assert:
+    that: not edge_rebuild_replication_read.qumulo_connection_refused | default(false)
+    fail_msg: >-
+      {{ inventory_hostname }}: the read of {{ edge_rebuild_replication_peer }}'s relationships with this edge was
+      refused before it reached that cluster, so the predestroy phase stops: {{ edge_rebuild_replication_read.msg | default('') }}
+    quiet: true
 
 - name: Keep what the peer reports, {{ edge_rebuild_replication_peer }}
   ansible.builtin.set_fact:

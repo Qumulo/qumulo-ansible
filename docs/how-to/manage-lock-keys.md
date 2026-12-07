@@ -171,6 +171,7 @@ You have two ways on:
    Run the baseline, or the rebuild, with `-e qumulo_allow_deferred_policy_lock_keys=true`.
    A value in group_vars or host_vars has no effect, since the roles set the variable to `false` in their vars, which
    outrank the inventory.
+   The baseline and the rebuild also refuse, at their start, a run whose inventory gives it, and name the `-e` to use.
    Step 20 applies each such policy without its declared key, so the policy keeps whatever key it holds; the run finishes
    and lists each one in `cluster_baseline_policy_lock_key_hand_offs`.
    Register the keys, then run the baseline again, without the flag: it sets each key, and the list is empty.
@@ -326,8 +327,8 @@ A policy's `lock_key` is refused before any write, in a check run too:
   too to set a key, or pass the flag.
 - `<host>: qumulo_snapshot_policies declares lock keys for <policies>, and the rebuilt edge's key store is empty until
   each key is registered again with qumulo.cluster.security_key, which takes its private key or a signature of its name;
-  pass -e qumulo_allow_deferred_policy_lock_keys=true to the rebuild, so the replay applies those policies without their
-  keys and hands them off, then register the keys and run the baseline again`: the edge rebuild refused before the
+  pass -e qumulo_allow_deferred_policy_lock_keys=true to the rebuild, on a run limited to this edge (-l <host>), so the
+  replay applies those policies without their keys and hands them off, then register the keys and run the baseline again`: the edge rebuild refused before the
   predestroy changed anything, in either form of the rebuild ([Rebuild an edge](edge-rebuild.md#before-you-start)).
 
 A `snapshot_lock` task refuses a disabled key, and a key the store does not hold; those are in

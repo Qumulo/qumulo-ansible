@@ -117,14 +117,26 @@ def test_match_without_wait_still_fails_closed_on_a_mismatch(fake_api, run_modul
     assert requests(fake) == ["GET /v1/node/state"]
 
 
-def test_match_warns_below_tested_floor(fake_api, run_module):
-    fake = fake_api(version="7.9.0")
+@pytest.mark.parametrize("version", ["7.10.0.2", "7.9.0"])
+def test_match_warns_below_tested_floor(fake_api, run_module, version):
+    fake = fake_api(version=version)
     fake.expect("GET", ROOT, response={"path": "/"})
 
     result = run_module(cluster_guard, CONNECTION)
 
     assert "failed" not in result
-    assert any("7.9.0" in w and "7.10.3" in w for w in result["warnings"])
+    assert result["warnings"] == [f"qumulo.example.com runs Qumulo Core {version}, older than 7.10.0.3, the oldest release qumulo.cluster is tested against"]
+
+
+@pytest.mark.parametrize("version", ["7.10.0.3", "7.10.1.3", "7.10.2"])
+def test_match_is_silent_from_the_floor_up(fake_api, run_module, version):
+    # The floor is 7.10.0.3, and the builds between it and the builds the lanes test are allowed (spec 027, Decision 1).
+    fake = fake_api(version=version)
+    fake.expect("GET", ROOT, response={"path": "/"})
+
+    result = run_module(cluster_guard, CONNECTION)
+
+    assert result == {"changed": False, "cluster_id": CLUSTER_ID, "state": "ACTIVE", "version": version, "warnings": []}
 
 
 def test_wait_polls_until_active_then_login_then_root(fake_api, run_module, fake_clock):
@@ -165,8 +177,10 @@ def test_wait_against_a_dead_api_ends_at_wait_timeout(fake_api, run_module, fake
     fake.script.clear()  # the wait stops on its own clock, not after a set number of attempts
 
     assert result["failed"] is True
-    assert "unreachable" in result["msg"]
-    assert "not ACTIVE after 30s" in result["msg"]
+    # The last poll's failure names the address and says unreachable, so the message says each once (#636).
+    assert result["msg"].startswith("https://qumulo.example.com:8000 unreachable at the end of its retry limit (")
+    assert result["msg"].endswith("): [Errno 111] Connection refused, not ACTIVE after 30s")
+    assert (result["msg"].count("qumulo.example.com"), result["msg"].count("unreachable")) == (1, 1)
     assert fake_clock.now == pytest.approx(30)
     assert set(requests(fake)) == {"GET /v1/node/state"}
 
@@ -182,15 +196,22 @@ def test_wait_fails_at_once_on_a_certificate_that_does_not_verify(fake_api, run_
     assert fake_clock.sleeps == []
 
 
-def test_wait_fails_at_once_on_a_host_that_is_not_a_qumulo_cluster(fake_api, run_module, fake_clock):
+def test_wait_polls_past_a_404_without_qumulo_cores_error_class_to_its_deadline(fake_api, run_module, fake_clock):
+    # Issues #623 and #624: a gateway in front of a restarting node answers so, and so does an address that is not a
+    # Qumulo cluster; the two cannot be told apart, so the wait polls and its message names both.
     fake = fake_api()
-    fake.expect("GET", "/v1/node/state", status=404, response=b"<html>not found</html>")
+    for _attempt in range(30):
+        fake.expect("GET", "/v1/node/state", status=404, response=b"<html>not found</html>")
 
-    result = run_module(cluster_guard, CONNECTION)
+    result = run_module(cluster_guard, {**CONNECTION, "wait_timeout": 30})
+    fake.script.clear()  # the wait stops on its own clock, not after a set number of attempts
 
     assert result["failed"] is True
-    assert "HTTP 404" in result["msg"]
-    assert fake_clock.sleeps == []
+    assert "is not ready (GET /v1/node/state failed: HTTP 404 with no error class (" in result["msg"]
+    assert "a gateway in front of a restarting node answers so, and so does an address that is not a Qumulo cluster; check api_host" in result["msg"]
+    assert result["msg"].endswith("not ACTIVE after 30s")
+    assert "status" not in result
+    assert fake_clock.now == pytest.approx(30)
 
 
 def test_wait_gives_up_a_refused_login_at_its_own_deadline(fake_api, run_module, fake_clock):
@@ -202,7 +223,7 @@ def test_wait_gives_up_a_refused_login_at_its_own_deadline(fake_api, run_module,
     fake.script.clear()  # the login is retried until the wait's deadline, not for a set number of attempts
 
     assert result["failed"] is True
-    assert "unreachable for 30" in result["msg"]
+    assert "unreachable at the end of its retry limit (30s)" in result["msg"]
     assert fake_clock.now == pytest.approx(30)
 
 

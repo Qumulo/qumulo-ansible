@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from urllib.error import URLError
+
 import pytest
 from ansible_collections.qumulo.cluster.plugins.modules import smb_share
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
@@ -37,6 +39,7 @@ def fake_api(fake_api):
 CONNECTION = {"api_host": "qumulo.example.com", "api_password": "secret", "expected_cluster_uuid": CLUSTER_ID}
 SHARES = "/v3/smb/shares/"
 ALL = ["READ", "WRITE", "CHANGE_PERMISSIONS"]
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
 
 
 def ace(trustee, rights, kind="ALLOWED"):
@@ -675,3 +678,323 @@ def test_a_tenants_write_failure_names_the_tenant_and_the_tenants_already_change
     assert result["changed"] is True
     assert result["msg"].startswith("tenant 'Default': ")
     assert result["msg"].endswith("; the task had already changed tenant 'eng'")
+
+
+def test_the_read_back_ignores_another_writers_change_to_an_option_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body={"description": "Project data", "allow_fs_path_create": False}, if_match='"5"', response=share())
+    expect_found(fake, share(description="Project data", require_encryption=True), etag='"6"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["smb_share"]["require_encryption"] is True
+
+
+def test_a_lost_write_is_reconciled_when_another_writer_changed_an_option_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body={"description": "Project data", "allow_fs_path_create": False}, if_match='"5"', raises=LOST)
+    expect_found(fake, share(description="Project data", require_encryption=True), etag='"6"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert result["smb_share"]["require_encryption"] is True
+
+
+def test_a_lost_write_that_did_not_apply_fails_as_maybe_applied_on_the_description_alone(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body={"description": "Project data", "allow_fs_path_create": False}, if_match='"5"', raises=LOST)
+    expect_found(fake, share(require_encryption=True), etag='"6"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on description")
+
+
+def test_the_read_back_holds_an_fs_path_the_task_sets_though_this_run_did_not_write_it(fake_api, run_module):
+    """fs_path matched at the first read, so only the description was written; another client's later change still fails."""
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body={"description": "Project data", "allow_fs_path_create": False}, if_match='"5"', response=share())
+    expect_found(fake, share(description="Project data", fs_path="/data/other"), etag='"6"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["changed"] is True
+    assert result["msg"].endswith("did not converge on fs_path")
+
+
+# A 412 on the PATCH reads the share again and builds the write on that read (#489).
+PRECONDITION_FAILED = error("http_precondition_failed_error")
+PATCH_DESCRIPTION = {"description": "Project data", "allow_fs_path_create": False}
+
+
+def test_a_412_reads_again_and_keeps_another_writers_change_to_an_option_the_task_leaves_unset(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", response=share(require_encryption=True), etag='"6"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"6"', response=share(description="Project data", require_encryption=True))
+    expect_found(fake, share(description="Project data", require_encryption=True), etag='"7"')
+
+    result = run(run_module, diff=True, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["smb_share"]["require_encryption"] is True
+    assert result["diff"]["before"]["require_encryption"] is True  # another client's change, not the task's
+
+
+def test_a_412_sends_create_fs_path_again_with_the_retry(fake_api, run_module):
+    """QUIRK-007: every write states allow_fs_path_create, the retry included."""
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    body = {"fs_path": "/data/new", "allow_fs_path_create": True}
+    fake.expect("PATCH", f"{SHARES}3", body=body, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", response=share(description="renamed elsewhere"), etag='"6"')
+    fake.expect("PATCH", f"{SHARES}3", body=body, if_match='"6"', response=share(fs_path="/data/new"))
+    expect_found(fake, share(fs_path="/data/new", description="renamed elsewhere"))
+
+    result = run(run_module, **{**DESIRED, "fs_path": "/data/new"}, create_fs_path=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+
+
+def test_a_412_whose_reread_already_holds_the_change_writes_nothing_more(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", response=share(description="Project data"), etag='"6"')
+    expect_found(fake, share(description="Project data"), etag='"6"')
+
+    result = run(run_module, diff=True, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["diff"]["before"] == result["diff"]["after"]
+    assert len([e for e in writes(fake) if e.method == "PATCH"]) == 1
+
+
+def test_a_412_on_every_attempt_fails_with_the_412_and_no_change(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    for etag in ('"6"', '"7"'):
+        fake.expect("GET", f"{SHARES}3", response=share(require_encryption=etag == '"7"'), etag=etag)
+        fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match=etag, status=412, response=PRECONDITION_FAILED)
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert (result["status"], result["error_class"]) == (412, "http_precondition_failed_error")
+    assert "the resource changed between read and write; re-run the task" in result["msg"]
+    assert not result.get("changed")
+    assert len(writes(fake)) == 3
+
+
+def test_a_412_whose_reread_finds_the_share_deleted_fails_as_deleted(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", status=404, response=error("smb_share_doesnt_exist_error", "no such share"))
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "SMB share 'projects' was deleted by another client after this task read it, so the task's write to it was not applied; "
+        "re-run the task (HTTP 404 smb_share_doesnt_exist_error: no such share)"
+    )
+    assert (result["status"], result["error_class"]) == (404, "smb_share_doesnt_exist_error")
+    assert not result.get("changed")
+
+
+def test_a_patch_answered_404_whose_reread_finds_the_share_deleted_fails_as_deleted(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"5"', status=404, response=error("smb_share_doesnt_exist_error", "no such share"))
+    fake.expect("GET", f"{SHARES}3", status=404, response=error("smb_share_doesnt_exist_error", "no such share"))
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("SMB share 'projects' was deleted by another client after this task read it")
+
+
+def test_a_412_whose_reread_shows_the_share_renamed_writes_nothing(fake_api, run_module):
+    """The share the task read is now another client's 'archive'; a retry would write the task's options to it."""
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", response=share(name="archive"), etag='"6"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "SMB share 'projects' was renamed to 'archive' by another client after this task read it, so the task's write to it was not applied; re-run the task"
+    )
+    assert not result.get("changed")
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_whose_reread_shows_a_change_of_letter_case_only_writes_again(fake_api, run_module):
+    """The cluster matches share names without regard to case, so 'Projects' is still the task's share."""
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", response=share(name="Projects"), etag='"6"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"6"', response=share(name="Projects", description="Project data"))
+    expect_found(fake, share(name="Projects", description="Project data"))
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+
+
+def test_a_412_whose_reread_shows_the_share_in_another_tenant_writes_nothing(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share("4", tenant_id=2), etag='"5"', others=[share("3", tenant_id=1)])
+    fake.expect("PATCH", f"{SHARES}4", body=PATCH_DESCRIPTION, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}4", response=share("4", tenant_id=1), etag='"6"')
+
+    result = run(run_module, **DESIRED, description="Project data", tenant="eng")
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "SMB share 'projects' was moved to another tenant by another client after this task read it, so the task's write to it was not applied; re-run the task"
+    )
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_whose_reread_shows_the_share_in_another_tenant_writes_nothing_though_the_task_names_none(fake_api, run_module):
+    """A PATCH can move a share between tenants; the share the task found is no longer where it found it."""
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("PATCH", f"{SHARES}3", body=PATCH_DESCRIPTION, if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", response=share(tenant_id=2), etag='"6"')
+
+    result = run(run_module, **DESIRED, description="Project data")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("SMB share 'projects' was moved to another tenant by another client after this task read it")
+    assert len(writes(fake)) == 1
+
+
+def test_a_share_moved_to_another_tenant_between_the_list_and_its_read_is_not_written(fake_api, run_module):
+    """The list shows the share in the task's tenant, and the read by id, made after it, in another."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", SHARES, response=listed(share("3", tenant_id=1), share("4", tenant_id=2)))
+    fake.expect("GET", f"{SHARES}4", response=share("4", tenant_id=1), etag='"5"')
+
+    result = run(run_module, **DESIRED, description="Project data", tenant="eng")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("SMB share 'projects' was moved to another tenant by another client after this task read it")
+    assert writes(fake) == []
+
+
+# A 412 on the DELETE reads the share again by id, checks it is still the task's, and deletes again (#489).
+
+
+def test_a_412_on_the_delete_reads_again_and_deletes_a_share_another_client_changed(fake_api, run_module):
+    """A change no check looks at does not stop the delete: the task said absent."""
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("DELETE", f"{SHARES}3", if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", response=share(require_encryption=True), etag='"6"')
+    fake.expect("DELETE", f"{SHARES}3", if_match='"6"')
+
+    result = run(run_module, diff=True, share_name="projects", state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["diff"]["before"]["require_encryption"] is True  # the share as the delete found it
+
+
+@pytest.mark.parametrize(
+    ("reread", "change"),
+    [(share(name="archive"), "was renamed to 'archive'"), (share(tenant_id=2), "was moved to another tenant")],
+    ids=["renamed", "moved"],
+)
+def test_a_412_on_the_delete_whose_reread_is_no_longer_the_tasks_share_deletes_nothing(fake_api, run_module, reread, change):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("DELETE", f"{SHARES}3", if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", response=reread, etag='"6"')
+
+    result = run(run_module, share_name="projects", state="absent")
+
+    assert result["failed"] is True
+    assert result["msg"] == f"SMB share 'projects' {change} by another client after this task read it, so the task's delete was not applied; re-run the task"
+    assert not result.get("changed")
+    assert len(writes(fake)) == 1
+
+
+def test_a_412_on_the_delete_whose_reread_finds_the_share_gone_is_satisfied(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("DELETE", f"{SHARES}3", if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", status=404, response=error("smb_share_doesnt_exist_error"))
+    fake.expect("GET", SHARES, response=listed())  # the lookup by name finds no share of the name either
+
+    result = run(run_module, diff=True, share_name="projects", state="absent")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["notes"] == ["another client deleted SMB share 'projects' after this task read it"]
+    assert result["diff"]["before"] == {}
+
+
+def test_a_412_on_every_delete_fails_with_the_412_and_no_change(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("DELETE", f"{SHARES}3", if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    for etag in ('"6"', '"7"'):
+        fake.expect("GET", f"{SHARES}3", response=share(), etag=etag)
+        fake.expect("DELETE", f"{SHARES}3", if_match=etag, status=412, response=PRECONDITION_FAILED)
+
+    result = run(run_module, share_name="projects", state="absent")
+
+    assert result["failed"] is True
+    assert (result["status"], result["error_class"]) == (412, "http_precondition_failed_error")
+    assert not result.get("changed")
+
+
+def test_a_share_moved_to_another_tenant_between_the_list_and_its_read_is_not_deleted(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", SHARES, response=listed(share("3", tenant_id=1), share("4", tenant_id=2)))
+    fake.expect("GET", f"{SHARES}4", response=share("4", tenant_id=1), etag='"5"')
+
+    result = run(run_module, share_name="projects", state="absent", tenant="eng")
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("SMB share 'projects' was moved to another tenant by another client after this task read it, so the task's delete")
+    assert writes(fake) == []
+
+
+def test_a_412_on_the_delete_whose_reread_finds_the_share_gone_and_another_under_its_name_fails(fake_api, run_module):
+    """The re-read by id answers 404, and the lookup by name finds a share another client made since: no change."""
+    fake = fake_with_identities(fake_api)
+    expect_found(fake, share(), etag='"5"')
+    fake.expect("DELETE", f"{SHARES}3", if_match='"5"', status=412, response=PRECONDITION_FAILED)
+    fake.expect("GET", f"{SHARES}3", status=404, response=error("smb_share_doesnt_exist_error"))
+    expect_found(fake, share("9"), etag='"1"')
+
+    result = run(run_module, share_name="projects", state="absent")
+
+    assert result["failed"] is True
+    assert result["msg"] == "SMB share 'projects' was deleted by another client after this task read it, and another now holds its name; re-run the task"
+    assert not result.get("changed")
+    assert len(writes(fake)) == 1

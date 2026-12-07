@@ -7,38 +7,42 @@
 # rotates its Nexus secret in the background meanwhile.
 - name: Apply the cloud monitoring settings
   qumulo.cluster.monitoring_settings:
-    enabled: "{{ qumulo_monitoring.enabled | default(omit) }}"
-    mq_host: "{{ qumulo_monitoring.mq_host | default(omit) }}"
-    mq_port: "{{ qumulo_monitoring.mq_port | default(omit) }}"
-    mq_proxy_host: "{{ qumulo_monitoring.mq_proxy_host | default(omit) }}"
-    mq_proxy_port: "{{ qumulo_monitoring.mq_proxy_port | default(omit) }}"
-    s3_proxy_host: "{{ qumulo_monitoring.s3_proxy_host | default(omit) }}"
-    s3_proxy_port: "{{ qumulo_monitoring.s3_proxy_port | default(omit) }}"
-    s3_proxy_disable_https: "{{ qumulo_monitoring.s3_proxy_disable_https | default(omit) }}"
-    vpn_enabled: "{{ qumulo_monitoring.vpn_enabled | default(omit) }}"
-    vpn_host: "{{ qumulo_monitoring.vpn_host | default(omit) }}"
-    period: "{{ qumulo_monitoring.period | default(omit) }}"
-  when: qumulo_monitoring.keys() | difference(['nexus', 'nexus_join_key', 'nexus_account_id']) | length > 0
+    enabled: "{{ omit if qumulo_monitoring.enabled | default(none) is none else qumulo_monitoring.enabled }}"
+    mq_host: "{{ omit if qumulo_monitoring.mq_host | default(none) is none else qumulo_monitoring.mq_host }}"
+    mq_port: "{{ omit if qumulo_monitoring.mq_port | default(none) is none else qumulo_monitoring.mq_port }}"
+    mq_proxy_host: "{{ omit if qumulo_monitoring.mq_proxy_host | default(none) is none else qumulo_monitoring.mq_proxy_host }}"
+    mq_proxy_port: "{{ omit if qumulo_monitoring.mq_proxy_port | default(none) is none else qumulo_monitoring.mq_proxy_port }}"
+    s3_proxy_host: "{{ omit if qumulo_monitoring.s3_proxy_host | default(none) is none else qumulo_monitoring.s3_proxy_host }}"
+    s3_proxy_port: "{{ omit if qumulo_monitoring.s3_proxy_port | default(none) is none else qumulo_monitoring.s3_proxy_port }}"
+    s3_proxy_disable_https: "{{ omit if qumulo_monitoring.s3_proxy_disable_https | default(none) is none else qumulo_monitoring.s3_proxy_disable_https }}"
+    vpn_enabled: "{{ omit if qumulo_monitoring.vpn_enabled | default(none) is none else qumulo_monitoring.vpn_enabled }}"
+    vpn_host: "{{ omit if qumulo_monitoring.vpn_host | default(none) is none else qumulo_monitoring.vpn_host }}"
+    period: "{{ omit if qumulo_monitoring.period | default(none) is none else qumulo_monitoring.period }}"
+  when: >-
+    qumulo_monitoring | dict2items | rejectattr('value', 'none') | map(attribute='key')
+    | difference(['nexus', 'nexus_join_key', 'nexus_account_id']) | length > 0
 
 - name: Apply the Nexus connection
   qumulo.cluster.nexus_connection:
-    nexus_enabled: "{{ qumulo_monitoring.nexus.nexus_enabled | default(omit) }}"
-    nexus_host: "{{ qumulo_monitoring.nexus.nexus_host | default(omit) }}"
-    nexus_port: "{{ qumulo_monitoring.nexus.nexus_port | default(omit) }}"
-    nexus_interval: "{{ qumulo_monitoring.nexus.nexus_interval | default(omit) }}"
-    nexus_capability_remote_support: "{{ qumulo_monitoring.nexus.nexus_capability_remote_support | default(omit) }}"
-    nexus_capability_sso: "{{ qumulo_monitoring.nexus.nexus_capability_sso | default(omit) }}"
-  when: qumulo_monitoring.nexus is defined
+    nexus_enabled: "{{ omit if qumulo_monitoring.nexus.nexus_enabled | default(none) is none else qumulo_monitoring.nexus.nexus_enabled }}"
+    nexus_host: "{{ omit if qumulo_monitoring.nexus.nexus_host | default(none) is none else qumulo_monitoring.nexus.nexus_host }}"
+    nexus_port: "{{ omit if qumulo_monitoring.nexus.nexus_port | default(none) is none else qumulo_monitoring.nexus.nexus_port }}"
+    nexus_interval: "{{ omit if qumulo_monitoring.nexus.nexus_interval | default(none) is none else qumulo_monitoring.nexus.nexus_interval }}"
+    nexus_capability_remote_support: >-
+      {{ omit if qumulo_monitoring.nexus.nexus_capability_remote_support | default(none) is none
+         else qumulo_monitoring.nexus.nexus_capability_remote_support }}
+    nexus_capability_sso: "{{ omit if qumulo_monitoring.nexus.nexus_capability_sso | default(none) is none else qumulo_monitoring.nexus.nexus_capability_sso }}"
+  when: qumulo_monitoring.nexus | default(none) is not none
 
 # The key is single-use: a registered cluster is never sent one, and without a
 # key or a token to mint one there is nothing to register with.
 - name: Register the cluster with Nexus
   qumulo.cluster.nexus_registration:
     join_key: "{{ qumulo_monitoring.nexus_join_key | default(omit, true) }}"
-    nexus_account_id: "{{ qumulo_monitoring.nexus_account_id | default(omit) }}"
-    nexus_api_token: "{{ qumulo_nexus_api_token | default(omit) }}"
-    nexus_api_url: "{{ qumulo_nexus_api_url | default(omit) }}"
+    nexus_account_id: "{{ omit if qumulo_monitoring.nexus_account_id | default(none) is none else qumulo_monitoring.nexus_account_id }}"
+    nexus_api_token: "{{ omit if qumulo_nexus_api_token | default(none) is none else qumulo_nexus_api_token }}"
+    nexus_api_url: "{{ omit if qumulo_nexus_api_url | default(none) is none else qumulo_nexus_api_url }}"
   register: cluster_baseline_registration
   when:
     - qumulo_monitoring.nexus.nexus_enabled | default(false) | bool
-    - qumulo_monitoring.nexus_join_key | default('') | length > 0 or qumulo_nexus_api_token | default('') | length > 0
+    - qumulo_monitoring.nexus_join_key | default('', true) | length > 0 or qumulo_nexus_api_token | default('', true) | length > 0

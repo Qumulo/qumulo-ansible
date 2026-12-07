@@ -17,13 +17,14 @@
     replication_pair_restore_subdirectory_paths: >-
       {%- set source = (replication_pair_restore_declared_entry.source_path | regex_replace('/+$', '')) or '/' -%}
       {%- set found = namespace(paths=[]) -%}
-      {%- for directory in qumulo_directories | default([]) if directory.path is defined and directory.state | default('present') == 'present' -%}
+      {%- for directory in qumulo_directories | default([], true)
+            if directory.path | default(none) is not none and directory.state | default('present', true) == 'present' -%}
         {%- set path = (directory.path | regex_replace('/+$', '')) or '/' -%}
         {%- if path != source and path.startswith(source.rstrip('/') ~ '/') -%}
           {%- set found.paths = found.paths + [path] -%}
         {%- endif -%}
       {%- endfor -%}
-      {{ found.paths | unique | list }}
+      {{ found.paths | unique(case_sensitive=true) | list }}
   vars:
     replication_pair_restore_wanted: >-
       {{ replication_pair_restore_entry
@@ -35,7 +36,7 @@
       {%- set wanted = [canonical(replication_pair_restore_wanted.source_path), replication_pair_restore_wanted.target,
                         canonical(replication_pair_restore_wanted.target_path)] -%}
       {%- set found = namespace(entry=none) -%}
-      {%- for entry in qumulo_replication_relationships | default([]) if found.entry is none and entry.state | default('present') == 'present' -%}
+      {%- for entry in qumulo_replication_relationships | default([], true) if found.entry is none and entry.state | default('present', true) == 'present' -%}
         {%- if [canonical(entry.source_path), entry.target, canonical(entry.target_path)] == wanted -%}
           {%- set found.entry = entry -%}
         {%- endif -%}

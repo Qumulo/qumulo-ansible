@@ -14,9 +14,11 @@ description:
   - The relationship is identified by O(source_path), O(target_cluster_uuid) and O(target_path), never by a server id
     or by the address. Paths compare without a trailing slash, and UUIDs without regard to case.
   - O(target_address) and O(target_port) are settings, like O(replication_enabled), O(map_local_ids_to_nfs_ids),
-    O(source_root_read_only), O(blackout_windows) and O(blackout_window_timezone). One PATCH, with If-Match from the
-    relationship's configuration, sends only those that differ. The server refuses an address that reaches another
-    cluster.
+    O(source_root_read_only), O(blackout_windows) and O(blackout_window_timezone). A change sends a PATCH, built on a
+    new read of the relationship's configuration and carrying that read's ETag as If-Match, with every setting the task
+    sets that this read shows at another value; after HTTP 412 it reads again and, if that read shows a setting the
+    task sets at another value, sends those, up to three attempts in all. The server refuses an address that reaches
+    another cluster.
   - C(replication_mode) and C(snapshot_policies) are never compared or sent, so an adopted relationship keeps them.
   - A create is never sent twice. A create whose answer is lost is reconciled by listing, and two records of the key
     fail, naming both ids.
@@ -191,7 +193,7 @@ attributes:
         (G-REPL-ONESHOT).
       - A target rebuilt with a new UUID leaves the old record pinned to its certificate, never ENDED (G-REPL-PEER).
 notes:
-  - "API: GET /v2/replication/source-relationships/status/, GET and PATCH and DELETE
+  - "API: GET /v2/replication/source-relationships/status/, GET, PATCH (If-Match) and DELETE (If-Match)
     /v2/replication/source-relationships/{id}, GET /v2/replication/source-relationships/{id}/status,
     POST /v2/replication/source-relationships/, GET /v2/replication/target-relationships/status/ for row O8,
     GET /v1/files/{ref}/info/attributes, GET /v1/files/{ref}/entries/, GET /v1/files/{ref}/aggregates/,
@@ -211,8 +213,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Preview the relationship to dr01 without writing, with the refusals it would meet
   # A refusal still returns unmet, so the preview does not fail the play.
   qumulo.cluster.replication_relationship:
@@ -577,13 +580,15 @@ maybe_applied:
   returned: on a failure after a lost answer
   type: bool
 expected:
-  description: The settings the task wrote, for those that did not read back as written.
-  returned: on a failure when the read-back after a create or a PATCH differs from what was written
+  description: The values the read-back had to show, for the settings that did not converge.
+  returned: on a failure when the read-back after a create or a PATCH did not converge, also when a PATCH's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {blackout_window_timezone: America/Los_Angeles}
 observed:
   description: What the source record read back for the keys of RV(expected).
-  returned: on a failure when the read-back after a create or a PATCH differs from what was written
+  returned: on a failure when the read-back after a create or a PATCH did not converge, also when a PATCH's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {blackout_window_timezone: UTC}
 """

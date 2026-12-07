@@ -102,21 +102,91 @@ description:
     network in an earlier run. (4) A network of the set belongs to no tenant. (5) O(api_host) resolves to no address,
     no network carries it, or the status is needed and unavailable (G-NET-APPLY). (6) A HOST network of the set is not
     on the cluster yet, or the status shows it on no device.
+  - A judged write is made on O(api_host), except where step 3 moves the play. With O(api_host_after) set and step 3's
+    document differing from the cluster's (RV(network_changes) true), M(qumulo.cluster.network_config) connects to
+    O(api_host_after) from step 3 on, with or without O(allow_management_disruption). The module then judges step 3,
+    which is the network PUT whose read-back runs on the new address, step 3b and step 20a on O(api_host_after), and
+    step 3a on O(api_host). RV(verdicts[].moved) is true for the writes judged on O(api_host_after). O(management_network)
+    names the network of O(api_host), so it carries over to O(api_host_after) only when O(api_host_after) resolves to
+    the addresses of O(api_host), which the module then judges as it judges O(api_host), apart from the check below that
+    step 3's document keeps it. For another address the module places O(api_host_after) as it places an undeclared
+    O(api_host), by the ranges of the document step 3 leaves, else by O(cluster.status). The items of RV(network),
+    RV(step_3b) and RV(step_20a) then carry the network of O(api_host_after), so the guard of each writer judges the
+    same network. With one tenant after the write the address does not matter, and the write is judged as usual.
+  - A refusal judged on another address than O(api_host)'s, with two or more tenants after the write, ends by saying
+    where the play connects from step 3 on and that an O(api_host_after) on a network that keeps the play's connection
+    clears it, and, where the run then leaves the network of O(api_host) without REST, that C(qumulo_api_host) is to be
+    set to O(api_host_after) in the inventory before the next run. Message 2, there, does not
+    offer O(allow_management_disruption). Where the module cannot place O(api_host_after) on a network, with no
+    O(management_network) carried over to it, the refusal replaces messages 5 and 6. It says that step 2 cannot judge
+    step 3 or the writes after it, asks for an O(api_host_after) that the reason allows, or none where step 3 keeps
+    O(api_host), and names O(allow_management_disruption) as the way through for a play behind NAT or a load balancer,
+    or on host-managed networking with the network status unavailable.
+    C(docs/reference/troubleshooting.md) has the messages.
+  - Where step 3 moves the play to O(api_host_after) and the current document's ranges hold an address it resolves to
+    that step 3's document holds in no range, the module refuses step 3's document, with or without
+    O(allow_management_disruption) and with any number of tenants after step 3, since M(qumulo.cluster.network_config)
+    reads its write back on that address. The refusal is given in place of the one that says step 2 cannot judge
+    step 3. Where O(api_host_after) resolves to the addresses of O(api_host), it offers to keep the address in the
+    document and never to leave O(api_host_after) unset. Where O(api_host) is an IP address, it replaces the refusal of
+    a document that drops the address of O(api_host), and asks for O(allow_management_disruption) only where that is
+    not set.
+  - Where step 3 moves the play to O(api_host_after) and an address it resolves to is held by no range of the current
+    document, the module asks O(cluster.status) which network carries it, a DHCP or HOST network, as it does to place
+    O(api_host_after). If step 3's document no longer has that network, the module refuses step 3's document, with or
+    without O(allow_management_disruption), since M(qumulo.cluster.network_config) moves the play to an address on a
+    network that is gone. The refusal names the network, says that the network status shows the address on it, and offers
+    only remedies that keep the play's connection. Where a removed network is HOST, it asks to keep the network in the
+    document and offers nothing else, since the status places a host address only on the document's one HOST network.
+    Where it is DHCP, it offers an O(api_host_after) that step 3's document keeps, or keeping the network in the
+    document, and O(api_host_after) unset only where O(api_host_after) is not on the addresses of O(api_host) and
+    step 3's document keeps every address of O(api_host), by the ranges and by the status. Neither wording asks for
+    O(allow_management_disruption), except where step 3 also drops O(api_host), an IP address, or removes its network,
+    while the flag is off. It is given in place of the refusal that says step 2 cannot judge step 3, as the
+    refusal above is. With two or more tenants and O(allow_management_disruption) unset, message 2 on the moved
+    connection comes before it, as for a network whose ranges hold the address. A network step 3's document keeps with
+    another type, whose ranges do not hold the address, counts as removed. Where O(cluster.status) is unavailable, or not
+    given, nothing is judged. M(qumulo.cluster.network_config) run alone reads the status for this as its description
+    says. Where step 3's document
+    also drops another address of O(api_host_after) from a range, one refusal gives the message of the check above, then
+    this one.
   - The other refusals of a judged write are the plain breach, where the management network after the write belongs to
     a tenant without REST enabled, or the only tenant lacks it, and the fail-closed breach, where O(cluster_port) is
     unset, O(api_port) is V(443) and exactly one of the two switches is on. Each message gives its remedy in the
     inventory's words, such as C(qumulo_management_network) for O(management_network) and C(qumulo_cluster_port) for
     O(cluster_port).
+  - The same checks judge O(api_host). A step 3 that removes or retypes the network O(cluster.status) shows it on is
+    refused as one that drops it from a range is. With O(api_host_after) set to an address step 3's document keeps and
+    O(allow_management_disruption) off, the refusal of a dropped or removed IP address in O(api_host) asks only for
+    the flag; where step 2 refuses O(api_host_after) itself, it asks for the flag and another O(api_host_after).
+  - Where step 3 moves the play to O(api_host_after), the module refuses an O(api_host_after) that resolves to no
+    address (a resolver that fails for now fails the module as not ready instead), and one that only the floating range
+    of a HOST network step 3's document adds holds, since that network is on no device yet; an address step 3 moves into
+    such a network counts as dropped. Each is given in place of the refusal that says step 2 cannot judge step 3.
+  - Where O(cluster.status) cannot tell which of two or more networks carries an address and step 3's document removes
+    one of them, the run passes with a warning that names them.
   - A caller passes the cluster's network status in O(cluster.status), or why it is unavailable in
     O(cluster.status_unavailable), whenever the cluster holds two or more tenants or the run creates a tenant, a
     present entry whose C(name) and C(previous_name) the cluster both lack, which covers every run that can need it.
+    The cluster_baseline role also passes it where O(api_host_after) is another address than O(api_host).
     A run that needs the status and has neither fails with an internal error that asks for a bug report.
   - When step 3 writes a network document, the module also checks that the document keeps the address of O(api_host),
     when that is an IP address that a range of the current document holds, as M(qumulo.cluster.network_config) does at
     step 3. A document that drops it is refused, unless O(allow_management_disruption) is set and O(api_host_after)
     names the address that later tasks connect to. The message names step 3, asks for C(qumulo_api_host_after), and
-    for C(qumulo_allow_management_disruption) when that is not set, and says that this play connects to the address. A
-    name in O(api_host) is not checked here.
+    for C(qumulo_allow_management_disruption) when that is not set, and says that this play connects to the address.
+  - For a name in O(api_host), step 3's check resolves it on the controller, where the client resolves it too, and
+    refuses a document that drops any address of it that a range of the current document holds, with or without
+    O(allow_management_disruption). It does so only while O(api_host_after) is unset, since step 3 otherwise moves the
+    play there and the check above judges that address. So a name needs no flag, and O(api_host_after) set to an address
+    that document keeps lets it through. The message gives the name and its dropped addresses, says that the play
+    connects to the name, and asks for C(qumulo_api_host_after) set to an address that document keeps, or for the name
+    and those addresses kept in it. Where the document keeps some of the name's addresses, the client tries each
+    address a name resolves to in turn, with C(request_timeout) for each, so the play may get through after a wait on a
+    dropped address, or reach whatever answers on it. The refusal stands all the same, and its message names the
+    addresses the document drops and keeps, and says that the play may try the dropped one first on every request. A
+    name none of whose addresses a range of the current document holds, as behind NAT or a load balancer, or that
+    resolves to no address, is not judged, unless O(cluster.status) places one on a network step 3 removes or retypes.
   - Each warning is printed, and none stops the run.
 options:
   tenants:
@@ -325,7 +395,6 @@ options:
   factory_defaults:
     description: The inventory's C(qumulo_factory_defaults).
     type: dict
-    default: {}
     suboptions:
       smb_files_share:
         description:
@@ -342,7 +411,11 @@ options:
         choices: [present, absent]
   nfs_settings:
     description:
-      - The inventory's C(qumulo_nfs_settings). Only C(v4_enabled) matters to this module, to the stage 4 rules.
+      - The inventory's C(qumulo_nfs_settings). Only C(v4_enabled) matters to this module, to the stage 4 rules. The module
+        reads it, and the C(v4_enabled) of a tenant's O(tenants[].nfs_settings), as M(qumulo.cluster.nfs_settings)
+        does, so V("false") is off. A value that module refuses is refused at step 2, with a message that starts
+        C(qumulo_nfs_settings sets v4_enabled, which the nfs_settings module refuses) or
+        C(qumulo_tenants[N] (<name>) sets nfs_settings.v4_enabled, which the nfs_settings module refuses).
     type: dict
   management_network:
     description:
@@ -350,6 +423,8 @@ options:
       - Stage 6 takes it as the management network of each judged write that leaves two or more tenants, as the
         operator's word, so it needs no status. An id the document in force lacks is refused, and an empty list fails
         the module when a judged write needs the management network.
+      - It names the network of O(api_host). A write judged on O(api_host_after) takes it only when O(api_host_after)
+        resolves to the addresses of O(api_host), as stage 6 says.
     type: list
     elements: int
   cluster_port:
@@ -368,7 +443,7 @@ options:
     choices: [cnq, edge, baremetal]
   allow_management_disruption:
     description:
-      - The inventory's C(qumulo_allow_management_disruption).
+      - The run's C(qumulo_allow_management_disruption), given with C(-e).
       - V(true) skips every verdict of stage 6 for the whole run, so RV(verdicts) is empty and no item carries
         C(management_network), C(planned_networks) or C(planned_tenants). A delete still carries C(content_removed).
       - It does not skip the cloud refusal, or the address check of step 3, which, when the document drops the address
@@ -378,20 +453,25 @@ options:
   api_host_after:
     description:
       - The inventory's C(qumulo_api_host_after), the address that later tasks connect to once step 3 has changed the
-        address of O(api_host).
-      - With O(allow_management_disruption) it lets step 3's document drop the address of O(api_host).
+        network document, whether or not it drops the address of O(api_host).
+      - With O(allow_management_disruption) it lets step 3's document drop the address of O(api_host), where that is an
+        IP address. A document that drops an address of a name in O(api_host) is let through by this option set to an
+        address that document keeps, with or without O(allow_management_disruption).
+      - Without O(allow_management_disruption), stage 6 judges some writes on it, as the description says.
     type: str
   api_host:
     description:
       - The address or name the play connects to, from C(qumulo_api_host).
       - The module resolves a name on the controller, where modules run, to find the management network when
         O(management_network) is unset and a judged write needs it. A name that resolves to no address is refused
-        then. For an IP address, step 3's address check asks that the new document keeps it.
+        then. Step 3's address check asks that the new document keeps an IP address and, while O(api_host_after) is
+        unset, each address of a name that a range of the current document holds.
     type: str
     required: true
   api_port:
     description:
-      - The port the play connects to, from C(qumulo_api_port), which is V(8000) unless the play sets another.
+      - The port the play connects to, which cluster_baseline passes as C(qumulo_api_port), else C(QUMULO_API_PORT) in
+        an inventory of one cluster, else V(8000); with several clusters an exported C(QUMULO_API_PORT) is refused.
       - Without O(cluster_port) it is also the cluster-side port, and V(443) then fails closed, so REST enabled means
         both switches on.
     type: int
@@ -425,9 +505,12 @@ options:
           - M(qumulo.cluster.network_info)'s V(status) subset, a list with one entry for each node, when step 2 read
             it and it answered.
           - Stage 6 reads from it the network that carries an address no range holds, and the HOST networks that show
-            on a device. A caller passes it, or O(cluster.status_unavailable), whenever the cluster holds two or more
-            tenants or the run creates one. A create is a present entry whose C(name) the cluster lacks once the run's
-            renames are made, so a rename is not one, and an entry that takes the name a rename frees is.
+            on a device. Step 3's checks that the document keeps the network it shows O(api_host_after) or O(api_host) on
+            read it too.
+            A caller passes it, or O(cluster.status_unavailable), whenever the cluster holds two or more tenants or the
+            run creates one; the cluster_baseline role also does where O(api_host_after) is another address than
+            O(api_host). A create is a present entry whose C(name) the cluster lacks once the run's renames are
+            made, so a rename is not one, and an entry that takes the name a rename frees is.
           - Giving it with O(cluster.status_unavailable) fails the module. A run that needs the status and has neither
             fails with an internal error.
         type: list
@@ -475,8 +558,6 @@ seealso:
   - module: qumulo.cluster.network_config
 notes:
   - "API: none."
-  - This module plans writes to the multitenancy REST API, which Qumulo marks as preview; a later Qumulo Core release
-    may change it.
   - "Registers: G-TENANT-BACKEND, a tenant on a backend network, which stages 2 and 5 refuse; G-TENANT-CASCADE, the
     shares and exports a deleted tenant takes with it, which stage 3 refuses to leave unclaimed; G-TENANT-LISTEN, the
     rebind of every listener, which stage 6 judges on each write; G-NET-APPLY, the network status that the Qumulo Core
@@ -782,7 +863,8 @@ network:
     management_network:
       description:
         - The network ids of the management network after step 3's write, for M(qumulo.cluster.network_config)'s
-          O(qumulo.cluster.network_config#module:management_network).
+          O(qumulo.cluster.network_config#module:management_network). Where step 3 moves the play, they are the network
+          of O(api_host_after), as RV(verdicts[].management_network) gives them.
         - Left out when step 3 writes nothing, when its write leaves one tenant, and with
           O(allow_management_disruption).
       type: list
@@ -853,7 +935,8 @@ step_3a:
     management_network:
       description:
         - The network ids of the management network after the write, in order, for M(qumulo.cluster.tenant)'s
-          O(qumulo.cluster.tenant#module:management_network).
+          O(qumulo.cluster.tenant#module:management_network). Step 3a's writes are judged on O(api_host). The items of
+          RV(step_3b) and RV(step_20a) carry the network of O(api_host_after) where RV(verdicts[].moved) is true.
       type: list
       elements: int
     planned_networks:
@@ -885,7 +968,10 @@ verdicts:
   description:
     - The continuity rule's verdict on each judged write, in run order. A write that is not judged has none.
     - Empty with O(allow_management_disruption).
-    - A verdict's C(message) is also a refusal in RV(refusals), once, so the module fails when any is not null.
+    - A verdict's C(message) is also a refusal in RV(refusals), once, so the module fails when any is not null. The
+      exception is the message that says step 2 cannot judge step 3, which RV(refusals) leaves out where step 3's
+      document drops an address of O(api_host_after) or removes the network that the status places it on, as the refusal
+      of that stands in for it.
   returned: when no stage refuses
   type: list
   elements: dict
@@ -903,40 +989,29 @@ verdicts:
       description: The tenant written; null for the network PUT.
       type: str
     management_network:
-      description: The network ids of the management network after the write; null when the write leaves one tenant.
+      description:
+        - The network ids of the management network after the write; null when the write leaves one tenant.
+        - Where RV(verdicts[].moved) is true they are the network of O(api_host_after).
       type: list
       elements: int
     message:
       description: The refusal; null when the write keeps the play's connection.
       type: str
+    moved:
+      description: >-
+        Whether the write is judged on O(api_host_after), where step 3 moves the play, and not on O(api_host). It is true
+        also where O(api_host_after) resolves to the addresses of O(api_host).
+      type: bool
   sample:
-    - {step: 3a, write: creating tenant finance, tenant: finance, management_network: [1], message: null}
-    - {step: "3", write: this network change, tenant: null, management_network: [1], message: null}
+    - {step: 3a, write: creating tenant finance, tenant: finance, management_network: [1], message: null, moved: false}
+    - {step: "3", write: this network change, tenant: null, management_network: [1], message: null, moved: false}
 """
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError
 from ansible_collections.qumulo.cluster.plugins.module_utils.network import PARTS
-from ansible_collections.qumulo.cluster.plugins.module_utils.tenancy import SWITCHES
-from ansible_collections.qumulo.cluster.plugins.module_utils.tenancy_plan import (
-    FACTORY_DEFAULTS_OPTIONS,
-    FLAT_NETWORK_OPTIONS,
-    TENANT_NETWORK_OPTIONS,
-    plan,
-)
+from ansible_collections.qumulo.cluster.plugins.module_utils.tenancy_plan import FACTORY_DEFAULTS_OPTIONS, NETWORK_OPTIONS, TENANT_OPTIONS, plan
 
-TENANT_OPTIONS = {
-    "name": {"type": "str", "required": True},
-    "previous_name": {"type": "str"},
-    "state": {"type": "str", "choices": ["present", "absent"], "default": "present"},
-    **{switch: {"type": "bool"} for switch in SWITCHES},
-    "networks": {"type": "list", "elements": "dict", "options": TENANT_NETWORK_OPTIONS},
-    "smb_settings": {"type": "raw"},
-    "nfs_settings": {"type": "raw"},
-    "smb_shares": {"type": "list", "elements": "dict", "default": []},
-    "nfs_exports": {"type": "list", "elements": "dict", "default": []},
-    "identity": {"type": "raw"},
-}
 CLUSTER_OPTIONS = {
     "tenants": {"type": "list", "elements": "dict", "required": True},
     "network": {"type": "dict", "required": True},
@@ -950,13 +1025,10 @@ CLUSTER_OPTIONS = {
 }
 ARGUMENT_SPEC = {
     "tenants": {"type": "list", "elements": "dict", "default": [], "options": TENANT_OPTIONS},
-    "network": {
-        "type": "dict",
-        "options": {"frontend_networks": {"type": "list", "elements": "dict", "options": FLAT_NETWORK_OPTIONS}, "managed_interfaces": {"type": "dict"}},
-    },
+    "network": {"type": "dict", "options": NETWORK_OPTIONS},
     "smb_shares": {"type": "list", "elements": "dict", "default": []},
     "nfs_exports": {"type": "list", "elements": "dict", "default": []},
-    "factory_defaults": {"type": "dict", "default": {}, "options": FACTORY_DEFAULTS_OPTIONS},
+    "factory_defaults": {"type": "dict", "apply_defaults": True, "options": FACTORY_DEFAULTS_OPTIONS},
     "nfs_settings": {"type": "dict"},
     "management_network": {"type": "list", "elements": "int"},
     "cluster_port": {"type": "int"},

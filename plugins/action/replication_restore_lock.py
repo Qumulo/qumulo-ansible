@@ -15,6 +15,7 @@ renewal that finds its lock gone or another run's refuses, and never takes a new
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -34,18 +35,21 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.restore_record impo
     liveness,
     with_article,
 )
-from ansible_collections.qumulo.cluster.plugins.modules.replication_restore_lock import ARGUMENT_SPEC, REQUIRED_IF
+from ansible_collections.qumulo.cluster.plugins.modules.replication_restore_lock import ARGUMENT_SPEC, MUTUALLY_EXCLUSIVE, REQUIRED_IF, REQUIRED_ONE_OF
 
 ATTEMPTS = 10  # links lost to a lock that then vanished or changed before the run could decide on it
 # The guard and the temporaries are named after the lock's path, which restore_record names for its readers.
 GUARD_SUFFIX = LOCK_GUARD.removeprefix(LOCK)
 TEMPORARY_SUFFIX = LOCK_TEMPORARY.removeprefix(LOCK)
 GUARD_WAIT = 60  # seconds to wait for the guard, which another run holds for a few calls
+UNWRITABLE = {errno.EACCES, errno.EPERM, errno.EROFS}  # a directory the run may not make or write, as opposed to a fault
 
 
 class RestoreLock:
-    def __init__(self, path, host, controller, pid, token, check_mode=False, holder="restore", held_token=None):
-        """held_token is the token of the lock this run already holds, which a take renews."""
+    def __init__(self, path, host, controller, pid, token, check_mode=False, holder="restore", held_token=None, artifact_dir=None, skippable=False):
+        """held_token is the token of the lock this run already holds, which a take renews; artifact_dir, when given, is
+        written into the lock as the directory the run keeps its records under. A skippable lock's take skips it when the
+        run cannot write its directory and no lock is there."""
         self.path = path
         self.directory = os.path.dirname(path)
         self.guard = f"{path}{GUARD_SUFFIX}"
@@ -56,16 +60,20 @@ class RestoreLock:
         self.token = token
         self.held_token = held_token
         self.holder = holder
+        self.artifact_dir = artifact_dir and os.path.realpath(artifact_dir)
         self.check_mode = check_mode
+        self.skippable = skippable
+        self.skipped = False
         self.took_over = False
         self.warnings = []
 
-    def take(self, lease):
-        """The lock this run holds, taking over a dead or expired one; refuses a live one.
+    def take(self, lease, now):
+        """The lock this run holds, taking over a dead or expired one; refuses a live one. None when it skips the path, as
+        skip() says.
 
-        With held_token, the take renews this run's lock, and refuses when the lock no longer holds it.
+        With held_token, the take renews this run's lock, and refuses when the lock no longer holds it. now is the take's
+        time, read once for all its files, so without /proc they name one start.
         """
-        now = self.controller.clock()
         mine = {
             "format": FORMAT,
             "holder": self.holder,
@@ -78,19 +86,22 @@ class RestoreLock:
             # Without /proc the process's start time cannot be read; the lock is under way since it was taken.
             "start_time": self.controller.start_time(self.pid) or iso(now),
             "lease_expiry": iso(now + lease),
+            **({"artifact_dir": self.artifact_dir} if self.artifact_dir is not None else {}),
         }
         if self.held_token:
             return self.renew({**mine, "token": self.held_token})
         if self.check_mode:
-            found = self.read()
-            if found is not None:
-                self.judge(found, now)
-                self.took_over = True
-            return mine
-        self.ensure_directory()
-        self.remove_leftovers(now, lease)
+            return self.predict(mine, now)
         try:
-            self.write_temporary(mine)
+            self.ensure_directory()
+            self.remove_leftovers(now, lease)
+        except OSError as e:
+            return self.cannot_write(e, now)
+        try:
+            try:
+                self.write_temporary(mine)
+            except OSError as e:
+                return self.cannot_write(e, now)
             for _attempt in range(ATTEMPTS):
                 if self.link():
                     return mine
@@ -105,6 +116,49 @@ class RestoreLock:
             raise AnsibleActionFail(f"{self.path} changed {ATTEMPTS} times while this run decided on it; run again.")
         finally:
             unlink(self.temporary)
+
+    def predict(self, mine, now):
+        """What the take would do, read without writing: refuses where it would refuse, and skips where it would skip."""
+        found = self.read()
+        if found is not None:
+            self.judge(found, now)
+            self.took_over = True
+        existing = self.nearest_directory()
+        if os.access(existing, os.W_OK | os.X_OK):
+            return mine
+        code = errno.EROFS if os.statvfs(existing).f_flag & os.ST_RDONLY else errno.EACCES
+        return self.skip(OSError(code, os.strerror(code), existing), os.strerror(code), now, found)
+
+    def cannot_write(self, error, now):
+        """skip() for error, met making or writing the lock's directory, when it says the run may not; raises any other."""
+        if error.errno not in UNWRITABLE:
+            raise error
+        return self.skip(error, error.strerror, now, self.read())
+
+    def skip(self, error, reason, now, found):
+        """Skips the lock, with a warning, when it is skippable and found, the lock there, is None; else refuses a live
+        lock, refuses one the run would have to write to take over, and raises error when there is none."""
+        if self.skippable and found is None:
+            self.skipped = True
+            self.warnings.append(
+                f"Took no lock at {self.path}, since this run cannot write {self.nearest_directory()}: {reason}. No run holds a lock there; "
+                "another run meets this one only in a directory both can write."
+            )
+            return
+        if found is not None:
+            directory = self.nearest_directory()
+            raise AnsibleActionFail(
+                f"Could not take {self.path}: it holds a lock {self.left_by(found, now)}, and taking it over needs the write this run lacks on "
+                f"{directory} ({reason}). Make {directory} writable, or have a user who can write it remove the lock."
+            )
+        raise error
+
+    def nearest_directory(self):
+        """The lock's directory, or the nearest one above it that exists, which the take makes the rest under."""
+        directory = self.directory
+        while directory and not os.path.isdir(directory):
+            directory = os.path.dirname(directory)
+        return directory or os.curdir
 
     def renew(self, renewal):
         """Renames the renewal over this run's lock under the guard; refuses when the lock no longer holds it."""
@@ -153,18 +207,15 @@ class RestoreLock:
 
     def judge(self, found, now):
         """The takeover's warning for a lock that may be taken over; refuses one that may not."""
+        return f"Took over {self.path}, {self.left_by(found, now)}."
+
+    def left_by(self, found, now):
+        """Who left found, a lock that may be taken over, and why it may be; refuses a live one."""
         judged = liveness(found, self.controller, now)
-        if judged == "gone":
-            return (
-                f"Took over {self.path}, left by ansible-playbook process {found['pid']} on {found['controller']}, "
-                f"which started at {found['start_time']} and is gone."
-            )
-        if judged == "expired":
-            return (
-                f"Took over {self.path}, left by ansible-playbook process {found['pid']} on {found['controller']}, "
-                f"whose lease ran out at {found['lease_expiry']}."
-            )
-        raise self.refusal(found)
+        if judged == "live":
+            raise self.refusal(found)
+        left = f"left by ansible-playbook process {found['pid']} on {found['controller']}, "
+        return left + (f"which started at {found['start_time']} and is gone" if judged == "gone" else f"whose lease ran out at {found['lease_expiry']}")
 
     def take_over(self, judged, warning):
         """Replaces the judged lock under the guard; False when it changed meanwhile, to be decided again."""
@@ -211,7 +262,12 @@ class RestoreLock:
     def remove_leftovers(self, now, lease):
         """Removes the temporaries of runs that crashed between their write and their unlink, once older than lease."""
         prefix = f"{os.path.basename(self.path)}{TEMPORARY_SUFFIX}"
-        for name in os.listdir(self.directory):
+        try:
+            names = os.listdir(self.directory)
+        except PermissionError:
+            # Only cleanup: a directory the run can write but not list still takes its lock, as check mode predicts.
+            return
+        for name in names:
             path = os.path.join(self.directory, name)
             try:
                 if name.startswith(prefix) and now - os.stat(path).st_mtime > lease:
@@ -301,6 +357,18 @@ def unlink(path):
         pass
 
 
+def in_take_order(paths):
+    """Each lock file once, resolved, sorted, so two runs whose directories overlap take the first they share first,
+    however each spells it, and the one refused there has taken none of the others they share."""
+    return sorted({resolved(path) for path in paths})
+
+
+def resolved(path):
+    """path with its directory as the kernel resolves it, through symbolic links and then .., where the restore's
+    records and the upgrade's scan find it."""
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+
+
 class ActionModule(ActionBase):
     TRANSFERS_FILES = False
     _VALID_ARGS = frozenset(ARGUMENT_SPEC)
@@ -310,27 +378,87 @@ class ActionModule(ActionBase):
         task_vars = task_vars or {}
         result = super().run(tmp, task_vars)
         del tmp
-        args = self.validate_argument_spec(argument_spec=ARGUMENT_SPEC, required_if=REQUIRED_IF)[1]
-        path, state = args["path"], args["state"]
+        args = self.validate_argument_spec(
+            argument_spec=ARGUMENT_SPEC, required_if=REQUIRED_IF, mutually_exclusive=MUTUALLY_EXCLUSIVE, required_one_of=REQUIRED_ONE_OF
+        )[1]
+        given = [args["path"]] if args["path"] is not None else args["paths"]
+        paths = in_take_order(given)
+        if not paths:
+            raise AnsibleActionFail("paths must name at least one lock.")
+        # The caller names its own directory first, as the restore names the one it keeps its records under; a take
+        # never skips it, so a run holds at least that lock.
+        first = resolved(given[0])
         host = args["host"] or task_vars.get("inventory_hostname", "")
         # The worker that runs this plugin is a fork of the ansible-playbook process.
         pid = os.getppid()
-        if state == "present":
+        check_mode = self._task.check_mode
+        if args["state"] == "present":
             if args["lease"] < 1:
                 raise AnsibleActionFail(f"lease must be at least 1 second, not {args['lease']}.")
-            lock = RestoreLock(path, host, self.controller, pid, secrets.token_hex(16), self._task.check_mode, args["holder"], args["token"])
-            try:
-                written = lock.take(args["lease"])
-            except OSError as e:
-                raise AnsibleActionFail(f"Could not take {path}: {e}") from e
-            result.update(lock=written, token=written["token"], took_over=lock.took_over)
+            token = secrets.token_hex(16)
+            locks = [
+                RestoreLock(path, host, self.controller, pid, token, check_mode, args["holder"], args["token"], args["artifact_dir"], path != first)
+                for path in paths
+            ]
+            written = take_all(locks, args["lease"], self.controller.clock(), releasing=not (args["token"] or check_mode))
+            paths = [lock.path for lock in locks if not lock.skipped]
+            result.update(
+                lock=written,
+                token=written["token"],
+                took_over=any(lock.took_over for lock in locks),
+                took_over_paths=[lock.path for lock in locks if lock.took_over],
+            )
         else:
-            lock = RestoreLock(path, host, self.controller, pid, args["token"], self._task.check_mode)
-            try:
-                result.update(removed=lock.remove())
-            except OSError as e:
-                raise AnsibleActionFail(f"Could not remove {path}: {e}") from e
-        result.update(changed=False, path=path)
-        if lock.warnings:
-            result["warnings"] = lock.warnings
+            locks = [RestoreLock(path, host, self.controller, pid, args["token"], check_mode) for path in paths]
+            result.update(removed=remove_all(locks))
+        result.update(changed=False, path=paths[0], paths=paths)
+        warnings = [warning for lock in locks for warning in lock.warnings]
+        if warnings:
+            result["warnings"] = warnings
         return result
+
+
+def take_all(locks, lease, now, releasing):
+    """The first lock as written, once each is taken or renewed in turn. A refusal, or a take that fails, stops there; when
+    releasing, as for a new take, the locks taken before it are removed first, so a refused run holds none of them."""
+    written = None
+    for number, lock in enumerate(locks):
+        try:
+            try:
+                found = lock.take(lease, now)
+            except OSError as e:
+                raise AnsibleActionFail(f"Could not take {lock.path}: {e}") from e
+        except AnsibleActionFail as e:
+            left = [taken.path for taken in locks[:number] if releasing and not taken.skipped and not removed(taken)]
+            if left:
+                # Not from e: Ansible would add e's message, the refusal, a second time.
+                raise AnsibleActionFail(
+                    f"{e.message} This run could not remove the locks it took before, {', '.join(left)}, which hold until its ansible-playbook process ends."
+                ) from None
+            raise
+        written = written or found
+    return written
+
+
+def removed(lock):
+    """Whether this run's lock is gone: lock.remove() removed it, or it was gone already, as when an earlier path of the
+    take named the same file under another spelling; False when it could not be removed."""
+    try:
+        return lock.remove() or lock.read() is None
+    except (OSError, AnsibleActionFail):
+        return False
+
+
+def remove_all(locks):
+    """Whether each lock held the token and was removed; tries each, then fails naming each that could not be."""
+    found, errors = True, []
+    for lock in locks:
+        try:
+            found = lock.remove() and found
+        except OSError as e:
+            errors.append(f"Could not remove {lock.path}: {e}")
+        except AnsibleActionFail as e:
+            errors.append(e.message)
+    if errors:
+        raise AnsibleActionFail(" ".join(errors))
+    return found

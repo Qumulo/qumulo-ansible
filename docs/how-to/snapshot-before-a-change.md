@@ -38,8 +38,8 @@ This page is for the one-off snapshot you take by hand.
 ## Write the play
 
 Put the play in a file of your own.
-The `module_defaults` block is the header every playbook of the collection starts with; it hands the inventory's
-connection variables to each module ([Set up an inventory](set-up-inventory.md)).
+The `module_defaults` block hands the inventory's connection variables to each module
+([Set up an inventory](set-up-inventory.md)).
 
 ```yaml
 # snapshot-before-change.yml
@@ -54,7 +54,7 @@ connection variables to each module ([Set up an inventory](set-up-inventory.md))
       api_password: "{{ qumulo_api_password | default('') }}"
       api_token: "{{ qumulo_api_token | default('') }}"
       validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
+      ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
       expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Snapshot the scratch directory before the migration
@@ -302,8 +302,9 @@ The usual ones:
 - The connection dropped after the request was sent: the module does not send it again.
   With a `name`, it lists the directory's snapshots to find the one the request took, and reports a note saying so.
   With a `name` and `reuse_existing`, a rerun finds the snapshot or takes it.
-  Without a `name`, or when it finds none, the task fails and says a snapshot may have been taken: run the `verify`
-  tasks to list the directory's snapshots before you run it again
+  Without a `name`, or when it finds none, the task fails and says a snapshot may have been taken.
+  When the listing fails, the task fails with `reading back failed:` and the listing's error.
+  In each case, run the `verify` tasks to list the directory's snapshots before you run it again
   ([what `maybe_applied` means](../explanation/state-management.md#maybe-applied)).
 
 Every option and return value is in `ansible-doc qumulo.cluster.snapshot`, `qumulo.cluster.snapshot_lock`,

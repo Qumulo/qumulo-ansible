@@ -34,8 +34,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # A changed mapping or home directory applies to an identity the cluster has already cached only once the cache is
 # cleared. Clear it from a handler, so that it runs once at the end of the play and only after a change.
 - name: Set the user-defined mappings, and clear the cache when they changed

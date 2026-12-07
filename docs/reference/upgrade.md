@@ -21,7 +21,7 @@ For the reasons behind the hop rules, the ordering and the records, see [How upg
 | [`upgrade`](../../plugins/modules/upgrade.py) | module | per cluster | Takes one cluster through one hop: verify, prepare, a readiness check, the commit and its reboots. Decides the outcome from the running build. |
 | [`upgrade_plan`](../../plugins/modules/upgrade_plan.py) | module | on the controller, connects to nothing | Plans the fleet from every inventory host's reads and variables. Also answers whether a hop's commits may begin inside the maintenance window. |
 | [`upgrade_report`](../../plugins/modules/upgrade_report.py) | module | on the controller, connects to nothing | Turns one hop's results into the hop's report. |
-| [`replication_restore_info`](../../plugins/modules/replication_restore_info.py) | module | on the controller, connects to nothing | Lists the restore records, restore locks and unreadable files under one artifact directory, with their ages. The playbook runs it before the plan, for W1. |
+| [`replication_restore_info`](../../plugins/modules/replication_restore_info.py) | module | on the controller, connects to nothing | Lists the restore records, restore locks and unreadable files under one artifact directory, with their ages. The playbook runs it before the plan, for W1 and F22. |
 | [`cluster_upgrade`](../../roles/cluster_upgrade/) | role | in a linear play without `serial` | Runs the plan's hops in lock-step. |
 | [`redact_images`](../../plugins/filter/redact_images.yml), [`url_secret`](../../plugins/filter/url_secret.yml) | filters | on the controller | `redact_images` returns image URLs without their query string and user information, and `url_secret` returns those parts. |
 | [`artifact_dir`](../../plugins/filter/artifact_dir.yml) | filter | on the controller | Gives the `artifacts` directory beside the inventory source that defines a host. |
@@ -42,12 +42,11 @@ Each is one setting, not a key of one dict. A host's `host_vars` value replaces 
 | `qumulo_upgrade_target` | string, quoted | unset | The release the host ends on. YAML reads an unquoted `7.10` as the number 7.1, and the plan then reads release 7.1. While any host of a run declares one, every host of the run must: the plan refuses a host without it (F14). A target below the host's running release is refused (F3). |
 | `qumulo_upgrade_images` | list of strings or mappings | `[]` | The host's images, in release order, both kinds in one list. [The images list](#the-images-list) gives the entry forms. |
 | `qumulo_upgrade_reboot` | string: `rolling` or `all` | `rolling` | How a platform upgrade reboots the hosts ([Reboots](#reboots)). `aggressive` is refused (F11). |
-| `qumulo_upgrade_reboot_set_size` | integer, at least 1 | unset | How many nodes a rolling reboot takes at once. Unset, Qumulo Core sizes the groups. |
 | `qumulo_upgrade_maintenance_windows` | list of mappings | unset | The time ranges inside which a hop's commits may begin ([The maintenance window](#the-maintenance-window)). |
 | `qumulo_upgrade_window_timezone` | string, an IANA name | unset | The timezone of the ranges. Required with `qumulo_upgrade_maintenance_windows` (F34). |
 | `qumulo_upgrade_after` | list of inventory host names | unset | Hosts whose units commit, in each hop, before this host's. It may not put a hub before one of its spokes, order two members of one portal component, close a cycle or name a host that is not in the inventory (F18). |
 | `qumulo_upgrade_allow_limited_release` | boolean | `false` | Sends Qumulo Core's waiver of the rule that refuses a limited (letter) release as an upgrade source ([A limited release](#a-limited-release)). |
-| `qumulo_upgrade_api_host` | string | `qumulo_api_host` | The address the playbook connects to in place of `qumulo_api_host` ([Connections](#connections)). |
+| `qumulo_upgrade_api_host` | string | `qumulo_api_host` | The address the playbook connects to in place of `qumulo_api_host` ([Connections](#connections)). Null and empty read as unset. |
 | `qumulo_cluster_kind` | string: `cnq`, `edge` or `baremetal` | unset | Picks the host's images from a list that holds both kinds. The [Terraform inventory plugin](../../plugins/inventory/terraform.py) sets it. |
 
 The plan also reads two variables of other areas: `qumulo_portal.hub`, which groups hosts into portal components, and
@@ -76,6 +75,7 @@ An extra variable outranks the playbook's own value, so `-e upgrade_lock_hosts=[
 | `cluster_upgrade_plan` | dict, required | | The output of `upgrade_plan`. The playbook passes it. |
 | `upgrade_lock_hosts` | list of strings | `[]` | The hosts that hold one of the run's restore locks. Each renews its lock at each hop's start, outside check mode. |
 | `upgrade_lock_token` | string | | On each host of `upgrade_lock_hosts`, the token its take of the lock returned. |
+| `upgrade_lock_paths` | list of strings | the host's lock under each directory of its list | On each host of `upgrade_lock_hosts`, the paths its take returned, which leave out a directory the take skipped. Each renewal covers them. |
 | `upgrade_lock_held` | list of strings | `[]` | The hosts a lock that was refused protects. In each hop, every host of this list that the hop moves holds the hosts its plan entry's `holds` names. |
 | `upgrade_stop` | boolean | `false` | `true` runs no hop. The role sets it once a hop ends with a host held or out of the play. |
 
@@ -84,16 +84,19 @@ Set in the inventory or with `-e`:
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
 | `cluster_upgrade_artifact_dir` | string | the `artifacts` directory beside the inventory source that defines the host | Where the commit records and the report are written, on the controller. Refused empty. |
-| `edge_rebuild_artifact_dir` | string | the same expression | Where the restore locks are. The `edge_rebuild` role's own variable. |
+| `replication_pair_artifact_dir` | string | unset | A directory the restore locks are under, when it is set. The `replication_pair` role's own variable, and the first directory a restore of the host uses. Unset, null or empty, it is left out. |
+| `edge_rebuild_artifact_dir` | string | the `artifacts` directory beside the inventory source that defines the host | A directory the restore locks are under, when it is set. The `edge_rebuild` role's own variable. Unset, null or empty, it is left out. [Restore locks](#restore-locks) lists the directories and says when two runs share one. |
 | `cluster_upgrade_wait_timeout` | seconds | `3600` | Each phase's wait in every `upgrade` call: the preflight, the tolerance, the prepare and the commit. |
-| `cluster_upgrade_reboot_timeout` | seconds | `43200` | A reboot already under way before a hop, and the reboots at step 7. |
-| `cluster_upgrade_unblock_timeout` | seconds | `14400` | Step 1's wait for the preflight to clear. After a platform upgrade's reboots, background work can keep the preflight blocked longer than this on a large file system (F5). |
-| `cluster_upgrade_peer_timeout` | seconds | `1800` | Each portal wait of steps 6 and 8. A timeout is reported and never fails the hop. |
+| `cluster_upgrade_reboot_timeout` | seconds | `43200` | A reboot already under way before a hop, and the reboots at step 7. Step 1's wait follows step 1's row. |
+| `cluster_upgrade_unblock_timeout` | seconds | `14400` | Step 1's wait for the preflight to clear. It follows step 1's row. After a platform upgrade's reboots, background work can keep the preflight blocked longer than this on a large file system (F5). |
+| `cluster_upgrade_peer_timeout` | seconds | `1800` | Each portal wait of steps 6 and 8, as step 6's row says. A timeout, or a read that ends the wait, is reported and never fails the hop; the wait follows step 6's row. |
 | `cluster_upgrade_poll_delay` | seconds | `30` | The delay between step 1's reads, and between the portal reads of steps 6 and 8. Each read of the reboot status asks every node for its boot identity; a value below 30 is for tests. |
 | `cluster_upgrade_prepare_throttle` | integer | unset | How many prepares, and so how many clusters' image downloads, run at once. It bounds step 2 and step 3's second prepare, never the commits. Unset, they run as wide as `forks`. |
 
-The plan sizes each hop's lease from the four timeouts and the prepare's request timeout ([Connections](#connections)),
-and counts batches from `forks` and the throttle.
+The plan sizes each hop's lease from the four timeouts, `cluster_upgrade_poll_delay` and the prepare's request timeout
+([Connections](#connections)), counting step 1's two waits at their clock
+([How long a role's wait takes](../explanation/authentication.md#how-long-a-roles-wait-takes)), and counts batches from
+`forks` and the throttle.
 
 ## The images list
 
@@ -119,7 +122,8 @@ Rules the plan applies to the list:
 - No release appears twice for one kind (F4).
 - A URL's query string and user information are passed to the module apart from the rest of the URL. The plan, the
   report and every message hold the URL without them. A path and a plain URL are printed in full.
-- An image file name that names no release, and an entry that is not a string or a mapping, are refused before F4.
+- An image file name that names no release, an entry that is not a string or a mapping, and a mapping with a key other
+  than `version`, `image`, `kind` and `build` are refused before F4.
 
 Which kind a host takes:
 
@@ -164,15 +168,20 @@ release. A break in a host's chain is refused before anything is sent, naming th
 1. **Reads.** Each cluster's `cluster_info` with the subsets `node`, `version`, `license`, `product`, `upgrade` and
    `portals`: UUID, release and build, license, product, portals, and the upgrade's status, preflight, reboot status and
    protection. A cluster whose read fails leaves the play, and the plan treats it as outside the run.
-2. **The artifact directory.** A host whose `edge_rebuild_artifact_dir` or `cluster_upgrade_artifact_dir` is empty,
-   as a host given with `-i` as a list is, fails.
+2. **The artifact directory.** A host with no directory for its restore lock fails: neither
+   `replication_pair_artifact_dir` nor `edge_rebuild_artifact_dir` is set and it comes from no inventory file, as a host
+   given with `-i` as a list does.
+   So does a host whose `cluster_upgrade_artifact_dir` is empty, or is unset on a host with no inventory file.
+   An empty `replication_pair_artifact_dir` or `edge_rebuild_artifact_dir` reads as unset: a restore cannot start under
+   an empty one, so the run leaves it out of the directories it locks under.
 3. **The commit records.** The record of every inventory host, if it has one, is read from its
    `cluster_upgrade_artifact_dir`.
 4. **The plan.** `upgrade_plan`, once, from every inventory host and not only the play's: their reads,
    `qumulo_upgrade_*` variables, `qumulo_portal.hub`, `qumulo_replication_relationships` and commit records.
    Every refusal fails the run here, together, before anything is written. Every warning is printed. A `--limit` run
    plans its own hosts, and a limit that leaves out part of a portal component is refused (F13).
-5. **The locks.** Each host in the plan's `lock_hosts` takes its restore lock ([Restore locks](#restore-locks)). Then the
+5. **The locks.** Each host in the plan's `lock_hosts` takes its restore lock, under every directory of its list
+   ([Restore locks](#restore-locks)). Then the
    commit records the plan decided can go are removed: a record is removed only on a host still in the play, and only
    while its file still has the digest the plan read.
 6. **The hops**, by the `cluster_upgrade` role, one after another, each on every host at once.
@@ -183,12 +192,12 @@ release. A break in a host's chain is refused before anything is sent, naming th
 
 | Step | Runs on | What happens | A host that fails |
 |---|---|---|---|
-| 1 | The hosts the hop moves and does not hold | Waits out a reboot still under way from an earlier hop or run, then waits for the upgrade's preflight to clear, up to `cluster_upgrade_unblock_timeout`. | Leaves the play; its unit is held. |
+| 1 | The hosts the hop moves and does not hold | Waits out a reboot still under way from an earlier hop or run, then waits for the upgrade's preflight to clear, up to `cluster_upgrade_unblock_timeout`. A preflight whose reason says that software upgrades are externally managed, as a Qumulo Core container's does from 7.11.1, never clears: step 1 does not wait for it, and step 2's prepare refuses the host (F8). Both waits poll past and end on failed reads by [What a wait polls past](../explanation/authentication.md#what-a-wait-polls-past): a read that ends a wait fails the step with that read's message, and one polled past to the timeout fails it with the message under [Troubleshooting](troubleshooting.md#refusals-during-a-hop). A read whose subset the cluster does not offer, which no later read on that build will offer, ends either wait at once with a message of its own that names the subset, under Troubleshooting too. [How long a role's wait takes](../explanation/authentication.md#how-long-a-roles-wait-takes) says how long each can run. | Leaves the play; its unit is held. |
 | 2 | The same | Every host prepares at once: verify, then the prepare, which installs the image beside the running build. | Stays in the play for step 3's second prepare, unless no second prepare can lift the refusal. |
 | 3 | The hosts whose first prepare failed, then every host of step 2 | A host whose first prepare failed prepares once more. Then the `upgrade` module checks that each host may commit: the preflight, the image's release, and the tolerance its reboot needs. | Leaves the play; its unit is held. |
 | 4 | Once, when a host of the hop declares a window | The hop's commits may begin only inside the maintenance window ([The maintenance window](#the-maintenance-window)). | Outside the window, every unit is held except the moving members of a split component the hop closes. |
 | 5 | Each commit step's hosts that are ready and not held | The commits, step by step of the plan's schedule. Each host's readiness is checked again just before its own commit. | Leaves the play; its unit and every unit that follows it are held. |
-| 6 | Each moved component's hub, or its spokes when the hub is outside the play; the sources of the replication relationships that touch a moved host | Each moved portal component's portals are read until `ACTIVE`, up to `cluster_upgrade_peer_timeout`. Each replication relationship that touches a moved host is read once, with no wait. | Never fails. A portal timeout, a read that fails, a relationship the source does not list, and a last job's error are each a report line. |
+| 6 | Each moved component's hub, or its spokes when the hub is outside the play; the sources of the replication relationships that touch a moved host | Each moved portal component's portals are read until `ACTIVE`, up to `cluster_upgrade_peer_timeout`; the wait polls past and ends on failed reads by the same rule as step 1's. Each replication relationship that touches a moved host is read once, with no wait. | Never fails. A portal timeout, a read that fails, a relationship the source does not list, and a last job's error are each a report line. |
 | 7 | The hosts that committed, and those the plan only reboots | Waits for a platform upgrade's reboots, up to `cluster_upgrade_reboot_timeout`. | Leaves the play. |
 | 8 | As step 6 | Reads the portals and relationships again. | Never fails. |
 | 9 | Once, also when the hop fails | Writes the report. | |
@@ -197,7 +206,8 @@ Step 6 does not wait on a component the hop left on two releases, on a component
 or on one whose members took a rolling platform reboot; each gets a report line instead.
 A plan with no hop, as when every cluster is at its target, runs none of this, and the report holds the plan alone.
 
-At each hop's start, outside check mode, each host of `upgrade_lock_hosts` renews its restore lock to the hop's lease.
+At each hop's start, outside check mode, each host of `upgrade_lock_hosts` renews its restore lock, under every directory
+it took it under, to the hop's lease.
 A renewal that fails stops the run before the hop.
 
 ### A check run
@@ -208,13 +218,13 @@ A renewal that fails stops the run before the hop.
 |---|---|
 | Reads | Sent. |
 | The plan | Made in full, with every refusal and warning. |
-| Restore locks | Judged, not written. A refusal is reported as a prediction with the hosts the run would hold, and a takeover is reported as one. |
+| Restore locks | Judged, not written. A refusal is reported as a prediction with the hosts the run would hold, and a takeover is reported as one, naming the paths it would take over. |
 | Commit records | Reported as the records the run would retire or drop, not removed. |
 | First hop | One `upgrade` call per host with `state: rebooted` predicts each phase the hop would run and each wait it would make. Later hops come from the plan. |
 | Verify | Not run, because it downloads the whole image on every node. `qumulo_upgrade_verify_in_check_mode=true` runs it. |
 | The maintenance window | Asked once, when the first hop declares a window, whether the hop could commit now. |
 | Waits and lock renewals | None. |
-| The report | Written, marked as a check run's. |
+| The report | Written, marked as a check run's, unless no host is left in the play: a host whose prediction is refused, such as a Qumulo Core container's from 7.11.1 (F8), leaves it. |
 
 ### Facts the role sets
 
@@ -233,13 +243,10 @@ every host. The report gives each host's `upgrade_type`. A hop's type depends on
 
 | Setting | Effect |
 |---|---|
-| `qumulo_upgrade_reboot` unset or `rolling` | The hosts reboot in groups, each once the cluster has reprotected after the last. |
+| `qumulo_upgrade_reboot` unset or `rolling` | The hosts reboot in groups, each once the cluster has reprotected after the last. Qumulo Core sizes its groups once, when the commit sets the reboot up, at the current node fault tolerance minus one, at least one, and the prepare sends no count. |
 | `qumulo_upgrade_reboot: all` | Every host reboots together, one longer outage. On a platform upgrade, Qumulo Core reboots only once the cluster has reprotected fully with every node armed, so the readiness checks first wait for the current node fault tolerance to equal the configured one, up to `cluster_upgrade_wait_timeout` (F23). |
-| `qumulo_upgrade_reboot_set_size` unset | Qumulo Core sizes each group at the current node fault tolerance minus one, at least one. |
-| `qumulo_upgrade_reboot_set_size` above the configured node fault tolerance | Refused before anything is sent (F20). |
-| `qumulo_upgrade_reboot_set_size` above the current node fault tolerance | Waited for before the prepare and at each readiness check, up to `cluster_upgrade_wait_timeout` (F7). Qumulo Core checks the count once more after every node is armed, and a drop in the tolerance after the last check leaves every node armed and nothing restarted (G-UPGRADE-COUNT, in [Gaps](gaps.md)). |
-| `qumulo_upgrade_reboot_set_size` below 1 | Refused. |
-| `qumulo_upgrade_reboot_set_size` with `qumulo_upgrade_reboot: all` | Ignored, with a warning (W10). |
+| `qumulo_upgrade_reboot_set_size` set for any host of the play, wherever the run sets it, null included | Refused at the start of `playbooks/upgrade.yml` and of the `cluster_upgrade` role, before any read: `qumulo.cluster` 0.2.0 removed it ([Troubleshooting](troubleshooting.md#refusals-before-anything-is-sent)). |
+| A cluster PREPARED with a reboot count, by hand or by `qumulo.cluster` 0.1.0 with a set size | Does not match a rolling prepare, which sends none, so the run prepares it again, with a note that names the count and says the collection no longer sends one. |
 | Configured node fault tolerance 0, as on an unprotected edge or a Cloud Native Qumulo cluster of fewer than three nodes | Every host reboots at once whatever `qumulo_upgrade_reboot` says, with a warning where a declaration is ignored (W10). |
 | `qumulo_upgrade_reboot: aggressive` in the inventory, or `qumulo_upgrade_aggressive=true` | Refused (F11). |
 
@@ -274,7 +281,7 @@ A value outside these limits, a name that is not an IANA timezone, and ranges wi
 | Setting | Effect |
 |---|---|
 | Request timeout of verify and prepare | `upgrade` sends each with a request timeout of its own, 2700 seconds on a source of 7.10.3 or later and 4500 seconds below. The address the playbook connects to must hold an idle connection that long. |
-| `qumulo_upgrade_api_host` | The address the playbook connects to in place of `qumulo_api_host`. A multi-AZ Cloud Native Qumulo cluster's `qumulo_api_host` is a network load balancer that closes a connection idle for 350 seconds by default; a node's address avoids that. |
+| `qumulo_upgrade_api_host` | The address the playbook connects to in place of `qumulo_api_host`. Every module task of the play, the `cluster_upgrade` role's included, connects there with the host's other connection variables: its port, user, password or token, certificate settings and `qumulo_cluster_uuid`, which the identity guard checks at that address ([Connection](variables.md#connection)). The playbook picks between the two as the inventory, facts, `include_vars` and `-e` give them, not as a play's or an imported playbook's `vars` give them, so an upgrade address the inventory writes from `qumulo_api_host` works; a `qumulo_api_host` given with `-e`, `include_vars`, a fact or an imported playbook's `vars` still outranks the address it picks. A host that has neither variable is refused before any task connects to it, and so is a host that sets this variable while `qumulo_api_host` is given another address that way, or that gives this variable in a play's or an imported playbook's `vars` ([Troubleshooting](troubleshooting.md#refusals-before-anything-is-sent)). `--start-at-task` and `--skip-tags always` skip those checks, and a run that skips them connects wherever `qumulo_api_host` points after precedence. A multi-AZ Cloud Native Qumulo cluster's `qumulo_api_host` is a network load balancer that closes a connection idle for 350 seconds by default; a node's address avoids that. |
 | `forks` | Each prepare holds one fork while it waits. A hop of more clusters than `forks`, or a commit step of more hosts, runs in batches. The run warns when `forks`, or `cluster_upgrade_prepare_throttle` when lower, is below the hop's size or its largest commit step (W6). Set with `-f` or in `ansible.cfg`. |
 
 ## A limited release
@@ -295,15 +302,19 @@ A letter release is never an intermediate hop, and may be a host's final target.
 ## Files the run writes
 
 All paths are on the controller.
-`<artifacts>` is `cluster_upgrade_artifact_dir`, and `<restore-artifacts>` is `edge_rebuild_artifact_dir`.
-Both default to the `artifacts` directory beside the outermost inventory source on disk that defines the host.
-A host given with `-i` as a list has none, and the run refuses it.
+`<artifacts>` is `cluster_upgrade_artifact_dir`, and `<restore-artifacts>` is a directory of the host's list of
+[restore directories](#restore-locks): the run locks the host under each one, and a restore of the host keeps its records
+under the first.
+`edge_rebuild_artifact_dir` and `cluster_upgrade_artifact_dir` default to the `artifacts` directory beside the
+outermost inventory source on disk that defines the host, and `replication_pair_artifact_dir`, when set, comes first.
+A host given with `-i` as a list has none, and the run refuses it unless `cluster_upgrade_artifact_dir` and one of
+`replication_pair_artifact_dir` and `edge_rebuild_artifact_dir` are set.
 
 | File | Written by | Holds |
 |---|---|---|
 | `<artifacts>/upgrade-<UTC>.yml`, `<UTC>` as `20261104T170000Z` | The role, at the end of each hop | [The report](#the-report). |
 | `<artifacts>/<host>/upgrade/commit.yml` | `upgrade` | [A commit record](#commit-records). |
-| `<restore-artifacts>/<host>/restore/lock` | `replication_restore_lock` | [A restore lock](#restore-locks). |
+| `<restore-artifacts>/<host>/restore/lock`, under each `<restore-artifacts>` | `replication_restore_lock` | [A restore lock](#restore-locks). |
 | `<restore-artifacts>/<host>/restore/<64 hexadecimal digits>.yml` | The replication restore | An open restore record. |
 
 The report and the commit record are mode 0600, in a directory of mode 0700.
@@ -343,7 +354,7 @@ A host's entry:
 | `prepare_seconds` | The prepare's duration. |
 | `commit_started` | The commit's start. |
 | `downtime_seconds` | How long the REST API did not answer during the commit's restart. |
-| `reboot` | `{mode, set_size, seconds}`. |
+| `reboot` | `{mode, seconds}`. |
 | `commit_sent`, `committed` | Whether the commit request was sent, and whether the commit is done. |
 | `outcome` | One of the values below. |
 | `message`, `maybe_applied`, `unfinished_commit` | With `failed`: the failure, whether the failed task may have been applied, and whether it was a commit that did not finish. |
@@ -374,14 +385,15 @@ The plan, in `plan` of the playbook's `upgrade_plan` result and of the report:
 |---|---|
 | `hops` | The hops in order. Each has `number`, `release`, `lease`, `moves`, `components`, `steps`, `units`, `hosts`, `windows`, `notes` and `forks_warning`. A host's entry gives its `image_index`, `image_redacted`, `version`, `build`, `kind`, `reboot`, `unit`, `round`, `wave`, `step`, the hosts a failure of it `holds`, and `reboots_only` for a host on the target build still rebooting. |
 | `lock_hosts` | Each host the run locks, with the hosts its lock protects: itself and its replication targets. |
+| `lock_elsewhere` | Each host the run locks that has a `live` lock at none of its `restore_locks`, with the refusal (F22) of each. The playbook fails such a host before its take. |
 | `records` | The commit records to `retire` and to `drop`, each `{host, path, digest, line}`. |
 | `skipped` | The hosts already at their target. |
 | `refusals` | Each `{host, code, message}`. |
 | `warnings` | Each `{code, host, message}`. |
 | `notes` | Each `{host, message}`. |
 
-A hop's `lease`, in seconds, bounds how long the hop can take. The plan computes it from the four timeouts, the prepare's
-request timeout ([Connections](#connections)), `forks` and the throttle, and each restore lock is renewed to it at the hop's start.
+A hop's `lease`, in seconds, bounds how long the hop can take. The plan computes it as [Role variables](#role-variables)
+says, and each restore lock is renewed to it at the hop's start.
 `forks_warning` is W6's text, or `null`, and is printed by the role.
 
 ### Commit records
@@ -429,12 +441,12 @@ The lock is the one a replication restore takes, with the holder `upgrade`.
 
 | Property | Value |
 |---|---|
-| Path | `<restore-artifacts>/<host>/restore/lock` |
+| Paths | `<restore-artifacts>/<host>/restore/lock` under each directory of the host's list, the files the host's restore takes |
 | Taken on | Each host the plan moves or reboots, and each host in the play whose declared replication targets one of them. |
-| Taken | Once, after the plan, with a lease of the first hop's `lease`. |
-| Renewed | At the start of each hop, outside check mode, to that hop's `lease`. |
-| Released | At every end the run itself reaches: hops done, a hop that failed or stopped, a lost lock, or a host that failed after its take. |
-| A lock another run holds | Fails that host with the lock's own message (F22). The host and every host it replicates to are held in every hop that moves them, and the run ends after the first hop that moves one of them. A check run reports it as a prediction. |
+| Taken | Once, after the plan, at every path with one token, with a lease of the first hop's `lease`. A refusal at one path leaves none taken. A directory the run cannot write may be skipped, as below. |
+| Renewed | At the start of each hop, outside check mode, at the paths the take took, to that hop's `lease`. |
+| Released | At the paths the take took, at every end the run itself reaches: hops done, a hop that failed or stopped, a lost lock, or a host that failed after its take. |
+| A lock another run holds | Fails that host with the lock's own message (F22), or, for a live lock of the host at none of the paths the run takes, with the plan's refusal of it (`plan.lock_elsewhere`), before the take. The host and every host it replicates to are held in every hop that moves them, and the run ends after the first hop that moves one of them. A check run reports it as a prediction. |
 | A source outside the run | Cannot be locked by the run. The plan warns that a restore of it started meanwhile is not held off (W9). |
 
 A run stopped with Ctrl-C, or killed, leaves its locks. A lock is taken over, with a warning:
@@ -447,10 +459,40 @@ A run stopped with Ctrl-C, or killed, leaves its locks. A lock is taken over, wi
 For a hop the lease is many hours.
 [Troubleshooting](troubleshooting.md#restore-locks) quotes the lock's warnings and refusals.
 
-Before the plan, the playbook runs `replication_restore_info` once for each distinct `edge_rebuild_artifact_dir` of the
-`qumulo_clusters` hosts, as the `edge_rebuild` role computes it, `artifacts` beside the host's inventory source by
-default, and passes the records and locks it finds to `upgrade_plan` as `restore_files`.
+For each `qumulo_clusters` host the playbook lists every directory a restore of the host may use, in this order:
+`replication_pair_artifact_dir`, `edge_rebuild_artifact_dir`, and the `artifacts` directory beside the host's inventory
+source.
+A null or empty one is skipped, trailing slashes are dropped, and each distinct directory appears once, letter case kept.
+The run takes the host's restore lock under every one of them, as one lock with one token, and renews and releases the
+paths its take took.
+The paths are taken in sorted order, so two runs whose lists share directories meet at the first one they share, and the
+run refused there has taken none of the others.
+A restore of the host lists the same directories and locks the same way, so a restore and an upgrade whose lists share a
+directory refuse each other there.
+Two runs share the `artifacts` directory beside the inventory when the inventory source that defines the host sits in the
+same directory in both.
+They share no directory, and do not see each other's lock, when those sources sit in different directories and neither
+variable has the same value in both runs, or when the host was given with `-i` as a list, which has no default
+directory.
+`-i inventory` and `-i inventory/hosts.yml` give two different directories: `artifacts` beside `inventory/`, and
+`inventory/artifacts`.
+A restore keeps its records under the first directory of its list only.
+The take never skips that first directory: when it cannot make or write it, the take fails with `Could not take <path>:
+<error>`, unless a live lock there refuses it first.
+Any other directory the run cannot write, because the controller's user lacks permission or the file system is
+read-only, is read instead.
+With no lock there, the take skips it with a warning, and the two runs meet only in directories both can write.
+A live lock there is refused as usual (F22), and a lock whose run is gone or whose lease has run out fails the take,
+since taking it over needs the write.
+A check run predicts the same from write and search access on the lock's directory or on its nearest existing ancestor.
+The `artifacts` directory beside the inventory is written whenever it can be, so a restore and an upgrade create
+`artifacts/<host>/restore/` there, mode 0700 with a `lock.guard` that stays, even when the variables name other
+directories.
+Before the plan, the playbook runs `replication_restore_info` once for each distinct directory of all the hosts, which
+includes the default beside the inventory even when a variable names another, and passes the records and locks it finds
+to `upgrade_plan` as `restore_files`.
 It scans in check mode too, since it only reads.
+Each host's entry for the plan carries `restore_locks`, the paths of the lock the run takes for it.
 The plan warns W1 for a host it moves or reboots, once for each record or lock that names the host:
 
 | Found | Names |
@@ -458,20 +500,68 @@ The plan warns W1 for a host it moves or reboots, once for each record or lock t
 | A restore record | Its edge, the `target_host` of its key, and every target of the edge's `present` replication relationships. |
 | A `live` restore lock | Its host, and every target of that host's `present` replication relationships. |
 
-A lock on a host the run locks itself is left to the lock step (F22).
-A lock that is `gone` or `expired`, and a file the scan cannot read, are not W1: the next restore or upgrade of the host
-takes a lock over with a warning, and a restore that reads an unreadable file stops on it, naming it, and so does
-this run's lock step on an unreadable `lock` of a host it locks.
+A restore or an upgrade holds its lock under each of its directories, so the scan lists one run's lock once for each;
+the plan counts the run once, for W1 and for `plan.lock_elsewhere` alike.
+The restore command W1 gives carries `-e replication_pair_artifact_dir=<directory>` when the directory where that
+restore keeps its records is not the first of the host's directories, where a restore under the present settings keeps
+them.
+The value is quoted for the shell when it holds a character the shell treats specially, such as a space, a quote or `$`.
+For a record, that directory is the one the record is under.
+For a lock, it is the `artifact_dir` the lock names.
+A lock that names none, as 0.1.0's and an upgrade's do, gives the first of the host's directories when the run holds a
+lock there, and then no `-e`; else a directory outside the host's list that holds one of its locks; else the earliest
+directory of the list that holds one.
+
+A `live` lock on a host the run locks itself is F22, not W1.
+A run that holds a lock at any of that host's `restore_locks` is left to the lock step, which refuses it.
+A run whose locks are all elsewhere, such as one a restore took under an earlier setting of its directory, gets the
+refusal in `plan.lock_elsewhere`, once for the run, and the playbook fails the host with it before the take, since the
+take does not see those files.
+The host and the hosts it replicates to are held as for any F22, nothing is taken or left behind, and a check run
+predicts it.
+The message says the lock is not among the locks the run takes, and lists them, to run again once that run ends or its
+lease runs out, and, if that run was a restore that stopped, to resume it with `replication_pair_artifact_dir` set to the
+directory where that run keeps its records, as the message names it, from the controller that ran it.
+That is the directory of the `-e` above, not necessarily the directory the lock file is under.
+A lock that is `gone` or `expired` is neither W1 nor F22: the next restore or upgrade of the host takes a lock at its
+own path over with a warning.
+A 0.1.0 upgrade that stopped leaves its lock under `edge_rebuild_artifact_dir`, or beside the inventory when that was
+unset, which is one of the run's directories while the variable and the inventory are as they were.
+The run refuses that lock at the take while it is live, and takes it over, with a warning, once it is gone or expired, as
+the table above says.
+A file the scan cannot read is not W1 either: a restore that reads it stops on it, naming it, and so does this run's
+lock step on an unreadable `lock` at a path it takes, of a host it locks.
 [Troubleshooting](troubleshooting.md#upgrades) quotes W1, and
 [Find and clear restore records and locks](../how-to/restore-replica.md#find-and-clear-restore-records-and-locks) reads
 the scan's result.
 
-An open restore record is a file named by 64 hexadecimal digits and `.yml` in `<restore-artifacts>/<host>/restore/`.
+The scan has these limits:
+
+- A directory under two spellings, such as a symbolic link and its target, `./artifacts` against the absolute default, or
+  `~/artifacts`, `$HOME/artifacts` and its absolute path, is scanned once for each spelling.
+  The lock step and the scan resolve each path's directory as the kernel does, through symbolic links and then `..`,
+  and the plan compares paths resolved the same way, after it expands environment variables and `~` as Ansible's path
+  type does.
+  So the spellings give one lock and one scanned file, and the plan counts it once, for W1 and for `plan.lock_elsewhere`
+  alike, and gives no refusal for the run's own lock.
+- A name in another case on a case-insensitive file system (macOS by default) is still two spellings, since resolving
+  does not fold case.
+  Its records and locks are listed twice, and the plan warns of each record twice.
+- A relative `replication_pair_artifact_dir` or `edge_rebuild_artifact_dir` resolves against each `ansible-playbook`
+  run's working directory, so a restore and an upgrade started from different directories do not see each other's
+  files. An absolute path is the same for every run.
+- The lock is keyed by the inventory host's name, so one cluster under two inventory names gets two locks that do not
+  exclude each other.
+- The scan reads only the directories the variables name now and `artifacts` beside the inventory, not one that no
+  variable names any more.
+
+An open restore record is a file named by 64 hexadecimal digits and `.yml` in `<host>/restore/` under any directory the
+scan reads, `<restore-artifacts>` among them.
 A file named `done-` followed by the digits is a finished restore's stamp.
 
 ## Supported sources
 
-The upgrade does not keep the collection's floor of Qumulo Core 7.10.3 ([Tested Qumulo Core versions](tested-versions.md)).
+The upgrade does not keep the collection's floor of Qumulo Core 7.10.0.3 ([Tested Qumulo Core versions](tested-versions.md)).
 The upgrade modules, the role and the reads the playbook makes run on older sources, and the playbook prints no floor
 warning.
 Which sources the collection supports is what backwards testing finds.
@@ -480,6 +570,10 @@ Which sources the collection supports is what backwards testing finds.
 |---|---|---|
 | Hardware, tier 3 | not yet measured | |
 | Cloud Native Qumulo, tier 2 | not yet measured | |
+
+A source older than the floor also has to answer a 404 as the client reads it.
+The client takes a 404 without Qumulo Core's error class for a cluster that is not ready ([The identity guard](../explanation/authentication.md#the-identity-guard)), which is right only on a release that names a class in every 404 of its own.
+7.10.0.3 and 7.11.0 do. No older release has been checked yet: the VM edge lane checks one when it backfills it ([Tested Qumulo Core versions](tested-versions.md#what-the-lanes-test-below-7103)).
 
 Once a run has set the range, the plan warns about a source older than it (W5).
 [How the lanes are tested](tested-versions.md#upgrades) says how the range is measured and what each lane cannot show.

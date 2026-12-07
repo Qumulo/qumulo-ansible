@@ -1,0 +1,38 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The restore's checks before any read, for restore.yml and restore_targets.yml: the edge whose relationships it reads,
+# replication_pair_opening_edge, and whether every relationship's target counts, as playbooks/replication_restore.yml's
+# run did, or only the present ones, which the second pass reads, replication_pair_opening_all.
+
+- name: Refuse replication_pair_connections, which the restore no longer takes
+  ansible.builtin.assert:
+    that: replication_pair_connections is not defined
+    fail_msg: >-
+      The replication_pair role's restore no longer takes replication_pair_connections: it reaches the edge and each
+      target host by inventory host, with that host's qumulo_* variables. Remove replication_pair_connections from the
+      play.
+    quiet: true
+
+# A target host whose qumulo_api_host is missing, null or empty fails the run before any read: the connection plugin
+# would refuse its read, which never reaches the cluster, so it must not count as a target that did not answer.
+- name: Refuse a target host of the edge's relationships that has no qumulo_api_host
+  ansible.builtin.assert:
+    that: replication_pair_opening_unaddressed == []
+    fail_msg: >-
+      {%- for host in replication_pair_opening_unaddressed -%}
+        {{ host }} has no qumulo_api_host, so qumulo.cluster cannot connect to it;{{ ' ' }}
+      {%- endfor -%}
+      set it to the address of the cluster's REST API
+    quiet: true
+  vars:
+    replication_pair_opening_unaddressed: >-
+      {%- set found = namespace(hosts=[]) -%}
+      {%- for entry in hostvars[replication_pair_opening_edge].qumulo_replication_relationships | default([], true)
+            if (replication_pair_opening_all | bool or entry.state | default('present', true) == 'present')
+               and entry.target | default('', true) in hostvars -%}
+        {%- if hostvars[entry.target].qumulo_api_host | default(none) in [none, ''] -%}
+          {%- set found.hosts = found.hosts + [entry.target] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ found.hosts | unique(case_sensitive=true) | list }}

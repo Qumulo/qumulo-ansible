@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from urllib.error import URLError
+
 import pytest
 from ansible_collections.qumulo.cluster.plugins.modules import file_acl
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fake_qumulo import CLUSTER_ID
@@ -21,6 +23,7 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures
     USERS,
     acl_path,
     attributes,
+    attributes_7_11_0,
     attributes_path,
     error,
     fake_with_identities,
@@ -62,6 +65,8 @@ DECLARED = [
 ]
 NOT_FOUND = error("fs_no_such_entry_error")
 NO_SPOKES = {"entries": []}
+LOST = URLError(ConnectionResetError(104, "Connection reset by peer"))
+EVERYONE_READ = {"type": "ALLOWED", "flags": [], "trustee": {"auth_id": EVERYONE["auth_id"]}, "rights": READ}
 
 
 def writes(fake):
@@ -479,6 +484,21 @@ def test_a_stale_etag_rereads_and_puts_with_the_new_one(fake_api, run_module):
     assert result["changed"] is True
 
 
+def test_a_path_another_client_deletes_before_the_put_fails_naming_the_path(fake_api, run_module):
+    gone = error("fs_no_such_entry_error")
+    fake = fake_with_identities(fake_api)
+    read(fake)
+    fake.expect("GET", SPOKES, response=NO_SPOKES)
+    fake.expect("PUT", acl_path("/data"), if_match='"r1"', status=404, response=gone)
+    fake.expect("GET", acl_path("/data"), status=404, response=gone)
+
+    result = run(run_module, aces=[DECLARED[1]])
+
+    assert result["failed"] is True
+    assert result["msg"].startswith("/data was deleted by another client after this task read it, so the task's write to it was not applied")
+    assert (result["status"], result["error_class"]) == (404, "fs_no_such_entry_error")
+
+
 def test_a_stale_etag_whose_reread_already_matches_writes_nothing_more(fake_api, run_module):
     after = file_acl_response([file_acl_entry(EVERYONE, READ)])
     fake = fake_with_identities(fake_api)
@@ -493,3 +513,132 @@ def test_a_stale_etag_whose_reread_already_matches_writes_nothing_more(fake_api,
     assert not result.get("failed"), result.get("msg")
     assert result["changed"] is False
     assert writes(fake) == [f"PUT {acl_path('/data')}"]
+
+
+def test_a_matching_acl_of_a_directory_in_the_7_11_0_shape_is_unchanged(fake_api, run_module):
+    """The attributes read only proves the path exists, so the fields 7.11.0 adds to it change nothing."""
+    fake = fake_with_identities(fake_api)
+    fake.expect("GET", attributes_path("/data"), response=attributes_7_11_0("/data"), etag='"a1"')
+    fake.expect("GET", acl_path("/data"), response=STORED, etag='"r1"')
+
+    result = run(run_module, aces=DECLARED)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert writes(fake) == []
+
+
+def test_a_412_keeps_another_writers_control_and_special_bits_the_task_leaves_unset(fake_api, run_module):
+    """The retry puts the declared entries over the re-read; the control flags and special bits it shows stand."""
+    raced = file_acl_response(STORED["aces"], control=["PRESENT", "PROTECTED"], special=["STICKY_BIT"])
+    after = file_acl_response([file_acl_entry(EVERYONE, READ)], control=["PRESENT", "PROTECTED"], special=["STICKY_BIT"])
+    fake = fake_with_identities(fake_api)
+    read(fake)
+    fake.expect("GET", SPOKES, response=NO_SPOKES)
+    fake.expect("PUT", acl_path("/data"), if_match='"r1"', status=412, response=error("http_precondition_failed_error"))
+    fake.expect("GET", acl_path("/data"), response=raced, etag='"r2"')
+    fake.expect(
+        "PUT",
+        acl_path("/data"),
+        if_match='"r2"',
+        body={"control": ["PRESENT", "PROTECTED"], "posix_special_permissions": ["STICKY_BIT"], "aces": [EVERYONE_READ]},
+        response=after,
+    )
+    read(fake, acl=after, etag='"r3"')
+
+    result = run(run_module, aces=[DECLARED[1]])
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["acl"]["control"] == ["PRESENT", "PROTECTED"]
+
+
+def test_a_412_whose_reread_holds_the_entries_writes_nothing_more_whatever_its_control_flags(fake_api, run_module):
+    after = file_acl_response([file_acl_entry(EVERYONE, READ)], control=["PRESENT", "PROTECTED"])
+    fake = fake_with_identities(fake_api)
+    read(fake)
+    fake.expect("GET", SPOKES, response=NO_SPOKES)
+    fake.expect("PUT", acl_path("/data"), if_match='"r1"', status=412, response=error("http_precondition_failed_error"))
+    fake.expect("GET", acl_path("/data"), response=after, etag='"r2"')
+    read(fake, acl=after, etag='"r2"')
+
+    result = run(run_module, aces=[DECLARED[1]])
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert writes(fake) == [f"PUT {acl_path('/data')}"]
+
+
+def test_the_read_back_ignores_another_writers_special_bits_the_task_leaves_unset(fake_api, run_module):
+    after = file_acl_response([file_acl_entry(EVERYONE, READ)])
+    fake = fake_with_identities(fake_api)
+    read(fake)
+    fake.expect("GET", SPOKES, response=NO_SPOKES)
+    fake.expect(
+        "PUT", acl_path("/data"), if_match='"r1"', body={"control": ["PRESENT"], "posix_special_permissions": [], "aces": [EVERYONE_READ]}, response=after
+    )
+    read(fake, acl=file_acl_response(after["aces"], special=["STICKY_BIT"]), etag='"r2"')
+
+    result = run(run_module, aces=[DECLARED[1]])
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["acl"]["posix_special_permissions"] == ["STICKY_BIT"]
+
+
+def test_a_lost_write_is_reconciled_when_another_writer_changed_the_control_flags(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    read(fake)
+    fake.expect("GET", SPOKES, response=NO_SPOKES)
+    fake.expect("PUT", acl_path("/data"), if_match='"r1"', raises=LOST)
+    read(fake, acl=file_acl_response([file_acl_entry(EVERYONE, READ)], control=["PRESENT", "PROTECTED"]), etag='"r2"')
+
+    result = run(run_module, aces=[DECLARED[1]])
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+
+
+def test_a_lost_write_that_did_not_apply_fails_as_maybe_applied_on_the_entries_alone(fake_api, run_module):
+    fake = fake_with_identities(fake_api)
+    read(fake)
+    fake.expect("GET", SPOKES, response=NO_SPOKES)
+    fake.expect("PUT", acl_path("/data"), if_match='"r1"', raises=LOST)
+    read(fake, acl=file_acl_response(STORED["aces"], control=["PRESENT", "PROTECTED"]), etag='"r2"')
+
+    result = run(run_module, aces=[DECLARED[1]])
+
+    assert result["failed"] is True
+    assert result["maybe_applied"] is True
+    assert result["msg"].endswith("did not converge on aces")
+
+
+def test_a_412_sends_the_control_flags_the_task_sets_and_keeps_another_writers_special_bits(fake_api, run_module):
+    raced = file_acl_response(STORED["aces"], special=["STICKY_BIT"])
+    after = file_acl_response([file_acl_entry(EVERYONE, READ)], control=["PRESENT", "PROTECTED"], special=["STICKY_BIT"])
+    fake = fake_with_identities(fake_api)
+    read(fake)
+    fake.expect("GET", SPOKES, response=NO_SPOKES)
+    fake.expect(
+        "PUT",
+        acl_path("/data"),
+        if_match='"r1"',
+        body={"control": ["PRESENT", "PROTECTED"], "posix_special_permissions": [], "aces": [EVERYONE_READ]},
+        status=412,
+        response=error("http_precondition_failed_error"),
+    )
+    fake.expect("GET", acl_path("/data"), response=raced, etag='"r2"')
+    fake.expect(
+        "PUT",
+        acl_path("/data"),
+        if_match='"r2"',
+        body={"control": ["PRESENT", "PROTECTED"], "posix_special_permissions": ["STICKY_BIT"], "aces": [EVERYONE_READ]},
+        response=after,
+    )
+    read(fake, acl=after, etag='"r3"')
+
+    result = run(run_module, aces=[DECLARED[1]], control=["PROTECTED", "PRESENT"])
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["acl"]["posix_special_permissions"] == ["STICKY_BIT"]

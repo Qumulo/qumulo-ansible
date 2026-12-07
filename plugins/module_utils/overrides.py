@@ -12,9 +12,9 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ansible_collections.qumulo.cluster.plugins.module_utils import tenancy
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, Response, Route
 from ansible_collections.qumulo.cluster.plugins.module_utils.nfs import NfsSettings
-from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Current, Settings
+from ansible_collections.qumulo.cluster.plugins.module_utils.resource import ALREADY_GONE, Current, Settings
 from ansible_collections.qumulo.cluster.plugins.module_utils.smb import SmbSettings
 
 SMB_OVERRIDE = Route("/v1/multitenancy/smb/settings/{tenant_id}", ("GET", "PUT", "PATCH", "DELETE"))
@@ -35,7 +35,7 @@ class TenantOverride(Settings):
         super().__init__(module, client)
         self.name = self.params["tenant"]
         self.tenant_id = None
-        self.global_document = None  # the global settings as the server returned them, read at most once
+        self.global_document = None  # the global settings as the server returned them, read once, and again on a retried inherit
 
     def describe(self):
         return f"the {self.PROTOCOL} override of tenant '{self.name}'"
@@ -57,6 +57,8 @@ class TenantOverride(Settings):
         except QumuloApiError as e:
             if e.is_(self.MISSING):  # QUIRK-112: only this class means no override; a missing tenant answers another
                 return None
+            if self.params["state"] == "inherit" and e.status == 404 and self._tenant_gone():
+                return None  # another client deleted the tenant since the list was read, and its overrides with it
             raise
         return Current(self.tenant_id, self._response.data, self._response.etag)
 
@@ -80,7 +82,27 @@ class TenantOverride(Settings):
         self.client.put(self.ROUTE, params=self.route_params, body={**self._global_document(), **self.wire(after, after)})
 
     def delete(self, current):
-        self.client.delete(self.ROUTE, params={"tenant_id": current.id}, if_match=current.etag)
+        def check(data):
+            # The override is the tenant's by its id, which no write changes; a change to a field does not stop the retry.
+            again = self.normalize(Current(current.id, data))
+            self.global_document = None  # a change to the global settings does not move the override's ETag
+            self.check_inherit(again)
+            self.reread = again
+
+        self.client.delete_if_match(self.ROUTE, check, params={"tenant_id": current.id}, first=Response(200, current.data, current.etag))
+
+    def _tenant_gone(self):
+        """Whether a new read of the tenant list lacks the tenant; False when that read fails, which tells nothing."""
+        tenancy.forget_tenants(self.client)
+        try:
+            return self.name not in tenancy.tenant_ids(self.client).by_name
+        except QumuloError:
+            return False
+
+    def _lookup(self):
+        # The cluster deletes a tenant's overrides with it, and the tenant list read at the start may still name the tenant.
+        tenancy.forget_tenants(self.client)
+        return super()._lookup()
 
     def run(self):
         if self.params["state"] == "inherit":
@@ -88,9 +110,9 @@ class TenantOverride(Settings):
             before = self.normalize(current) if current else {}
             if current:
                 self.check_inherit(before)
-                if not self.module.check_mode:
-                    self._delete(current)
-            return self.result(current is not None, before, {}, [])
+                if not self.module.check_mode and self._delete(current) is ALREADY_GONE:
+                    return self.already_gone_result()
+            return self.result(current is not None, self.before_for_diff(before), {}, [])
         return super().run()
 
     def check_inherit(self, before):

@@ -39,9 +39,16 @@ that the messages number.
 - Have the edge's license and clamp applied, or `qumulo_capacity.license: none` declared.
   The second pass applies them before it restores; [License an edge](licensing.md) describes it.
 - Run from the controller that holds the rebuild's records.
-  They are under `artifacts/edge01/` beside the inventory source, or under `edge_rebuild_artifact_dir`, and the
-  restore writes its own files into `artifacts/edge01/restore/`.
-  Keep that directory between runs.
+  They are under `artifacts/edge01/` beside the inventory source, or under `edge_rebuild_artifact_dir`.
+  The restore writes its own files into `<dir>/edge01/restore/`, where `<dir>` is `replication_pair_artifact_dir`, else
+  `edge_rebuild_artifact_dir`, else `artifacts` beside the inventory.
+  The rebuild report is under `edge_rebuild_artifact_dir`, and so is the baseline's stamp, so with
+  `replication_pair_artifact_dir` set to another directory the restore reads the report and the stamps under both.
+  The two need not be the same directory.
+  Keep both directories between runs, and do not change `replication_pair_artifact_dir` or `edge_rebuild_artifact_dir`
+  while a restore runs, because the restore reads its records under the first directory only.
+  [The upgrade reference](../reference/upgrade.md#restore-locks) says where the restore and an upgrade lock the edge,
+  when two runs share a directory, and the limits of the upgrade's scan.
 - Leave no file in the edge's source directory.
   Subdirectories are fine.
   The restore fills the directory and will not replace files.
@@ -49,7 +56,7 @@ that the messages number.
 ## Restore in the second pass
 
 The second pass, `qumulo.cluster.edge_license_complete`, applies the license and the clamp, creates the relationships
-into the edge, and then restores the edge's relationships in a second play tagged `restore`.
+into the edge, and then restores the edge's relationships in a later play tagged `restore`.
 It runs one edge at a time.
 The license document is vault-encrypted, so the commands below ask for the vault password.
 Drop `--ask-vault-pass` when the inventory holds no encrypted values.
@@ -60,8 +67,9 @@ Drop `--ask-vault-pass` when the inventory holds no encrypted values.
    ansible-playbook qumulo.cluster.edge_license_complete -i inventory -l edge01 --ask-vault-pass --check
    ```
 
-   A check run takes no lock and changes nothing.
-   It reports the steps each relationship would run.
+   A check run changes nothing and writes no lock.
+   It judges the lock, so a live lock that another run holds is refused now, a lock it would take over is reported, and
+   it reports the steps each relationship would run.
    A refusal appears now, and [When the restore refuses or stops](#when-the-restore-refuses-or-stops) lists the causes.
 
 2. Run it:
@@ -106,7 +114,8 @@ ansible-playbook qumulo.cluster.replication_restore -i inventory -l edge01
 ```
 
 The playbook refuses the whole run before any relationship when the edge has no `qumulo_previous_cluster_uuids`, when
-the run carries `qumulo_replication_release`, or when `qumulo_replication_restore` names a relationship the edge does not
+the run carries `qumulo_replication_release` (a release the inventory gives is refused at the start, with a message
+that says only to remove it), or when `qumulo_replication_restore` names a relationship the edge does not
 declare.
 It applies no license and no clamp.
 When an edge in `qumulo_edges` expects a license that has not applied, or its clamp differs from the declared one, the
@@ -172,7 +181,9 @@ A restore outlasts most job limits, so plan it as a run that stops and resumes.
   A restore that reaches its timeout stops, and the next run resumes it.
   A job killed at its limit leaves the lock instead.
 - Keep `edge_rebuild_artifact_dir` across every job that runs the replay, the baseline or the second pass.
-  It holds the rebuild report, the restore record, the restore stamps and the lock.
+  It holds the rebuild report and the baseline's stamp, and by default the restore record and the restore stamps.
+  When you set `replication_pair_artifact_dir`, the restore's record and stamps are under it instead, so keep it
+  as well.
   [Keep the records between jobs](pipeline.md#keep-the-records-between-jobs) says what goes wrong without the directory.
 - Run the restore again in the next job, with the same command.
 
@@ -204,8 +215,10 @@ Fix that path first.
 
 ### A lock another run holds
 
-A restore holds a lock in `artifacts/edge01/restore/lock` while it runs.
-A run killed in the middle leaves it.
+A restore holds a lock in `artifacts/edge01/restore/lock` while it runs, and the same file under each other directory of
+its list, `replication_pair_artifact_dir` and `edge_rebuild_artifact_dir`
+([Restore locks](../reference/upgrade.md#restore-locks)), except a directory the take skipped.
+A run killed in the middle leaves them.
 
 - On the same controller, the next run takes the lock over once the killed run's process is gone, and warns.
 - On another controller, a run takes it over only after its lease ends.
@@ -214,29 +227,33 @@ A run killed in the middle leaves it.
 
 The lock belongs to one controller.
 Two controllers can both restore the same edge, so keep to one restore per edge at a time.
-Remove a lock file by hand only after the run that took it is gone.
+Remove a lock file by hand only after the run that took it is gone, and remove the run's file under each directory that
+holds one.
 [Find and clear restore records and locks](#find-and-clear-restore-records-and-locks) shows how to list the locks and
 tell which ones are left.
 
 ### Resume from another controller
 
-The restore record, `artifacts/edge01/restore/<digest>.yml`, is how a stopped restore resumes.
-Move it into `artifacts/edge01/restore/` (or `edge_rebuild_artifact_dir`) on the other controller, keeping mode 0600,
-and delete it on the first.
+The restore record, `<dir>/edge01/restore/<digest>.yml`, is how a stopped restore resumes.
+Here `<dir>` is `replication_pair_artifact_dir`, else `edge_rebuild_artifact_dir`, else `artifacts` beside the
+inventory.
+Move the record into `<dir>/edge01/restore/` on the other controller, keeping mode 0600, and delete it on the first.
 Never copy it: two controllers holding it could both act on the relationship.
 Its name doesn't depend on the target's inventory host name, so the record still matches after the target host is
 renamed.
 
 ## Find and clear restore records and locks
 
-An upgrade warns of a restore record or a live lock that names a host it moves (W1), and a restore stops on a file it
-cannot read.
-To see every restore record, lock and unreadable file on the controller before either, list them with
+An upgrade warns of a restore record, or of a live lock of a host it does not lock, when either names a host it moves
+(W1); it fails a host it locks that has a live lock (F22); and a restore stops on a file it cannot read.
+To see every restore record, lock and unreadable file on the controller before any of these, list them with
 [replication_restore_info](../../plugins/modules/replication_restore_info.py).
 It reads the files and nothing else: it sends no request to a cluster and changes nothing.
 
-1. List the files under the artifact directory, `artifacts` beside the inventory by default or your
-   `edge_rebuild_artifact_dir`:
+1. List the files under each artifact directory a restore may have used: your `replication_pair_artifact_dir`, your
+   `edge_rebuild_artifact_dir`, `artifacts` beside the inventory, and any directory either variable named earlier.
+   An upgrade scans the ones set now and `artifacts` beside the inventory, so list an older directory yourself.
+   Run the call once for each:
 
    ```sh
    ansible localhost -m qumulo.cluster.replication_restore_info -a path=artifacts
@@ -281,24 +298,32 @@ It reads the files and nothing else: it sends no request to a cluster and change
      The next restore or upgrade of the host takes it over the same way.
      Check that the run on that controller has ended before you remove the file by hand.
 
+   A lock outside the host's own directory, as under a directory a variable named earlier, is never taken over by a run
+   under the present settings.
+   Remove it by hand once it is `gone`, or `expired` and its run has ended.
+
 4. Read each unreadable file.
    `unreadable` lists a file named like a record that is not a restore record this collection reads, and a `lock` that
    is not a lock of format 1, with the reason.
    A restore stops on the file when it reads it, naming it: a `lock` always, and a record when its name is that of a
-   relationship the restore handles. An upgrade that locks the host also stops on the `lock`.
+   relationship the restore handles. An upgrade that locks the host also stops on an unreadable `lock` at the path it
+   takes.
    Move such a file out of the `restore/` directory only once no restore or upgrade of the host is under way on any
    controller.
    A record moved aside cannot resume its restore's reconnect, so reconnect that relationship by hand, as
    [A stop or a failure](#a-stop-or-a-failure) describes.
 
 5. Check where each file is.
-   The restore reads only its host's own `edge_rebuild_artifact_dir`, `artifacts/edge01/restore/` by default, so it
-   does not find a record under another directory.
-   That happens with two inventory sources, which give two artifact directories, or after a host is renamed.
+   The restore reads its record only in its host's own `<dir>/edge01/restore/`, where `<dir>` is
+   `replication_pair_artifact_dir`, else `edge_rebuild_artifact_dir`, else `artifacts` beside the inventory, and it does
+   not find a record under another directory.
+   That happens with two inventory sources, which give two artifact directories, after a host is renamed, or after
+   `replication_pair_artifact_dir` or `edge_rebuild_artifact_dir` changed.
    Move the record into the host's own `restore/` directory, keeping mode 0600, and delete it from the old place, or
    remove it if you reconnected the relationship by hand.
    [Resume from another controller](#resume-from-another-controller) gives the same move.
    Never copy it.
+   The restore reads the rebuild report and the stamps under that directory and under `edge_rebuild_artifact_dir`.
 
 ## Verify
 
@@ -312,7 +337,7 @@ Then check:
 - `dr01`'s `target_relationships` list a relationship with the same `id` and `state: ESTABLISHED`, whose
   `source_cluster_uuid` is the edge's new UUID;
 - `dr01`'s `target_relationships` list no relationship at that target path from a previous UUID of the edge;
-- `artifacts/edge01/restore/` holds no `<digest>.yml` record and no `lock`, and holds the restore stamp,
+- `<dir>/edge01/restore/` holds no `<digest>.yml` record and no `lock`, and holds the restore stamp,
   `done-<digest>.yml`.
 
 Then run `ansible-playbook qumulo.cluster.baseline -i inventory -l edge01 --check --diff`.
@@ -338,7 +363,7 @@ Otherwise fix the cause and run again.
 | The edge's source path lies inside or holds a portal spoke root on the edge. | Move the relationship's source path off the portal in the inventory, or copy the replica back around the portal's root. |
 | The edge's source directory holds a file. | Move the files out and run again, then move them back once the relationship runs from the edge. Or copy the replica in around them and release. |
 | The edge or the target has no `qumulo_replication_address`, or it is a name. | Set it to an IP address. |
-| `edge_rebuild_artifact_dir` is empty, or its directory cannot be written. | Set it to a directory on the controller, and make it writable. |
+| The restore's artifact directory, `replication_pair_artifact_dir`, else `edge_rebuild_artifact_dir`, else `artifacts` beside the inventory file, is empty, or its directory cannot be written. | Set `replication_pair_artifact_dir` to a directory on the controller. This directory has to be writable. [Restore locks](../reference/upgrade.md#restore-locks) says when the run skips another directory of its list and when it still needs to write one. |
 | The edge expects a license and holds none. | Apply the license through the second pass. An edge that runs without one declares `license: none` in `qumulo_capacity`, keeping its other keys. |
 | The edge's clamp differs from `qumulo_capacity.clamp`. | Run the second pass, which sets the clamp and then restores. |
 | The clamp plan fails. | Fix the cause the message gives, and run again. |
@@ -363,7 +388,7 @@ inventory doesn't name:
 - For any relationship, with or without a restore to do, it fails as the baseline does on a held relationship with no
   replica left to restore from, and on a foreign record at a declared target path.
   On an edge with no previous UUIDs, the foreign record only warns.
-- For the edge, it fails when another run holds its restore lock, or when `edge_rebuild_artifact_dir` is empty.
+- For the edge, it fails when another run holds its restore lock, or when the restore's artifact directory is empty.
 
 An edge whose relationships an earlier run restored or released passes, in a release run too.
 It only warns on a target that doesn't answer or on a failover by hand.

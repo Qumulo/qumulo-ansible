@@ -1137,6 +1137,27 @@ def test_without_wait_the_record_is_read_once(fake_api, run_module, fake_clock):
     assert fake_clock.sleeps == []
 
 
+def test_a_refused_read_after_an_answered_authorize_fails_as_changed(fake_api, run_module):
+    fake = fake_api()
+    expect_own(fake, status())
+    expect_directory(fake, [])
+    expect_lists(fake, status())
+    expect_authorize(fake)
+    fake.expect(
+        "GET",
+        f"/v2/replication/target-relationships/{REL_ID}/status",
+        status=403,
+        response={"error_class": "permission_denied_error", "description": "test"},
+    )
+
+    result = run(run_module, relationship_id=REL_ID, wait=False)
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert f"this task had already authorized target record {REL_ID}" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "maybe_applied" not in result
+
+
 def test_a_lost_authorize_is_reconciled_by_reading_the_record(fake_api, run_module):
     fake = fake_api()
     expect_own(fake, status())
@@ -1166,6 +1187,25 @@ def test_a_lost_authorize_that_left_the_record_pending_is_never_resent(fake_api,
     assert result["failed"] is True
     assert result["maybe_applied"] is True
     assert "still awaits authorization" in result["msg"] and "G-REPL-ONESHOT" in result["msg"]
+    assert writes(fake) == [f"POST /v2/replication/target-relationships/{REL_ID}/authorize"]
+
+
+FORBIDDEN = {"error_class": "permission_denied_error", "description": "test"}
+
+
+def test_a_lost_authorize_whose_read_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    expect_own(fake, status())
+    expect_directory(fake, [])
+    expect_lists(fake, status())
+    expect_authorize(fake, raises=LOST)
+    fake.expect("GET", f"/v2/replication/target-relationships/{REL_ID}/status", status=403, response=FORBIDDEN)
+
+    result = run(run_module, relationship_id=REL_ID)
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back failed: GET" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
     assert writes(fake) == [f"POST /v2/replication/target-relationships/{REL_ID}/authorize"]
 
 
@@ -1611,3 +1651,17 @@ def test_a_lost_delete_that_left_the_record_fails(fake_api, run_module):
     assert result["failed"] is True
     assert result["maybe_applied"] is True
     assert "still exists" in result["msg"]
+
+
+def test_a_lost_delete_whose_read_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", TARGETS, response=[status(state="ENDED")])
+    expect_snapshots(fake)
+    expect_delete(fake, REL_ID, raises=LOST)
+    fake.expect("GET", f"/v2/replication/target-relationships/{REL_ID}/status", status=403, response=FORBIDDEN)
+
+    result = run(run_module, state="absent")
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert "reading back failed: GET" in result["msg"]
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")

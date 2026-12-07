@@ -5,12 +5,33 @@
 # run without the consent, then runs each relationship's steps (specs/025-replication-failover). A failback runs each
 # relationship up to its sync wait first, then waits for all of them together, then cuts each over, so the writes on
 # the target stay stopped for one wait, not one per relationship.
+
+# The start check, run by path in this role's scope, where lookup('vars') reads this role's vars.
+- name: Refuse a consent the inventory gives, since it belongs to the run that needs it
+  ansible.builtin.include_tasks: "{{ role_path }}/../cluster_baseline/tasks/stored_consents.yml"
+  vars:
+    cluster_baseline_stored_consents: "{{ replication_failover_consents }}"
+    cluster_baseline_stored_lists: {replication_failover_allow_newer_writes: []}
+    cluster_baseline_stored_unread: []
+    cluster_baseline_stored_host: cluster
+    cluster_baseline_stored_reader: role
+
+# The run reads the source's relationships without its argument check, which
+# refuses such a state.
+- name: Refuse a relationship of the source with a state other than present or absent
+  ansible.builtin.include_role:
+    name: qumulo.cluster.cluster_baseline
+    tasks_from: replication_states.yml
+  vars:
+    cluster_baseline_states_into: false
+    cluster_baseline_states_relationships_of: ["{{ inventory_hostname }}"]
+
 - name: Find the named relationships among the host's present ones
   ansible.builtin.set_fact:
     replication_failover_selected: >-
       {%- set found = namespace(entries=[]) -%}
       {%- for name in replication_failover_relationships | map('regex_replace', '(?<=.)/+$', '') -%}
-        {%- for entry in qumulo_replication_relationships | default([]) if entry.state | default('present') == 'present'
+        {%- for entry in qumulo_replication_relationships | default([], true) if entry.state | default('present', true) == 'present'
               and (entry.target ~ ':' ~ (entry.target_path | regex_replace('(?<=.)/+$', ''))) == name -%}
           {%- set found.entries = found.entries + [{'name': name, 'entry': entry}] -%}
         {%- endfor -%}
@@ -27,26 +48,39 @@
       {{ (replication_failover_allow_newer_writes | split(',') | map('trim') | reject('equalto', '') | list)
          if replication_failover_allow_newer_writes is string else replication_failover_allow_newer_writes | list }}
 
-- name: Refuse a name that matches no present relationship, a target host outside the inventory, and a host without its UUID
+- name: Refuse a name that matches no present relationship, a target host outside the inventory, and a host without its address or UUID
   ansible.builtin.assert:
     that:
       - replication_failover_relationships | length > 0
       - replication_failover_unknown == []
       - replication_failover_hostless == []
+      - replication_failover_no_address == []
       - replication_failover_no_uuid == []
     fail_msg: >-
       {{ 'replication_failover_relationships names no relationship. ' if replication_failover_relationships | length == 0 else '' }}{{
          ('Each name is <target host>:<target path> of a present entry of ' ~ inventory_hostname ~ "'s qumulo_replication_relationships, and "
           ~ replication_failover_unknown | join(', ') ~ ' matches none. ') if replication_failover_unknown else '' }}{{
          ('The target hosts ' ~ replication_failover_hostless | join(', ') ~ ' are not in the inventory. ') if replication_failover_hostless else '' }}{{
-         ('The hosts ' ~ replication_failover_no_uuid | join(', ') ~ ' have no qumulo_cluster_uuid, which the relationship\'s records are matched by.')
+         ('The hosts ' ~ replication_failover_no_address | join(', ') ~ " have no qumulo_api_host: set it to the address of the cluster's REST API. ")
+         if replication_failover_no_address else '' }}{{
+         ('The hosts ' ~ replication_failover_no_uuid | join(', ') ~ " have no qumulo_cluster_uuid, which the relationship's records are matched by.")
          if replication_failover_no_uuid else '' }}
     quiet: true
   vars:
     replication_failover_no_uuid: >-
       {%- set found = namespace(hosts=[]) -%}
-      {%- for host in ([inventory_hostname] + replication_failover_selected | map(attribute='entry.target') | list) | unique if host in hostvars -%}
+      {%- for host in ([inventory_hostname] + replication_failover_selected | map(attribute='entry.target') | list) | unique(case_sensitive=true)
+            if host in hostvars -%}
         {%- if not hostvars[host].qumulo_cluster_uuid | default('') -%}
+          {%- set found.hosts = found.hosts + [host] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ found.hosts }}
+    replication_failover_no_address: >-
+      {%- set found = namespace(hosts=[]) -%}
+      {%- for host in ([inventory_hostname] + replication_failover_selected | map(attribute='entry.target') | list) | unique(case_sensitive=true)
+            if host in hostvars -%}
+        {%- if not hostvars[host].qumulo_api_host | default('') -%}
           {%- set found.hosts = found.hosts + [host] -%}
         {%- endif -%}
       {%- endfor -%}
@@ -54,33 +88,36 @@
     replication_failover_unknown: >-
       {{ replication_failover_relationships | map('regex_replace', '(?<=.)/+$', '') | difference(replication_failover_selected | map(attribute='name')) }}
     replication_failover_hostless: >-
-      {{ replication_failover_selected | map(attribute='entry.target') | reject('in', hostvars) | unique | list }}
+      {{ replication_failover_selected | map(attribute='entry.target') | reject('in', hostvars) | unique(case_sensitive=true) | list }}
 
 # A restore past the old record's delete leaves its relationship reading as failed over; a resync or failback would turn
 # it away from the restore (spec 025, Decision 15). Its restore record says so. A failover cannot: before the delete the
 # old record refuses it, and after the reconnect the restore is done, so for a failover the record is only noted.
-- name: Look for a restore record of each relationship
+- name: Look for a restore record of each relationship in each artifact directory
   ansible.builtin.stat:
     path: >-
-      {{ replication_failover_artifact_dir }}/{{ inventory_hostname }}/restore/{{
-         {'source_path': item.entry.source_path, 'target_cluster_uuid': hostvars[item.entry.target].qumulo_cluster_uuid,
-          'target_path': item.entry.target_path} | qumulo.cluster.restore_key_hash }}.yml
-  loop: "{{ replication_failover_selected }}"
+      {{ item.0 }}/{{ inventory_hostname }}/restore/{{
+         {'source_path': item.1.entry.source_path, 'target_cluster_uuid': hostvars[item.1.entry.target].qumulo_cluster_uuid,
+          'target_path': item.1.entry.target_path} | qumulo.cluster.restore_key_hash }}.yml
+  loop: "{{ replication_failover_artifact_roots | product(replication_failover_selected) | list }}"
   loop_control:
-    label: "{{ item.name }}"
+    label: "{{ item.1.name }} in {{ item.0 }}"
   register: replication_failover_restore_records
   delegate_to: localhost
-  when: replication_failover_artifact_dir | length > 0
 
 - name: Refuse a resync or failback of a relationship a restore is under way on, and note the record for a failover
   vars:
+    # [directory, relationship] for each record found.
     replication_failover_restoring: >-
       {{ replication_failover_restore_records.results | default([]) | selectattr('stat', 'defined') | selectattr('stat.exists')
-         | map(attribute='item.name') | list }}
+         | map(attribute='item') | list }}
+    # A sentence for each directory that holds a record.
     replication_failover_restoring_text: >-
-      A restore of {{ replication_failover_restoring | join(', ') }} is under way: its restore record is in
-      {{ replication_failover_artifact_dir }}/{{ inventory_hostname }}/restore/. Finish it with playbooks/replication_restore.yml
-      before a {{ replication_failover_action }}. If the relationship was reconnected by hand, remove the record.
+      {% for root in replication_failover_artifact_roots %}{% set names = replication_failover_restoring
+      | selectattr('0', 'equalto', root) | map(attribute='1.name') | list %}{% if names %}A restore of
+      {{ names | join(', ') }} is under way: its restore record is in {{ root }}/{{ inventory_hostname }}/restore/.
+      {% endif %}{% endfor %}Finish it with playbooks/replication_restore.yml before a {{ replication_failover_action }}. If
+      the relationship was reconnected by hand, remove the record.
   when: replication_failover_restoring | length > 0
   block:
     - name: Refuse a resync or failback of a relationship a restore is under way on
@@ -153,7 +190,7 @@
 
         - name: Wait for the waiting relationships' syncs, those on one target host together
           ansible.builtin.include_tasks: sync.yml
-          loop: "{{ replication_failover_waiting | map(attribute='target') | unique | list }}"
+          loop: "{{ replication_failover_waiting | map(attribute='target') | unique(case_sensitive=true) | list }}"
           loop_control:
             loop_var: replication_failover_sync_target
 

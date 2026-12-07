@@ -1,0 +1,27 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# The variables this role no longer reads, refused wherever a run sets them, null included, so that no hop does other
+# than what was asked. Each host tests the variable in its own task context, which holds every place Ansible resolves
+# it from: the inventory, -e, set_fact, and a play's, a vars file's, an imported playbook's, a block's or an include's
+# vars. hostvars holds none of the last five. One host then reads every host's answer, and its refusal fails them all.
+# The role's main.yml runs this file first, and playbooks/upgrade.yml before its first read.
+
+- name: Note whether this host sets qumulo_upgrade_reboot_set_size
+  ansible.builtin.set_fact:
+    cluster_upgrade_sets_removed_set_size: "{{ qumulo_upgrade_reboot_set_size is defined }}"
+
+- name: Refuse qumulo_upgrade_reboot_set_size, which was removed
+  ansible.builtin.assert:
+    that: cluster_upgrade_set_size_hosts | length == 0
+    fail_msg: >-
+      qumulo_upgrade_reboot_set_size is set for {{ cluster_upgrade_set_size_hosts | join(', ') }}, but it was removed in
+      qumulo.cluster 0.2.0: a rolling reboot takes Qumulo Core's own group size, the current node fault tolerance minus
+      one, at least one. Remove it from the inventory and the run's variables.
+    quiet: true
+  run_once: true
+  vars:
+    # A host outside a serial play's first batch has no answer yet; the next task refuses such a play.
+    cluster_upgrade_set_size_hosts: >-
+      {{ ansible_play_hosts | map('extract', hostvars) | selectattr('cluster_upgrade_sets_removed_set_size', 'defined')
+         | selectattr('cluster_upgrade_sets_removed_set_size', 'equalto', true) | map(attribute='inventory_hostname') | list }}

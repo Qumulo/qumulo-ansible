@@ -17,7 +17,11 @@ description:
     adds the user to the new group; the server keeps the user in the old one too.
 options:
   name:
-    description: The user's name. Users and groups share one set of names on a cluster.
+    description:
+      - The user's name. Users and groups share one set of names on a cluster.
+      - The cluster keeps names unique without regard to letter case, so an existing user is found by O(name) in any
+        letter case. The module never changes the letter case of an existing name. A new user is created with O(name) as
+        written.
     type: str
     required: true
   primary_group:
@@ -26,6 +30,7 @@ options:
         C(Users).
       - A group that does not exist fails the task. In check mode it is reported as a change, with a note, because an
         earlier task may create it.
+      - The group is found in any letter case, and RV(local_user.primary_group) is its name as the cluster keeps it.
     type: str
   uid:
     description: The user's NFS user id. Unset keeps the current value; a new user then has none.
@@ -47,18 +52,28 @@ options:
     default: on_create
   allow_admin_password_change:
     description:
-      - Allow a change to the password of C(admin). The server applies it to the operating system's console and SSH
-        password of every node too (G-ADMIN-OS). Without this option the module refuses the change.
+      - Allow a change to the password of C(admin), named in any letter case. The server applies it to the operating
+        system's console and SSH password of every node too (G-ADMIN-OS). Without this option the module refuses the
+        change.
     type: bool
     default: false
   allow_management_disruption:
     description:
       - Allow a change to the password of the user this task connects as. Later tasks must then connect with the new
         password. The module reports RV(connection_password_changed) when it made such a change.
+      - Allow the delete of that user, which the module otherwise refuses before it deletes anything, in check mode too.
+        The cluster deletes the user's access tokens with it, and a password login as that user fails afterwards, so
+        later tasks must connect as another user.
+      - The module finds that user by the id in the answer of the cluster's who-am-i request, with a password or an
+        access token, so a login name in another letter case, or one qualified with the cluster's own name, such as
+        C(svc@cluster), is still found.
     type: bool
     default: false
   state:
-    description: Whether the user exists. C(admin) and C(guest) cannot be deleted; asking to fails before any request is sent.
+    description:
+      - Whether the user exists. C(admin) and C(guest), named in any letter case, cannot be deleted; asking to fails
+        before any request is sent.
+      - V(absent) on the user this task connects as is refused unless O(allow_management_disruption=true).
     type: str
     choices: [present, absent]
     default: present
@@ -77,14 +92,17 @@ attributes:
       - The password cannot be read back, so O(update_password=always) reports a change on every run.
 notes:
   - "API: GET and POST /v1/users/; GET, PUT (with If-Match) and DELETE /v1/users/{id}; GET /v1/groups/;
-    GET /v1/session/who-am-i when the task connects with an access token."
-  - The PUT that changes a user sends its uid and home directory again, as the server replaces the whole user.
+    GET /v1/session/who-am-i when the task asks to set an existing user's password (O(update_password=always)) or to
+    delete an existing user, in check mode too."
+  - The PUT that changes a user sends the primary group, uid and home directory that the task leaves unset at the values
+    the read before that PUT shows, because the server replaces the whole user.
   - "Registers: G-PASSWORD, G-ADMIN-OS."
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # A user's primary group must exist first: create it with qumulo.cluster.local_group, or use a built-in one.
 - name: Create a service user, setting its password only when it is created
   qumulo.cluster.local_user:
@@ -144,11 +162,14 @@ EXAMPLES = r"""
     allow_management_disruption: true
   register: admin_rotated
 
-# The playbooks' module_defaults read qumulo_api_password, so later tasks connect with the new password.
+# Each task's connection reads qumulo_api_password, so later tasks connect with the new password. A token login does
+# not change with the password, so a play that connects with admin's token keeps it.
 - name: Connect with the new admin password from here on
   ansible.builtin.set_fact:
     qumulo_api_password: "{{ vault_admin_password_next }}"
-  when: admin_rotated.connection_password_changed | default(false)
+  when:
+    - admin_rotated.connection_password_changed | default(false)
+    - not (qumulo_api_token | default(none) | qumulo.cluster.connection_setting('uses_token', password=qumulo_api_password | default(none)))
 
 - name: Delete the service user
   qumulo.cluster.local_user:
@@ -163,10 +184,12 @@ local_user:
   type: dict
   contains:
     name:
-      description: The user's name.
+      description: The user's name as the cluster keeps it, which can differ from O(name) in letter case.
       type: str
     primary_group:
-      description: The primary group's name.
+      description: >-
+        The primary group's name as the cluster keeps it. In check mode, a group that does not exist yet is shown as
+        written.
       type: str
     uid:
       description: The NFS user id, or V(null).
@@ -176,7 +199,9 @@ local_user:
       type: str
   sample: {name: svc-backup, primary_group: Users, uid: 5001, home_directory: null}
 connection_password_changed:
-  description: V(true) when the task changed the password of the user it connects as.
+  description:
+    - V(true) when the task changed the password of the user it connects as, whether it connects with that password or
+      with a token of that user.
   returned: when the password of the connecting user changed
   type: bool
   sample: true
@@ -196,7 +221,9 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the task wrote, for the keys that did not converge. The password is left out.
+  description: >-
+    The values the read-back had to show, for the keys that did not converge. The password is left out. After a create
+    they include every option the create set, which can include defaults the task left unset.
   returned: when the user did not converge
   type: dict
   sample: {uid: 5001}

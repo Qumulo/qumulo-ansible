@@ -7,9 +7,9 @@
   qumulo.cluster.replication_restore_step:
     edge: "{{ inventory_hostname }}"
     entry_point: "{{ replication_pair_restore_entry_point }}"
-    previous_cluster_uuids: "{{ qumulo_previous_cluster_uuids | default([]) }}"
+    previous_cluster_uuids: "{{ qumulo_previous_cluster_uuids | default([], true) }}"
     inventory_cluster_uuids: "{{ replication_pair_restore_uuids }}"
-    artifact_dir: "{{ replication_pair_artifact_dir }}"
+    artifact_dir: "{{ replication_pair_artifact_root }}"
     relationship: "{{ replication_pair_restore_declared }}"
     named: "{{ replication_pair_restore_named }}"
     edge_cluster_uuid: "{{ qumulo_cluster_uuid }}"
@@ -24,16 +24,19 @@
          else omit }}
     report_claims: "{{ replication_pair_restore_claims }}"
     resume_window: "{{ replication_pair_restore_timeouts.resume }}"
-    replication_address: "{{ qumulo_replication_address | default(omit) }}"
-    replication_port: "{{ qumulo_replication_port | default(3712) }}"
-    target_replication_address: "{{ hostvars[replication_pair_restore_target_host].qumulo_replication_address | default(omit) }}"
-    target_replication_port: "{{ hostvars[replication_pair_restore_target_host].qumulo_replication_port | default(3712) }}"
-    directories: "{{ qumulo_directories | default([]) }}"
+    replication_address: "{{ omit if qumulo_replication_address | default(none) is none else qumulo_replication_address }}"
+    replication_port: "{{ qumulo_replication_port | default(omit, true) }}"
+    target_replication_address: >-
+      {{ hostvars[replication_pair_restore_target_host].qumulo_replication_address
+         if hostvars[replication_pair_restore_target_host].qumulo_replication_address | default(none) is not none else omit }}
+    target_replication_port: "{{ hostvars[replication_pair_restore_target_host].qumulo_replication_port | default(omit, true) }}"
+    directories: "{{ qumulo_directories | default([], true) }}"
     in_edges: "{{ inventory_hostname in groups['qumulo_edges'] | default([]) }}"
     # Only the keys the license rule reads: the module logs its options, and license_document holds the license key.
     capacity: >-
-      {{ {'license': qumulo_capacity.license | default(omit), 'clamp': qumulo_capacity.clamp | default(omit)}
-         if qumulo_capacity is defined else omit }}
+      {{ {'license': qumulo_capacity.license | default(none), 'clamp': qumulo_capacity.clamp | default(none)}
+         | dict2items | rejectattr('value', 'none') | items2dict
+         if qumulo_capacity | default(none) is not none else omit }}
     predicted_license_pending: >-
       {{ cluster_baseline_license_pending if ansible_check_mode and cluster_baseline_license_pending | default(none) is not none else omit }}
     siblings: "{{ replication_pair_restore_siblings }}"
@@ -54,17 +57,17 @@
   vars:
     replication_pair_restore_target_uuid: "{{ hostvars[replication_pair_restore_target_host].qumulo_cluster_uuid | lower }}"
     replication_pair_restore_record: >-
-      {{ (replication_pair_artifact_dir ~ '/' ~ inventory_hostname ~ '/restore/'
+      {{ (replication_pair_artifact_root ~ '/' ~ inventory_hostname ~ '/restore/'
           ~ ({'source_path': replication_pair_restore_declared.source_path, 'target_cluster_uuid': replication_pair_restore_target_uuid,
               'target_path': replication_pair_restore_declared.target_path} | qumulo.cluster.restore_key_hash) ~ '.yml')
-         if replication_pair_artifact_dir | length > 0 else '' }}
+         if replication_pair_artifact_root | length > 0 else '' }}
     # The edge's other present relationships with an equal or nested source path, and whether each is done or past X's
     # delete, as its own answer said.
     replication_pair_restore_siblings: >-
       {%- macro canonical(path) -%}{{ (path | string | regex_replace('/+$', '')) or '/' }}{%- endmacro -%}
       {%- set mine = canonical(replication_pair_restore_declared.source_path) -%}
       {%- set found = namespace(siblings=[]) -%}
-      {%- for entry in qumulo_replication_relationships | default([]) if entry.state | default('present') == 'present' -%}
+      {%- for entry in qumulo_replication_relationships | default([], true) if entry.state | default('present', true) == 'present' -%}
         {%- set path = canonical(entry.source_path) -%}
         {%- set name = inventory_hostname ~ ':' ~ path ~ ' to ' ~ entry.target ~ ':' ~ canonical(entry.target_path) -%}
         {%- if name != replication_pair_restore_name

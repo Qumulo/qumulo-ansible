@@ -3,7 +3,14 @@
 # SPDX-License-Identifier: MIT
 - name: Record the areas Terraform owns
   ansible.builtin.set_fact:
-    cluster_baseline_owned: "{{ cluster_baseline_owned_areas }}"
+    cluster_baseline_owned: "{{ cluster_baseline_owned_area_names }}"
+
+# vars/main/ownership.yml says why an unknown area is ignored with a warning. edge_rebuild runs this file up to three
+# times before it runs the role, which runs it again, so the fact the warning sets keeps it to once a run on each host.
+- name: Warn of the areas in qumulo_terraform_owned_areas that the role does not know
+  ansible.builtin.set_fact:
+    cluster_baseline_unknown_areas_warning: "{{ cluster_baseline_unknown_areas_message | qumulo.cluster.warn }}"
+  when: cluster_baseline_unknown_areas_warning is not defined and cluster_baseline_unknown_areas | length > 0
 
 # The terraform inventory plugin refuses these facts in an output, since on CNQ the provider applies its floating
 # addresses again whatever the list says; a hand-written inventory gets the same answer, in the plugin's words.
@@ -11,7 +18,7 @@
   ansible.builtin.assert:
     that: >-
       not (qumulo_cluster_kind | default(none) == 'cnq' and qumulo_managed_by | default('none') == 'terraform_provider'
-           and qumulo_terraform_owned_areas is defined and 'network.floating_ips' not in qumulo_terraform_owned_areas)
+           and qumulo_terraform_owned_areas | default(none) is not none and 'network.floating_ips' not in cluster_baseline_owned_area_names)
     fail_msg: >-
       {{ inventory_hostname }}: qumulo_terraform_owned_areas must list network.floating_ips for a cnq cluster with
       qumulo_managed_by: terraform_provider, which re-applies them; add network.floating_ips to it, or set
@@ -26,7 +33,7 @@
     fail_msg: >-
       {{ inventory_hostname }}: {{ cluster_baseline_overlap_named | join(', ') }} belong to Terraform by
       {{ 'qumulo_terraform_owned_areas; remove the variables or keys named, or the areas from that list'
-         if qumulo_terraform_owned_areas is defined
+         if qumulo_terraform_owned_areas | default(none) is not none
          else 'qumulo_managed_by: terraform_provider, since the provider applies its own floating addresses; remove'
               ~ ' the variables or keys named'
               ~ ('; or, ' ~ cluster_baseline_kind_remedy if cluster_baseline_kind_remedy else '') }}{{
@@ -42,20 +49,23 @@
          | select('search', '[.]') | list + ['audit'] }}
     cluster_baseline_overlap_lifted: "{{ cluster_baseline_overlap | intersect(cluster_baseline_take_over_areas) }}"
     # Each declared variable or key of the area map, and each key the item map finds inside list items, with its area.
+    # A variable set to null declares nothing, and nor does a dotted name's key set to null, as the modules read a null
+    # option as unset.
     cluster_baseline_declaring: >-
       {%- set found = namespace(pairs=[]) -%}
       {%- set names = query('ansible.builtin.varnames', '^qumulo_') -%}
       {%- for area, variables in cluster_baseline_area_variables.items() -%}
         {%- for variable in ([variables] if variables is string else variables) -%}
           {%- set parts = variable.split('.', 1) -%}
-          {%- if parts[0] in names and (parts | length == 1 or parts[1] in lookup('ansible.builtin.vars', parts[0])) -%}
+          {%- set value = lookup('ansible.builtin.vars', parts[0]) if parts[0] in names else none -%}
+          {%- if value is not none and (parts | length == 1 or value[parts[1]] | default(none) is not none) -%}
             {%- set found.pairs = found.pairs + [{'area': area, 'variable': variable}] -%}
           {%- endif -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ found.pairs + cluster_baseline_item_areas | qumulo.cluster.item_areas(qumulo_tenants=qumulo_tenants | default(none),
          qumulo_smb_shares=qumulo_smb_shares | default(none), qumulo_nfs_exports=qumulo_nfs_exports | default(none)) }}
-    cluster_baseline_declared: "{{ cluster_baseline_declaring | map(attribute='area') | unique | list }}"
+    cluster_baseline_declared: "{{ cluster_baseline_declaring | map(attribute='area') | unique(case_sensitive=true) | list }}"
     cluster_baseline_overlap_named: >-
       {%- set named = namespace(areas=[]) -%}
       {%- for area in cluster_baseline_overlap -%}
@@ -77,14 +87,14 @@
     fail_msg: >-
       {{ inventory_hostname }}: {{ cluster_baseline_unowned_floating | join(', ') }} declare floating addresses, which
       belong to Terraform by {{ cluster_baseline_floating_owner }}; remove them{{
-      ', or network.floating_ips from qumulo_terraform_owned_areas' if qumulo_terraform_owned_areas is defined
+      ', or network.floating_ips from qumulo_terraform_owned_areas' if qumulo_terraform_owned_areas | default(none) is not none
       else (', or, ' ~ cluster_baseline_kind_remedy if cluster_baseline_kind_remedy else '') }},
       or set qumulo_take_over_from_terraform: true, which hands audit, dns.fqdn and the floating addresses back to this
       role together
     quiet: true
   vars:
     cluster_baseline_floating_owner: >-
-      {{ 'qumulo_terraform_owned_areas' if qumulo_terraform_owned_areas is defined
+      {{ 'qumulo_terraform_owned_areas' if qumulo_terraform_owned_areas | default(none) is not none
          else 'qumulo_managed_by: terraform_provider, since the provider applies its own floating addresses' }}
     cluster_baseline_unowned_floating: >-
       {%- set found = namespace(places=[]) -%}
@@ -112,7 +122,7 @@
     quiet: true
   vars:
     cluster_baseline_owned_cloudwatch: >-
-      {{ (qumulo_audit_destinations | default([]) | selectattr('type', 'defined') | selectattr('type', 'equalto', 'CLOUDWATCH')
+      {{ (qumulo_audit_destinations | default([], true) | selectattr('type', 'defined') | selectattr('type', 'equalto', 'CLOUDWATCH')
           | map(attribute='name') | list)
          if 'audit.cloudwatch' in cluster_baseline_owned and not qumulo_take_over_from_terraform | default(false) | bool
          else [] }}

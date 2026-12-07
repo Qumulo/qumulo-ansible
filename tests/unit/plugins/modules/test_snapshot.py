@@ -288,3 +288,18 @@ def test_a_lost_connection_without_a_name_fails_saying_a_snapshot_may_have_been_
     assert result["failed"] is True
     assert result["maybe_applied"] is True
     assert writes(fake) == [f"POST {SNAPSHOTS}"]
+
+
+def test_a_lost_post_whose_listing_is_refused_fails_as_maybe_applied_with_the_reads_status(fake_api, run_module):
+    fake = fake_api()
+    directory(fake)
+    fake.expect("GET", STATUSES, response={"entries": [status(3, "3_nightly")]})
+    fake.expect("POST", SNAPSHOTS, raises=ConnectionResetError())
+    fake.expect("GET", STATUSES, status=403, response=error("permission_denied_error"))
+
+    result = run(run_module, name="nightly")
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert (result["status"], result["error_class"]) == (403, "permission_denied_error")
+    assert "reading back failed: GET" in result["msg"]
+    assert writes(fake) == [f"POST {SNAPSHOTS}"]

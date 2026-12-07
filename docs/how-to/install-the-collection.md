@@ -12,9 +12,13 @@ Ansible finds it.
 
 You need:
 
-- a controller with ansible-core 2.20 or later;
-- Qumulo Core 7.10.3 or later on the clusters you will manage;
-  [Tested Qumulo Core versions](../reference/tested-versions.md) lists the builds the collection has passed against;
+- a controller with ansible-core 2.16 or later, running on
+  [Python 3.11 or later](../reference/tested-versions.md#controller-python);
+  [a newer ansible-core can stop every run that makes a start check](../reference/tested-versions.md#ansible-core-and-the-start-checks)
+  until a release of the collection supports it;
+- Qumulo Core 7.10.0.3 or later on the clusters you will manage;
+  [Tested Qumulo Core versions](../reference/tested-versions.md) says which builds were tested and how to read their
+  results;
 - HTTPS access from the controller to each cluster's REST API, on port 8000 unless `qumulo_api_port` says otherwise;
 - HTTPS access from the controller to Ansible Galaxy, `galaxy.ansible.com`, and to the Amazon S3 storage it redirects
   downloads to, to install the collection.
@@ -73,6 +77,16 @@ ansible-galaxy collection install 'qumulo.cluster:==0.1.0'
 
 To change the pin, edit `version` and run the install again. An installed version that does not match the pin is
 replaced; one that matches is left alone.
+
+### Pin a release that declares your ansible-core
+
+Before ansible-core 2.21, `ansible-galaxy` does not read a release's `requires_ansible` when it installs. It installs
+the newest release whatever ansible-core that release declares, so a release that raises the floor installs without a
+message and then, on a controller below it, ansible-core warns `Collection qumulo.cluster does not support Ansible
+version <version>` at the start of every run. Release 0.1.0 declares ansible-core 2.20 or later. On a controller
+running 2.16 to 2.20, pin a release that declares your ansible-core; [CHANGELOG.md](../../CHANGELOG.md) says which
+release first declares 2.16, and each later release that raises the floor says so there. From 2.21 on,
+`ansible-galaxy` skips a release that does not admit the running ansible-core.
 
 ## Install into the project
 

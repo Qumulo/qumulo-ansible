@@ -11,6 +11,7 @@ from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 from ansible_collections.qumulo.cluster.plugins.module_utils.host_vars_text import host_vars_text
 from ansible_collections.qumulo.cluster.plugins.modules import host_vars_text as module
+from ansible_collections.qumulo.cluster.tests.unit.compat import TRUSTED_AS_TEMPLATE
 
 JINJA = "projects {{ lookup('ansible.builtin.pipe', 'id') }} {% raw %}{# x #}"
 VARIABLES = {
@@ -27,7 +28,7 @@ def read_back(text, variables=None):
         path = Path(directory) / "host_vars.yml"
         path.write_text(text, encoding="utf-8")
         loader = DataLoader()
-        return Templar(loader=loader, variables=variables or {}).template(loader.load_from_file(str(path), trusted_as_template=True))
+        return Templar(loader=loader, variables=variables or {}).template(loader.load_from_file(str(path), **TRUSTED_AS_TEMPLATE))
 
 
 def test_a_captured_jinja_expression_is_written_literally_and_never_evaluated_when_read_back():

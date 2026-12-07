@@ -67,6 +67,8 @@ def connection_params():
         config = yaml.safe_load(INTEGRATION_CONFIG.read_text(encoding="utf-8")) or {}
     params = {}
     for name, option in spec.items():
+        if "fallback" not in option:  # cluster, which only the action plugin reads
+            continue
         value = os.environ.get(option["fallback"][1][0])
         if value is None:
             value = config.get(CONFIG_KEYS.get(name, f"qumulo_{name}"), option.get("default"))
@@ -109,7 +111,9 @@ def pytest_terminal_summary(terminalreporter, config):
 
 
 def check_cluster(client, expected_uuid):
-    """Fail unless the cluster the client reaches is the expected one; the contract tests never log in, so the client's own guard never runs."""
+    """Fail unless the cluster the client reaches is the expected one. The contract tests log in only through
+    client.post(LOGIN, auth=False), as the error-answers check does, which skips the client's own guard, so this checks
+    the cluster first."""
     if not expected_uuid:
         return
     live_uuid, state = client.node_state()

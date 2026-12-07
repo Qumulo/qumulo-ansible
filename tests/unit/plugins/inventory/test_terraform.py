@@ -1014,3 +1014,17 @@ def test_documented_options_are_the_options_the_plugin_reads():
     assert own == read - inherited, "each option the plugin documents is one it reads, and the reverse"
     assert read <= own | inherited, f"read but documented nowhere: {sorted(read - own - inherited)}"
     assert doc["options"]["plugin"]["choices"] == [PLUGIN]
+
+
+# The areas cluster_baseline knows, from its own table, so the plugin cannot drift from it (#356).
+ROLE_OWNERSHIP = Path(__file__).resolve().parents[4] / "roles" / "cluster_baseline" / "vars" / "main" / "ownership.yml"
+ROLE_VARS = yaml.safe_load(ROLE_OWNERSHIP.read_text(encoding="utf-8"))
+ROLE_AREAS = sorted({*ROLE_VARS["cluster_baseline_area_variables"], *ROLE_VARS["cluster_baseline_item_areas"]})
+
+
+@pytest.mark.parametrize("area", sorted({"s3", "network.floating_ips", *ROLE_AREAS}))
+def test_owned_areas_takes_every_area_the_role_knows(tmp_path, area):
+    """s3 holds a digit, which the plugin's area names once refused."""
+    inventory = parse_output(tmp_path, {"edge01": {**EDGE, "owned_areas": [area]}})
+
+    assert host_vars(inventory, "edge01")["qumulo_terraform_owned_areas"] == [area]

@@ -37,8 +37,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 # Name the edge before it joins a domain: the name becomes its computer account, which cannot be renamed while joined.
 - name: Name the edge
   qumulo.cluster.cluster_settings:
@@ -104,12 +105,14 @@ maybe_applied:
   type: bool
 expected:
   description: The settings the rename should have left, when the name read back after the write differs.
-  returned: on such a failure
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {cluster_name: edge02}
 observed:
   description: The settings read back after the write, when they differ from RV(expected).
-  returned: on such a failure
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {cluster_name: edge01}
 """

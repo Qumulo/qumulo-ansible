@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import socket
 from types import SimpleNamespace
+from urllib.error import URLError
 
 import pytest
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloClient, QumuloError, QumuloMaybeApplied, Route
@@ -57,6 +59,15 @@ def test_a_poll_the_cluster_does_not_answer_is_unanswered(fake_api):
     fake.expect("GET", "/v1/things/7", raises=ConnectionRefusedError())
 
     assert resource()._poll(THING, id="7") is UNANSWERED
+
+
+def test_a_poll_past_a_temporary_resolver_failure_is_unanswered(fake_api):
+    fake = fake_api()
+    fake.expect("GET", "/v1/things/7", raises=URLError(socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")))
+    waiting = resource()
+
+    assert waiting._poll(THING, id="7") is UNANSWERED
+    assert waiting.waits.unread_reason().startswith("not ready (https://qumulo.example.com:8000: qumulo.example.com did not resolve for now")
 
 
 def test_a_failure_after_an_earlier_write_reports_changed_and_names_it():

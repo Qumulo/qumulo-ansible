@@ -61,8 +61,10 @@ options:
         otherwise changes only the settings that differ.
       - V(inherit) removes the tenant's override, so that the tenant uses the global settings. It needs O(tenant), the
         settings options are not used with it, and it changes nothing when the tenant has no override.
-      - A tenant has no override only when the cluster answers api_smb_tenant_settings_do_not_exist_error; any other
-        error answer to the read of the override fails the task (QUIRK-112).
+      - A tenant has no override only when the cluster answers api_smb_tenant_settings_do_not_exist_error, or, with
+        O(state=inherit), when the read of the override answers another 404 and a new read of the tenant list lacks the
+        tenant, which another client deleted after the task read the list. Any other error answer to the read of the
+        override fails the task (QUIRK-112).
     type: str
     choices: [present, inherit]
     default: present
@@ -84,13 +86,12 @@ notes:
     returns it and the task's options over it (QUIRK-113); and GET /v1/smb/settings for that document."
   - The PATCH of the global settings carries no If-Match, so a change another client makes between the module's read and
     its write is overwritten (QUIRK-001). The PATCH of a tenant's override carries the If-Match of its read.
-  - O(tenant) resolves through the multitenancy REST API, which Qumulo marks as preview; a later Qumulo Core release
-    may change it.
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Require signing and offer only SMB 3
   qumulo.cluster.smb_settings:
     signing_required: true
@@ -216,14 +217,16 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options the read-back after the write did not return as written.
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  description: >-
+    The values the read-back had to show, for the options that did not converge. After the task creates a tenant's
+    override, they include every option, with the global settings' value for each one the task leaves unset (QUIRK-115).
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 observed:
   description: The values the cluster returned on that read-back, for the options in RV(expected).
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
 """
 

@@ -10,9 +10,45 @@ edge_rebuild_finish_text: >-
   qumulo_api_password when that is unset), and no token: for the run that finishes it, set qumulo_api_username: admin,
   that password as qumulo_api_password and no qumulo_api_token in the edge's host_vars, and, while the edge still
   serves its factory certificate, qumulo_validate_certs: false there too, never with -e, which would also reach the
-  hub's connection.
+  hub's connection, or an exported QUMULO_VALIDATE_CERTS, which the hub, beside the edge a second cluster, is refused
+  for when it sets no qumulo_validate_certs.
 
-# A consent is given on the command line, -e qumulo_allow_deferred_policy_lock_keys=true, for the run that needs it:
-# role vars outrank group_vars and host_vars, so a value there, which would carry it over to every later run, has no
-# effect (spec 026, Decision 4). It keeps the inventory's name, so it is waived from the role prefix.
+# edge_rebuild_artifact_dir and edge_rebuild_ad_leave as the role reads them, a null taking the default in
+# defaults/main.yml as an unset one does.
+edge_rebuild_artifact_root: >-
+  {{ ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default('')) if edge_rebuild_artifact_dir is none
+     else edge_rebuild_artifact_dir }}
+edge_rebuild_leaves_domain: "{{ (qumulo_ad | default(none) is not none) if edge_rebuild_ad_leave is none else edge_rebuild_ad_leave }}"
+
+# The password the new edge forms with, and the replay connects as: edge_rebuild_admin_password, or
+# qumulo_api_password while that is unset or null.
+edge_rebuild_new_password: >-
+  {{ edge_rebuild_admin_password if edge_rebuild_admin_password | default(none) is not none
+     else qumulo_api_password | default('') }}
+
+# The consents, each given on the command line for the run that needs it, as -e edge_rebuild_allow_data_loss=true: role
+# vars outrank group_vars, host_vars and a play's vars, so a value there, which would carry it over to every later
+# run, has no effect, and tasks/consents.yml refuses one the inventory gives (#353; spec 026, Decision 4). -e, the
+# include's vars, role parameters and set_fact outrank role vars. The two that keep the inventory's names are waived
+# from the role prefix.
+edge_rebuild_allow_data_loss: false
+edge_rebuild_ignore_drift: false
+edge_rebuild_acknowledge: []
+edge_rebuild_old_edge_destroyed: false
+qumulo_rebuild: false  # noqa: var-naming[no-role-prefix]
 qumulo_allow_deferred_policy_lock_keys: false  # noqa: var-naming[no-role-prefix]
+qumulo_allow_management_disruption: false  # noqa: var-naming[no-role-prefix]
+
+# The areas edge_rebuild_preflight's acknowledge takes, which tasks/consents.yml names for an acknowledgement that
+# holds none of them.
+edge_rebuild_acknowledge_areas: [network, kmip, replication, s3_keys, access_tokens, local_data]
+
+# What tasks/consents.yml refuses when the inventory gives it.
+edge_rebuild_consents:
+  - edge_rebuild_allow_data_loss
+  - edge_rebuild_ignore_drift
+  - edge_rebuild_acknowledge
+  - edge_rebuild_old_edge_destroyed
+  - qumulo_rebuild
+  - qumulo_allow_deferred_policy_lock_keys
+  - qumulo_allow_management_disruption

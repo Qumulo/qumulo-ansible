@@ -45,6 +45,12 @@ options:
       - The type a new spoke portal is created with.
       - Used only when the spoke portal is created. The hub decides the type of an accepted portal, so change it with
         M(qumulo.cluster.portal_hub); a different value here adds a note and changes nothing.
+      - From Qumulo Core 7.11.0 on, M(qumulo.cluster.portal_hub) can pause or suspend an accepted portal, so an existing
+        portal can also be V(paused) or V(suspended); Qumulo Core 7.10.3 does not offer them. No value here sets
+        either, and a spoke cannot create a portal of either type; the module proposes it V(read_write) or V(read_only),
+        and M(qumulo.cluster.portal_hub) sets the other two once it accepts. For an existing paused or suspended
+        portal, the note says that the hub sets that type, that M(qumulo.cluster.portal_hub) changes it, and that the
+        module leaves it as it is.
     type: str
     choices: [read_write, read_only]
     default: read_write
@@ -52,7 +58,14 @@ options:
     description:
       - Root directories to propose. A proposed root gives the spoke access to the hub root once the hub authorizes it.
       - The module proposes the roots that the spoke portal lacks. Roots not listed are left as they are.
-      - A spoke root that already maps to another hub root fails, since a root cannot be changed in place.
+      - A listed spoke root that the spoke reports mapped to another hub root fails before any write, since a root cannot
+        be changed in place. The spoke reports a root's hub path only once the hub has, and never on Qumulo Core
+        7.10.0.3. Until then the module takes the listed C(hub_root) as matching and changes nothing for that root.
+      - Before the path checks, a listed spoke root the portal lacks is refused, in check mode too, when the portal has
+        an unlisted root that the spoke still finds by path with the same last path component and the same reported hub
+        root, and neither lies directly under C(/). The message names every such root and the ways on. Listing them all
+        proposes the new one. Until the spoke reports that hub root, as above, the moved root is not found.
+        C(docs/explanation/edges-and-portals.md) has the rest, including how to remove a single root.
     type: list
     elements: dict
     default: []
@@ -75,8 +88,31 @@ options:
   allow_data_loss:
     description:
       - Allow deleting a spoke portal whose hub is DISCONNECTED. The delete is then forced, and spoke writes that the hub
-        has not received are lost.
+        has not received are lost; a paused or suspended portal loses none, since the pause or the suspension drained
+        the spoke into the hub.
       - Without it, deleting a DISCONNECTED spoke portal fails before any request that changes the cluster.
+      - Below Qumulo Core 7.10.3 the module also forces the delete of a spoke portal that reads DEGRADED, as
+        M(qumulo.cluster.portal_hub) forces a DEGRADED hub portal there, and the spoke writes the hub has not received
+        are lost the same way. Qumulo Core 7.10.0.3 has no DISCONNECTED status, and a spoke that cannot reach its hub
+        reads its own portal DEGRADED, where a delete without force fails with HTTP 503, since it needs the hub. A
+        reachable spoke in trouble reads DEGRADED too, and the consent forces its delete as well. The module does not
+        wait first. Without O(allow_data_loss), and from Qumulo Core 7.10.3 on, the delete of a DEGRADED portal is sent
+        without force.
+      - Each side reads a pause or a suspension DISCONNECTED for a few seconds as it starts and as it settles. Without
+        O(allow_data_loss), with O(wait) and not in check mode, the module waits while a portal that is paused or
+        suspended reads DISCONNECTED, for 60 seconds at most (O(wait_timeout) if that is shorter, and up to
+        O(wait_timeout) for a record that is DELETING), and deletes it without force if it stops. If it still reads
+        DISCONNECTED, the module fails before any change, saying that the hub may be lost and how many seconds it
+        waited, and that the pause or the suspension drained the spoke into the hub, so a forced delete loses no spoke
+        writes. Without O(wait), or in check mode, it fails at once. The wait keys on the type the portal reads. A
+        portal still PAUSING or SUSPENDING from read-write reads V(read_only) within seconds of the change while the
+        link is up, so one that reads DISCONNECTED is refused at once, as any DISCONNECTED portal is.
+      - In that wait only polls that read the portal count toward the 60 seconds. A poll that reads nothing, because the
+        cluster did not answer, or answered with a 5xx or not as Qumulo Core does, ends the grace, and the next read
+        that is still DISCONNECTED starts it again; O(wait_timeout) still bounds the wait. A wait whose last poll read
+        nothing when it ran out fails with "the spoke portal to hub <uuid> is not answering (<last failure>) after
+        <N>s", or "is not ready (<last failure>) after <N>s" when that poll was answered, with a 5xx or not by Qumulo
+        Core, with C(changed) false. C(docs/reference/troubleshooting.md) says what the parentheses hold.
     type: bool
     default: false
   wait:
@@ -114,8 +150,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options, except where a task names another cluster. Set them once for the play
-# with module_defaults for group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options, except where a task names another cluster. Each takes them from the play
+# host's qumulo_* variables or, under a module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from
+# that header; for a host with none of the variables, from the QUMULO_* environment variables.
 - name: Propose a read-write portal to the hub, with one root
   qumulo.cluster.portal_spoke:
     hub_cluster_uuid: "{{ hostvars['hub01'].qumulo_cluster_uuid }}"
@@ -157,7 +194,8 @@ EXAMPLES = r"""
   when: spoke_preview.notes is defined
 
 - name: Drain the portal on the hub, which decides its type
-  # Set the portal to read_only on the hub before deleting the spoke portal.
+  # Set the portal to read_only on the hub before deleting the spoke portal. On a hub below Qumulo Core 7.10.3 this
+  # task fails before any write.
   qumulo.cluster.portal_hub:
     api_host: hub01.example.com
     api_password: "{{ vault_hub01_admin_password }}"
@@ -207,16 +245,29 @@ portal:
       type: list
       elements: dict
     type:
-      description: V(read_write) or V(read_only).
+      description: >-
+        V(read_write) or V(read_only), and from Qumulo Core 7.11.0 on V(paused) or V(suspended), which
+        M(qumulo.cluster.portal_hub) sets on an accepted portal. Under the spoke root of a paused or suspended
+        portal, listing or creating answers HTTP 403 C(fs_unavailable_error); a suspended portal reads V(INACTIVE) until
+        its type is changed back. O(type) sets neither, and a spoke portal cannot be created with either.
       type: str
     state:
-      description: V(PENDING) until the hub accepts the portal, then V(ACCEPTED), or a state of a transition such as V(QUIESCING).
+      description: >-
+        V(PENDING) until the hub accepts the portal, then V(ACCEPTED), or a transition state: V(QUIESCING), V(PAUSING),
+        V(DELETING), and from Qumulo Core 7.11.0 on V(SUSPENDING). The API of Qumulo Core 7.10.0.3 documents neither
+        V(QUIESCING) nor V(PAUSING).
       type: str
     status:
-      description: V(ACTIVE), V(INACTIVE), V(DEGRADED) or V(DISCONNECTED).
+      description: >-
+        V(ACTIVE), V(INACTIVE), V(DEGRADED) or V(DISCONNECTED). The API of Qumulo Core 7.10.0.3 does not document
+        V(DISCONNECTED).
       type: str
     roots:
-      description: Each root with C(spoke_root), C(hub_root) and C(authorized). C(hub_root) is V(null) until the hub reports its path.
+      description: >-
+        Each root with C(spoke_root), C(hub_root) and C(authorized). C(hub_root) is V(null) until the hub reports its
+        path, and stays V(null) on Qumulo Core 7.10.0.3, whose spoke API carries no hub path for a root. In check mode,
+        a root the task would propose holds the listed C(hub_root). C(spoke_root) is V(null) when the root's directory on
+        this cluster no longer exists.
       type: list
       elements: dict
   sample:
@@ -233,21 +284,27 @@ notes:
   returned: when there is something to note
   type: list
   elements: str
-  sample: [the hub decides the type of this portal, read_write; change it to read_only with qumulo.cluster.portal_hub]
+  sample: ["the hub decides the type of this portal, read_write; change it to read_only with qumulo.cluster.portal_hub"]
 maybe_applied:
-  description: V(true) when a write was sent and the connection was lost before the cluster answered, and reading the portal back did not confirm it.
-    The task fails with C(changed) true.
+  description: V(true) when a write was sent and the connection was lost before the cluster answered, or a gateway answered with HTTP 502 or 504, and
+    reading the portal back did not confirm it or failed. The task fails with C(changed) true.
   returned: on a failure after such a write
   type: bool
   sample: true
 expected:
-  description: The values the task wrote, for the options that did not converge.
-  returned: when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  description: >-
+    The values the read-back had to show, for the options that did not converge. The read-back compares
+    O(hub_cluster_uuid), O(hub_hosts) when the task sets it, and the roots that O(roots) lists; the read must hold each
+    of those roots and may hold others. After a create it compares every option the create set, which can include
+    defaults the task left unset.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {hub_hosts: [{address: 10.0.0.12, port: 3713}, {address: 10.0.0.13, port: 3713}]}
 observed:
   description: What the cluster read back for the keys of RV(expected).
-  returned: when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {hub_hosts: [{address: 10.0.0.10, port: 3713}]}
 """

@@ -156,16 +156,12 @@ attributes:
   idempotent:
     support: full
 notes:
-  - "API: GET and POST /v3/nfs/exports/; GET, PATCH (If-Match) and DELETE /v3/nfs/exports/{id}; GET /v1/version, and
-    GET /openapi.json when it is served, for O(restrictions[].require_tls); GET /v1/multitenancy/tenants/ on every
-    run, before the write in a run without O(tenant) or O(tenants). With O(tenant) or O(tenants) that read needs
-    PRIVILEGE_TENANT_READ and any failure of it fails the task; without them, a cluster that does not offer the list
-    and a user who may not read it (HTTP 403) get V(null) for C(tenant) in the results. The PATCH never carries the
-    tenant."
-  - Qumulo marks the C(/v3/nfs/exports/) routes this module uses as preview in Qumulo Core 7.10.3 and 7.11.0; a later
-    Qumulo Core release may change them.
-  - O(tenant) and O(tenants) resolve through the multitenancy REST API, which Qumulo marks as preview; a later Qumulo
-    Core release may change it.
+  - "API: GET and POST /v3/nfs/exports/; GET, PATCH (If-Match) and DELETE (If-Match) /v3/nfs/exports/{id}; GET
+    /v1/version, and GET /openapi.json when it is served, for O(restrictions[].require_tls); GET
+    /v1/multitenancy/tenants/ on every run, before the write in a run without O(tenant) or O(tenants). With O(tenant)
+    or O(tenants) that read needs PRIVILEGE_TENANT_READ and any failure of it fails the task; without them, a cluster
+    that does not offer the list and a user who may not read it (HTTP 403) get V(null) for C(tenant) in the results.
+    The PATCH never carries the tenant."
   - When the local user a restriction maps to is deleted, the cluster reads the mapping back empty and refuses every
     later change to the export until its restrictions are replaced. A task that would change anything else then fails,
     saying so, unless it sets O(restrictions); a task that changes nothing still succeeds (G-MAPTO).
@@ -173,8 +169,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Export the project tree read-write to the build network, squashing root, and read-only to everyone else
   qumulo.cluster.nfs_export:
     export_path: /projects
@@ -408,15 +405,17 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the module wrote, for the options the read-back after the write did not return as written.
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  description: >-
+    The values the read-back had to show, for the options that did not converge. After a create they include every
+    option the create set, which can include defaults the task left unset.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {description: Project tree for the build farm}
 observed:
   description: The values the cluster returned on that read-back, for the options in RV(expected).
-  returned: on a failure when the read-back after a write differs from what was written, except after a lost
-    connection, which returns maybe_applied instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {description: Project tree}
 """

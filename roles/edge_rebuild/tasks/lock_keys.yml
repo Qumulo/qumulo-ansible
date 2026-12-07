@@ -15,14 +15,15 @@
       {{ inventory_hostname }}: qumulo_snapshot_policies declares lock keys for {{ edge_rebuild_locked_policies | join(', ') }},
       and the rebuilt edge's key store is empty until each key is registered again with qumulo.cluster.security_key, which
       takes its private key or a signature of its name; pass -e qumulo_allow_deferred_policy_lock_keys=true to the rebuild,
+      on a run limited to this edge (-l {{ inventory_hostname }}),
       so the replay applies those policies without their keys and hands them off, then register the keys and run the
       baseline again
     quiet: true
   vars:
     # The entries that would set a key: a removal sets none, and a lock_key that is null or "" sets none.
     edge_rebuild_locked_policies: >-
-      {{ ((qumulo_snapshot_policies | default([]) | selectattr('lock_key', 'defined') | selectattr('lock_key')
+      {{ ((qumulo_snapshot_policies | default([], true) | selectattr('lock_key', 'defined') | selectattr('lock_key')
            | rejectattr('state', 'defined') | list)
-          + (qumulo_snapshot_policies | default([]) | selectattr('lock_key', 'defined') | selectattr('lock_key')
+          + (qumulo_snapshot_policies | default([], true) | selectattr('lock_key', 'defined') | selectattr('lock_key')
              | selectattr('state', 'defined') | rejectattr('state', 'equalto', 'absent') | list))
          | map(attribute='policy_name') | list }}

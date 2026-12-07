@@ -48,8 +48,9 @@ notes:
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Take time from the site's NTP servers
   qumulo.cluster.time_settings:
     source: API_TIME_SOURCE_NTP
@@ -118,13 +119,15 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the task wrote, for the options that did not converge.
-  returned: when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  description: The values the read-back had to show, for the options that did not converge.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {ntp_servers: [ntp3.corp.example.com]}
 observed:
   description: What the cluster read back for the keys of RV(expected).
-  returned: when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {ntp_servers: [ntp1.corp.example.com]}
 """

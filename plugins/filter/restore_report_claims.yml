@@ -7,18 +7,25 @@ DOCUMENTATION:
   version_added: 0.1.0
   author: Qumulo, Inc. (@Qumulo)
   description:
-    - Reads the host's directory under the artifact directory, C(<artifact dir>/<host>), on the controller.
-    - The newest C(rebuild-*.yml) there by name claims each key of its C(held) list that no restore stamp naming that
-      report retires. A stamp is C(restore/done-<digest>.yml), named by the digest of P(qumulo.cluster.restore_key_hash#filter),
-      of format 1, whose C(report) is the newest report's file name.
+    - Reads the host's directory under the artifact directory, C(<artifact dir>/<host>), on the controller, or each of
+      several, given as a list.
+    - The newest C(rebuild-*.yml) by name in any of them, read from the first directory in the list that holds that
+      name, claims each key of its C(held) list that no restore stamp naming that report retires. A stamp is
+      C(restore/done-<digest>.yml) under any of the directories, named by the digest of
+      P(qumulo.cluster.restore_key_hash#filter), of format 1, whose C(report) is the newest report's file name.
+    - The C(edge_rebuild) role writes the report, and the baseline its stamp, under C(edge_rebuild_artifact_dir), while
+      the restore writes its stamps under C(replication_pair_artifact_dir).
     - A report with no C(held) list, as one written before the restore, claims nothing, and so do no report, a report
       that cannot be read as YAML, a C(held) entry without a key of the restore record's shape, and an empty or
       missing directory.
     - A directory that cannot be listed fails the filter, naming it.
   options:
     _input:
-      description: The host's directory under the artifact directory, or an empty string for a host with none.
-      type: str
+      description:
+        - The host's directory under the artifact directory, or a list of the host's directories under several. A null
+          input, an empty string for a host with none, and an empty or null entry of a list are skipped and claim
+          nothing.
+      type: raw
       required: true
 
 EXAMPLES: |
@@ -27,6 +34,17 @@ EXAMPLES: |
       artifact_dir: "{{ ansible_inventory_sources | qumulo.cluster.artifact_dir(inventory_file | default('')) }}"
     ansible.builtin.debug:
       msg: "{{ (artifact_dir ~ '/edge01') | qumulo.cluster.restore_report_claims }}"
+
+  # The restore's files may be under replication_pair_artifact_dir while the rebuild report is under
+  # edge_rebuild_artifact_dir, so a caller that knows both gives both.
+  - name: Show the claim on edge01's relationships from the rebuild report's directory and the restore's
+    vars:
+      rebuild_dir: >-
+        {{ edge_rebuild_artifact_dir | default(ansible_inventory_sources
+           | qumulo.cluster.artifact_dir(inventory_file | default('')), true) }}
+      restore_dir: "{{ replication_pair_artifact_dir | default(rebuild_dir, true) }}"
+    ansible.builtin.debug:
+      msg: "{{ [rebuild_dir ~ '/edge01', restore_dir ~ '/edge01'] | qumulo.cluster.restore_report_claims }}"
 
   - name: List the relationships the newest rebuild report still holds for edge01
     vars:

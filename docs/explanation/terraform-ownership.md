@@ -73,9 +73,9 @@ below explain.
 The plugin checks that each name looks like an area name, and that a `cnq` entry with `terraform_provider` lists
 `network.floating_ips`.
 It does not check a name against the baseline's areas.
-A name the baseline does not know matches nothing in a baseline run, and `capture_info` fails on it, because its
-`leave_out` accepts only the areas and parts it knows.
-A misspelt area therefore protects nothing, and a capture or a clone is where it shows.
+A name the baseline does not know protects nothing, and is ignored with a warning, so a name from a newer Terraform
+wrapper does not stop a run, and a misspelt area shows; [Inventory variables](../reference/variables.md#ownership) says
+which runs warn and when.
 
 ## Everything that is not listed is the collection's
 
@@ -212,7 +212,7 @@ defaults to `false` in each.
 
 A capture writes the variables the baseline would read, so a capture of an owned area would write a file that the
 baseline then refuses.
-The capture playbook therefore passes the owned areas to `capture_info` as `leave_out`, and the file notes each area
+The capture playbook therefore passes the owned areas it knows to `capture_info` as `leave_out`, and the file notes each area
 that was left out.
 With `network.floating_ips` owned, the network document is written without its floating address ranges.
 With `dns.fqdn` owned, the authoritative DNS settings are written without `enabled` and `fqdn`.
@@ -239,9 +239,6 @@ Terraform or you declare the target's.
 [Clone an edge's configuration onto a new edge](../how-to/clone-edge.md) has the steps.
 
 ## Tenants and the network document
-
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
 
 A tenant's networks are part of the network document, so the ownership check reads the keys inside `qumulo_tenants` as it
 reads the variables outside it.

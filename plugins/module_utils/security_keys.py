@@ -7,7 +7,15 @@ from __future__ import annotations
 import re
 from contextlib import contextmanager
 
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError, QumuloMaybeApplied, Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import (
+    QumuloApiError,
+    QumuloDeleted,
+    QumuloError,
+    QumuloMaybeApplied,
+    Response,
+    Route,
+    after_writes,
+)
 from ansible_collections.qumulo.cluster.plugins.module_utils.common import SubsetUnavailable
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Current, Resource
 from ansible_collections.qumulo.cluster.plugins.module_utils.signing import Signer, bare_public_key
@@ -147,10 +155,19 @@ class SecurityKey(Resource):
         if after["public_key"] != before["public_key"]:
             self._check_replace(before)
         if before["enabled"] and not after["enabled"]:
-            blocking = [entry for entry in usages(self.client, before["id"]) if entry["type"] in BLOCKS_DISABLE]
-            if blocking:
-                raise QumuloError(f"{self.describe()} cannot be disabled while it is used by {describe_usages(blocking)}, which the cluster refuses")
+            self._check_disable(before["id"])
         return after
+
+    def _check_disable(self, key_id):
+        blocking = [entry for entry in usages(self.client, key_id) if entry["type"] in BLOCKS_DISABLE]
+        if blocking:
+            raise QumuloError(f"{self.describe()} cannot be disabled while it is used by {describe_usages(blocking)}, which the cluster refuses")
+
+    def declared(self, after):
+        keys = ["name", *(key for key in ("comment", "enabled") if self.params.get(key) is not None)]
+        if self.declared_key is not None:
+            keys.append("public_key")
+        return {key: after[key] for key in keys}
 
     def _check_create(self, after):
         if after["public_key"] is None:
@@ -188,16 +205,15 @@ class SecurityKey(Resource):
             self.client.post(KEYS, body=body)
             return
         # The create takes no disabled field, and its answer carries no ETag for the PATCH that disables the key.
+        self.unsent = ["set enabled"]
         try:
             key_id = self.client.post(KEYS, body=body).data["id"]
         except QumuloMaybeApplied as lost:
-            key_id, etag = self._first_write_took(after, lost, "create")
+            key_id, etag = self._first_write_took(after, lost)
         else:
             etag = None
-        with self._after("registered the key"):
-            if etag is None:
-                etag = self.client.get(KEY, params={"ref": key_id}).etag
-            self.client.patch(KEY, params={"ref": key_id}, body={"disabled": True}, if_match=etag)
+        self.unsent = []
+        self._patch_once(key_id, etag, {"disabled": True}, "registered the key", ("registered it", "the key was not disabled"))
 
     def update(self, current, after, keys):
         patch = {}
@@ -205,55 +221,115 @@ class SecurityKey(Resource):
             patch["comment"] = after["comment"]
         if "enabled" in keys:
             patch["disabled"] = not after["enabled"]
-        etag = current.etag
-        if "public_key" in keys:
-            if not patch:
-                self._replace(current, after)
-                return
-            try:
-                self._replace(current, after)
-            except QumuloMaybeApplied as lost:
-                _key_id, etag = self._first_write_took(after, lost, "replace")
-            else:
-                etag = None  # the replace moved the key's ETag, and its answer carries none for the PATCH
-            with self._after("replaced the key's public key"):
-                if etag is None:
-                    etag = self.client.get(KEY, params={"ref": current.id}).etag
-                self.client.patch(KEY, params={"ref": current.id}, body=patch, if_match=etag)
+        if "public_key" not in keys:
+            self._patch(current, after)
             return
-        self.client.patch(KEY, params={"ref": current.id}, body=patch, if_match=etag)
-
-    @contextmanager
-    def _after(self, done):
-        """A request that fails after the first of two writes took still leaves the key changed, as polling.Waits.after_writes
-        says; a lost one is settled by Resource reading back."""
+        self.unsent = [f"set {key}" for key in ("comment", "enabled") if key in keys]
         try:
-            yield
-        except QumuloMaybeApplied:
-            raise
-        except QumuloError as e:
-            raise QumuloError(f"{e}; this task had already {done}", **{**e.details, "changed": True}) from None
+            self._replace(current, after)
+        except QumuloMaybeApplied as lost:
+            _key_id, etag = self._first_write_took(after, lost)
+        else:
+            etag = None  # the replace moved the key's ETag, and its answer carries none for the PATCH
+        self.unsent = []
+        if patch:
+            change = f"the task's change of {' and '.join(key for key in ('comment', 'enabled') if key in keys)} was not applied"
+            self._patch_once(current.id, etag, patch, "replaced the key's public key", ("replaced its public key", change))
 
-    def _first_write_took(self, after, lost, write):
+    def _patch(self, current, after):
+        """The PATCH of the comment or enabled alone, built on each read: a 412 reads the key again and retries."""
+
+        attempts = 0
+
+        def build(data):
+            nonlocal attempts
+            attempts += 1  # the first is built on the first read, passed as first; each later one on a re-read
+            if data["name"] != self.name:
+                raise self.moved_by_another_client(f"was renamed to {data['name']!r}")
+            if data["public_key"] != current.data["public_key"]:
+                # A retry never writes to a key whose public key another client replaced after the first read, whatever
+                # the task sets; a rerun reads the new key and decides afresh.
+                raise self.moved_by_another_client("had its public key replaced")
+            seen = key_options(data)
+            changed = self.left_to_write(seen, after)
+            if "enabled" in changed and not after["enabled"] and attempts > 1:
+                self._check_disable(data["id"])  # the first read may have shown the key disabled, so its usages went unread
+            body = {"comment": after["comment"]} if "comment" in changed else {}
+            if "enabled" in changed:
+                body["disabled"] = not after["enabled"]
+            return body or None
+
+        # After a 412, the re-read may show another writer already set every option the task sets; then nothing is written.
+        first = Response(200, current.data, current.etag)
+        self.wrote = self.client.read_modify_write(KEY, build, method="PATCH", params={"ref": current.id}, first=first) is not None
+
+    def _patch_once(self, key_id, etag, body, done, conflict):
+        """The PATCH after a create or a replace, sent once with the ETag of a read made after that write: a 412 means
+        another client changed the key in between, and the task stops, saying what it had done, rather than write over it.
+
+        etag is the read's, when a read after a lost first write already gave one. conflict is (what this task had done,
+        what it did not), for the message. A key another client deleted fails with that message too.
+        """
+        refused = gone = None
+        params = {"ref": key_id}
+        with after_writes([done]):
+            try:
+                if etag is None:
+                    etag = self.client.read_existing(KEY, params=params).etag
+                with self.client.deleted_on_404(KEY, params=params):
+                    self.client.patch(KEY, params=params, body=body, if_match=etag)
+            except QumuloApiError as e:
+                if e.status != 412:
+                    raise
+                refused = e
+            except QumuloDeleted as e:
+                gone = e
+        if refused is not None:
+            raise self._changed_by_another_client(refused, *conflict, changed=True)
+        if gone is not None:
+            did, outcome = conflict
+            raise QumuloError(
+                f"{self.describe()} was deleted by another client after this task {did}, so {outcome}; re-run the task ({gone})",
+                **{**gone.details, "changed": True},
+            )
+
+    def _changed_by_another_client(self, error, did, outcome, **details):
+        """A one-shot write's 412 as what it means: another client changed the key after this task did, and so did not."""
+        return QumuloError(
+            f"another client changed {self.describe()} after this task {did}, so {outcome}; run the task again "
+            f"(HTTP {error.status} {error.error_class}: {error.description})",
+            **{**error.details, **details},
+        )
+
+    def _first_write_took(self, after, lost):
         """The key's id and ETag when the first of two writes, whose answer was lost, took; otherwise lost, re-raised for
         Resource to settle by reading back. The second write was never sent, so sending it now is no resend."""
-        try:
+
+        def holding():
             found = self.fetch()
-        except QumuloError as e:
-            raise QumuloError(f"{lost}; reading back failed: {e}", changed=True, maybe_applied=True) from None
-        if found is None or found.data["public_key"] != after["public_key"]:
-            raise lost
-        self.notes.append(f"the {write} was confirmed by reading back after a lost connection")
+            return found if found is not None and found.data["public_key"] == after["public_key"] else None
+
+        found = self.carry_on_after(lost, holding)
         return found.id, found.etag
 
     def _replace(self, current, after):
-        challenge = self.client.get(CHALLENGE, params={"ref": current.id}).data["challenge"]
-        body = {
-            "replacement_key": after["public_key"],
-            "old_key_verification_signature": self.signer.sign(self.old_private_key, challenge),
-            "replacement_key_verification_signature": self.signer.sign(self.private_key, challenge),
-        }
-        self.client.post(REPLACE, params={"ref": current.id}, body=body, if_match=current.etag)
+        """The replace; a 404 on it or on its challenge, for a key another client deleted, is QumuloDeleted, which
+        Resource fails with."""
+        params = {"ref": current.id}
+        with self.client.deleted_on_404(KEY, params=params):
+            challenge = self.client.get(CHALLENGE, params=params).data["challenge"]
+            body = {
+                "replacement_key": after["public_key"],
+                "old_key_verification_signature": self.signer.sign(self.old_private_key, challenge),
+                "replacement_key_verification_signature": self.signer.sign(self.private_key, challenge),
+            }
+            try:
+                # Sent once: replacing key material over another client's change to the key is never automated.
+                self.client.post(REPLACE, params=params, body=body, if_match=current.etag)
+            except QumuloApiError as e:
+                if e.status != 412:
+                    raise
+                raise self._changed_by_another_client(e, "read it", "nothing was written") from None
 
     def delete(self, current):
         self.client.delete(KEY, params={"ref": current.id})

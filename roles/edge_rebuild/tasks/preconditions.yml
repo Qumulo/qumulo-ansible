@@ -4,18 +4,16 @@
 # Everything here reads only the inventory and the records on the controller,
 # so a rebuild in one run refuses before its predestroy phase drains anything.
 - name: Refuse a replication release or restore, which belong to later runs
+  ansible.builtin.include_tasks: later_runs.yml
+
+# A delay of 0 would read the status back to back and end the wait in seconds, and wait_for fails on a negative one.
+- name: Refuse a delay between the network wait's reads below 1 second
   ansible.builtin.assert:
-    that:
-      - qumulo_replication_release | default([]) == []
-      - qumulo_replication_restore | default([]) == []
+    that: edge_rebuild_pass_network_delay | int >= 1
     fail_msg: >-
-      {{ inventory_hostname }}: the replay takes neither qumulo_replication_release nor qumulo_replication_restore; both
-      belong to later runs. The replay forms the edge, so its source directories are new and nothing has been copied
-      back into them yet: a relationship whose replica may be the only copy of their data is held, and the replay
-      reports it. Where the report names the restore, the second pass, ansible-playbook
-      qumulo.cluster.edge_license_complete -i <inventory> -l {{ inventory_hostname }}, restores it; otherwise copy the
-      replica back, then run ansible-playbook qumulo.cluster.baseline -i <inventory> -l {{ inventory_hostname }} with
-      the release the held refusal prints.
+      {{ inventory_hostname }}: edge_rebuild_pass_network_delay must be at least 1, the seconds between the replay's
+      reads of the new edge's network status while it waits for the tenant 1 pass's HOST network; it is
+      {{ edge_rebuild_pass_network_delay }}
     quiet: true
 
 - name: Require what the replay forms the edge with, and what its baseline needs from the inventory
@@ -26,29 +24,38 @@
       {{ edge_rebuild_missing | join('; ') }}
     quiet: true
   vars:
-    edge_rebuild_hub_known: "{{ qumulo_portal is defined and qumulo_portal.hub in groups['qumulo_hubs'] | default([]) }}"
+    edge_rebuild_hub_known: "{{ qumulo_portal | default(none) is not none and qumulo_portal.hub in groups['qumulo_hubs'] | default([]) }}"
     edge_rebuild_missing: >-
-      {{ (['-e qumulo_rebuild=true, the declaration that this edge is being rebuilt']
-          if not qumulo_rebuild | default(false) | bool else [])
+      {{ (['-e qumulo_rebuild=true on a run limited to this edge (-l ' ~ inventory_hostname ~ '), the declaration that this edge is being rebuilt']
+          if not qumulo_rebuild | bool else [])
          + (['edge_rebuild_eula_accepted: true, since forming a cluster accepts the end user license agreement']
-            if not edge_rebuild_eula_accepted | default(false) | bool else [])
-         + (['edge_rebuild_admin_password or qumulo_api_password, the password of admin, which the replay forms the edge with and connects as']
-            if edge_rebuild_admin_password | default(qumulo_api_password | default('')) | length == 0 else [])
+            if not edge_rebuild_eula_accepted | default(false, true) | bool else [])
+         + (['edge_rebuild_admin_password or qumulo_api_password set for this host, the password of admin, which the replay forms the edge '
+             ~ 'with and connects as; it never takes it from QUMULO_API_PASSWORD']
+            if edge_rebuild_new_password | length == 0 and edge_rebuild_admin_password | default(none) != '' else [])
+         + (['edge_rebuild_admin_password left unset, for the replay to form the edge with qumulo_api_password: it is "", which is no '
+             ~ 'password, and ansible-core 2.18 and earlier render a template that gives null as ""']
+            if edge_rebuild_admin_password | default(none) == '' else [])
          + (['qumulo_factory_defaults with nfs_root_export and smb_files_share each present or absent, since every formation creates them again']
-            if qumulo_factory_defaults.nfs_root_export is not defined or qumulo_factory_defaults.smb_files_share is not defined else [])
-         + (['qumulo_cluster_name, the name the edge forms with'] if qumulo_cluster_name is not defined else [])
+            if qumulo_factory_defaults.nfs_root_export | default(none) is none or qumulo_factory_defaults.smb_files_share | default(none) is none
+            else [])
+         + (['qumulo_cluster_name, the name the edge forms with'] if qumulo_cluster_name | default(none) is none else [])
          + (["qumulo_cluster_uuid, the old edge's UUID, on which the hub's record of it and the predestroy records are keyed"]
-            if qumulo_cluster_uuid | default('') | length == 0 else [])
+            if qumulo_cluster_uuid | default('', true) | length == 0 else [])
          + (['qumulo_portal.hub to name a host in the qumulo_hubs group']
-            if qumulo_portal is defined and not edge_rebuild_hub_known else [])
+            if qumulo_portal | default(none) is not none and not edge_rebuild_hub_known else [])
+         + (['qumulo_portal.type as read_write, read_only, paused or suspended']
+            if qumulo_portal | default(none) is not none
+               and qumulo_portal.type | default('read_write') not in ['read_write', 'read_only', 'paused', 'suspended'] else [])
          + (["qumulo_portal_hosts on the edge and on its hub, the IP addresses each side reaches the other at, and the hub's qumulo_cluster_uuid"]
-            if edge_rebuild_hub_known and (qumulo_portal_hosts | default([]) | length == 0
-               or hostvars[qumulo_portal.hub].qumulo_portal_hosts | default([]) | length == 0
-               or hostvars[qumulo_portal.hub].qumulo_cluster_uuid | default('') | length == 0) else [])
+            if edge_rebuild_hub_known and (qumulo_portal_hosts | default([], true) | length == 0
+               or hostvars[qumulo_portal.hub].qumulo_portal_hosts | default([], true) | length == 0
+               or hostvars[qumulo_portal.hub].qumulo_cluster_uuid | default('', true) | length == 0) else [])
          + (['qumulo_capacity.license as pending, required or none']
-            if qumulo_capacity is defined and qumulo_capacity.license | default('pending') not in ['pending', 'required', 'none'] else [])
+            if qumulo_capacity | default(none) is not none and qumulo_capacity.license | default('pending') not in ['pending', 'required', 'none'] else [])
          + (['edge_rebuild_reinstall_tasks as the absolute path of a tasks file that exists']
-            if edge_rebuild_phase == 'all' and not (edge_rebuild_reinstall_tasks is abs and edge_rebuild_reinstall_tasks is file) else []) }}
+            if edge_rebuild_phase == 'all' and not (edge_rebuild_reinstall_tasks | default(none) is not none
+                                                    and edge_rebuild_reinstall_tasks is abs and edge_rebuild_reinstall_tasks is file) else []) }}
 
 # The license step's own first refusal, made here too, so that a rebuild
 # refuses before its drain, or before its formation in the replay phase.
@@ -73,9 +80,9 @@
     target: "{{ qumulo_capacity.clamp }}"
     total: 0
     unprotected_edge: true
-    floor: "{{ edge_cache_resize_floor_bytes | default(omit) }}"
+    floor: "{{ omit if edge_cache_resize_floor_bytes | default(none) is none else edge_cache_resize_floor_bytes }}"
   register: edge_rebuild_clamp_floor
-  when: (qumulo_capacity | default({})).clamp is defined
+  when: (qumulo_capacity | default({})).clamp | default(none) is not none
 
 - name: Refuse a clamp below the capacity the rebuilt edge forms with
   ansible.builtin.assert:
@@ -89,6 +96,7 @@
       cache smaller with free_threshold.
     quiet: true
   vars:
+    # same on ansible-core 2.16: read only through int and as text
     edge_rebuild_floor_bound: "{{ [10**12, edge_rebuild_clamp_floor.floor] | min }}"
     edge_rebuild_runs_unlicensed: "{{ qumulo_capacity.license | default('pending') == 'none' }}"
     edge_rebuild_none_clause: "{{ 'qumulo_capacity.license: none and ' if edge_rebuild_runs_unlicensed else '' }}"
@@ -98,30 +106,44 @@
     edge_rebuild_when_smaller: >-
       {{ 'on a platform smaller than 1 TB' if edge_rebuild_runs_unlicensed
          else "when the platform or the license's cap is smaller than 1 TB" }}
-  when: (qumulo_capacity | default({})).clamp is defined
+  when: (qumulo_capacity | default({})).clamp | default(none) is not none
 
 - name: Require the new certificate's authority when the factory certificate goes unverified
   ansible.builtin.assert:
-    that: edge_rebuild_validate_factory_certs | bool or qumulo_ssl.ca_path_after is defined
+    that: edge_rebuild_validate_factory_certs | bool or qumulo_ssl.ca_path_after | default(none) is not none
     fail_msg: >-
       {{ inventory_hostname }}: edge_rebuild_validate_factory_certs false needs qumulo_ssl with ca_path_after, so the
       replay verifies the edge again from its certificate step on
     quiet: true
 
-- name: Check that no declared quota or snapshot policy lies under a spoke root
-  ansible.builtin.include_role:
-    name: qumulo.cluster.cluster_baseline
-    tasks_from: spoke_paths.yml
-  when: qumulo_portal is defined
+# The replay's baseline connects as admin with the password it forms the edge with, whatever the inventory connects to
+# the old edge with. The checks read no cluster, so the include's connection variables reach no module; a fact holds the
+# password, since the include's qumulo_api_password cannot read edge_rebuild_new_password, which reads it.
+- name: Note the password the replay's baseline connects with
+  ansible.builtin.set_fact:
+    edge_rebuild_replay_password: "{{ edge_rebuild_new_password }}"
+  no_log: true
 
-- name: Check that no path declares both a mode and an ACL
+- name: Check the inventory as the replay's baseline will at step 2, where no read of the cluster is needed
   ansible.builtin.include_role:
     name: qumulo.cluster.cluster_baseline
-    tasks_from: mode_and_acl.yml
-  when: qumulo_file_acls is defined and qumulo_directories is defined
+    tasks_from: opening_checks.yml
+  vars:
+    qumulo_api_username: admin
+    qumulo_api_password: "{{ edge_rebuild_replay_password }}"
+    qumulo_api_token: ""
 
 - name: Refuse a policy lock key the rebuilt edge's empty key store cannot hold
   ansible.builtin.include_tasks: lock_keys.yml
+
+# The replay's step 21 reads, beside these, each target's directories and the relationships into each target.
+- name: Refuse a state the replay's step 21 refuses on the relationships and directories it reads
+  ansible.builtin.include_role:
+    name: qumulo.cluster.cluster_baseline
+    tasks_from: replication_states.yml
+  vars:
+    cluster_baseline_states_targets_of: ["{{ inventory_hostname }}"]
+    cluster_baseline_states_into_targets: true
 
 - name: Read the predestroy record of the old edge
   ansible.builtin.include_tasks: previous.yml
@@ -133,9 +155,9 @@
 - name: Refuse to join the domain while the old edge may still be joined
   ansible.builtin.assert:
     that: >-
-      qumulo_ad is not defined or edge_rebuild_old_edge_destroyed | bool
-      or (edge_rebuild_phase == 'all' and edge_rebuild_ad_leave | bool
-          and qumulo_ad.join_user is defined and qumulo_ad.join_password is defined)
+      qumulo_ad | default(none) is none or edge_rebuild_old_edge_destroyed | bool
+      or (edge_rebuild_phase == 'all' and edge_rebuild_leaves_domain | bool
+          and qumulo_ad.join_user | default('', true) | length > 0 and qumulo_ad.join_password | default('', true) | length > 0)
       or (edge_rebuild_phase == 'replay' and edge_rebuild_previous.ad_left | default(false) | bool)
     fail_msg: >-
       {{ inventory_hostname }}:
@@ -145,5 +167,5 @@
          else ('no predestroy record in ' ~ edge_rebuild_host_dir ~ ' shows that ' ~ edge_rebuild_previous_uuid ~ ' left '
                ~ qumulo_ad.domain | default('')) }}, and joining under the same name would reset the computer account a
       live old edge still uses. {{ 'Set them' if edge_rebuild_phase == 'all' else 'Run the predestroy phase on the old edge' }},
-      or set edge_rebuild_old_edge_destroyed once it is gone.
+      or, once it is gone, pass -e edge_rebuild_old_edge_destroyed=true on a run limited to this edge (-l {{ inventory_hostname }}).
     quiet: true

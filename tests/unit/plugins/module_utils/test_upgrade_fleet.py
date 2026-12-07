@@ -4,10 +4,15 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
+import yaml
 from ansible_collections.qumulo.cluster.plugins.module_utils import upgrade_fleet, upgrade_record
 from ansible_collections.qumulo.cluster.plugins.module_utils.version import ClusterVersion
 
+ROOT = Path(__file__).resolve().parents[4]
 MIRROR = "https://mirror.example.com/qumulo"
 
 
@@ -424,27 +429,24 @@ def test_a_split_that_the_hops_first_release_does_not_close():
     assert (marks(result, 0), marks(result, 1)) == ((True, False), (True, True))
 
 
-# The reboot set size (F20, W10, FR-022, FR-025)
+# The reboot mode (W10, FR-022, FR-025)
 
 
-def test_a_group_set_size_over_an_edge_at_tolerance_0_is_ignored_with_w10():
-    result = fleet(fleet_host("a", configured=0, reboot_set_size=2))
+def test_a_declared_rolling_reboot_over_an_edge_at_tolerance_0_is_ignored_with_w10():
+    result = fleet(fleet_host("a", configured=0, reboot="rolling"))
 
     assert result["refusals"] == []
     assert warned(result, "W10") == [
-        (
-            "a's configured node fault tolerance is 0, so a platform upgrade of a reboots every node at once, whatever "
-            "qumulo_upgrade_reboot says; its qumulo_upgrade_reboot_set_size of 2 is ignored."
-        )
+        "a's configured node fault tolerance is 0, so a platform upgrade of a reboots every node at once, whatever qumulo_upgrade_reboot says."
     ]
     assert result["hops"][0]["hosts"]["a"]["reboot"] == "all"
 
 
 def test_a_cnq_cluster_of_two_nodes_ignores_a_declared_rolling_reboot_with_w10():
-    result = fleet(fleet_host("cnq01", configured=0, cluster_kind="cnq", entries=[cloud("7.11.0")], reboot="rolling", reboot_set_size=1))
+    result = fleet(fleet_host("cnq01", configured=0, cluster_kind="cnq", entries=[cloud("7.11.0")], reboot="rolling"))
 
     assert result["refusals"] == []
-    assert warned(result, "W10")[0].endswith("whatever qumulo_upgrade_reboot says; its qumulo_upgrade_reboot_set_size of 1 is ignored.")
+    assert warned(result, "W10")[0].endswith("whatever qumulo_upgrade_reboot says.")
 
 
 def test_tolerance_0_with_nothing_declared_gets_a_report_line_not_w10():
@@ -454,21 +456,13 @@ def test_tolerance_0_with_nothing_declared_gets_a_report_line_not_w10():
     assert result["notes"] == [{"host": "a", "message": "a reboots every node at once on a platform upgrade, since its configured node fault tolerance is 0."}]
 
 
-def test_a_reboot_all_host_ignores_its_set_size_with_w10():
-    result = fleet(fleet_host("a", configured=2, reboot="all", reboot_set_size=3))
+@pytest.mark.parametrize(("configured", "reboot", "mode"), [(1, None, "rolling"), (2, "all", "all"), (0, None, "all")])
+def test_a_reboot_set_size_in_a_hosts_mapping_is_not_read(configured, reboot, mode):
+    """The playbook no longer passes it (0.2.0); a caller that still does is neither refused nor warned."""
+    result = fleet(fleet_host("a", configured=configured, reboot=reboot, reboot_set_size=configured + 1))
 
-    assert (refused(result), warned(result, "W10")) == ([], ["qumulo_upgrade_reboot is all for a, so its qumulo_upgrade_reboot_set_size of 3 is ignored."])
-
-
-def test_f20_a_rolling_host_whose_configured_tolerance_is_below_the_count():
-    result = fleet(fleet_host("a", configured=1, reboot_set_size=2))
-
-    assert result["refusals"][0] == {
-        "host": "a",
-        "code": "F20",
-        "message": "a: qumulo_upgrade_reboot_set_size is 2, above a's configured node fault tolerance of 1, which Qumulo Core would "
-        "refuse at the prepare. Set it to 1 or lower for a, or leave it unset so the server sizes the groups.",
-    }
+    assert (result["refusals"], warned(result, "W10")) == ([], [])
+    assert result["hops"][0]["hosts"]["a"]["reboot"] == mode
 
 
 # Commit records at the plan's level (FR-034); each row of the table is decide_record's, above
@@ -611,7 +605,7 @@ def scanned_record(edge, target_host, source_path="/projects"):
     return {"host": edge, "path": f"{RESTORE_DIR.format(edge)}/{'a' * 64}.yml", "key": key, "hosts": [edge, target_host]}
 
 
-def scanned_lock(host, liveness="live", holder="restore"):
+def scanned_lock(host, liveness="live", holder="restore", **fields):
     return {
         "host": host,
         "path": f"{RESTORE_DIR.format(host)}/lock",
@@ -621,6 +615,7 @@ def scanned_lock(host, liveness="live", holder="restore"):
         "start_time": "2026-11-04T09:00:00.000Z",
         "lease_expiry": "2026-11-05T09:00:00.000Z",
         "liveness": liveness,
+        **fields,
     }
 
 
@@ -717,6 +712,213 @@ def test_no_w1_for_a_lock_on_a_lock_host_or_a_lock_whose_run_is_gone():
 
     assert "a" in result["lock_hosts"]
     assert warned(result, "W1") == []
+
+
+@pytest.mark.parametrize(("holder", "shows"), [("restore", "a restore"), ("upgrade", "an upgrade")])
+@pytest.mark.parametrize("spellings", [1, 2], ids=["once", "under two spellings"])
+def test_a_live_lock_on_a_lock_host_away_from_every_lock_the_run_takes_is_its_refusal(holder, shows, spellings):
+    """The run takes a's locks under its two directories; a live lock in another directory a restore may use, such as
+    one an earlier setting named, does not stop those takes, so the plan gives the playbook its refusal (F22, Decision
+    19) and warns nothing. A lock the scan lists under two spellings of its directory is refused once."""
+    lock = scanned_lock("a", holder=holder)
+    files = {"records": [], "locks": [lock, {**lock, "path": "/inv/./artifacts/a/restore/lock"}][:spellings]}
+
+    result = fleet(fleet_host("a", restore_locks=["/inv/pair/a/restore/lock", "/inv/rebuild/a/restore/lock"]), restore_files=files)
+
+    assert "a" in result["lock_hosts"]
+    assert warned(result, "W1") == []
+    assert result["lock_elsewhere"] == {
+        "a": [
+            (
+                f"{RESTORE_DIR.format('a')}/lock shows {shows} of a under way since 2026-11-04T09:00:00.000Z, by ansible-playbook process 41872 "
+                "on ctl01, with a lease until 2026-11-05T09:00:00.000Z. It is not among the locks this run takes, /inv/pair/a/restore/lock "
+                "and /inv/rebuild/a/restore/lock: that run "
+                "most likely started under an earlier setting of replication_pair_artifact_dir or edge_rebuild_artifact_dir, or under an "
+                "earlier version of this collection. Run again once it ends or its lease runs out; if that run was a restore that stopped, "
+                "resume it with replication_pair_artifact_dir set to /inv/artifacts, from ctl01, the controller that ran it. Remove the file "
+                "only if that process is gone."
+            )
+        ]
+    }
+
+
+def test_no_refusal_or_w1_for_a_lock_host_s_lock_at_any_lock_the_run_takes_or_one_whose_run_is_gone():
+    """The take refuses a live lock at any of its own paths (F22), however the directory is spelt, and takes over one
+    whose run is gone; here the live one is at the second."""
+    files = {"records": [], "locks": [scanned_lock("a"), {**scanned_lock("a", "gone"), "path": "/inv/pair/a/restore/lock"}]}
+
+    result = fleet(fleet_host("a", restore_locks=["/inv/pair/a/restore/lock", "/inv/./artifacts//a/restore/lock"]), restore_files=files)
+
+    assert warned(result, "W1") == []
+    assert result["lock_elsewhere"] == {}
+
+
+@pytest.mark.parametrize(("root", "home"), [("/inv", "/home/u"), ("~/inv", "/")], ids=["absolute", "under ~"])
+def test_a_lock_host_s_lock_at_the_lock_the_run_takes_written_with_a_variable_is_no_refusal(monkeypatch, root, home):
+    """The scan and the take expand environment variables and then ~ in the directory, as Ansible's path type does, so
+    the plan compares expanded the same way, a variable whose value starts with ~ included."""
+    monkeypatch.setenv("UPGRADE_FLEET_TEST_ROOT", root)
+    monkeypatch.setenv("HOME", home)
+    files = {"records": [], "locks": [scanned_lock("a")]}
+
+    result = fleet(fleet_host("a", restore_locks=["$UPGRADE_FLEET_TEST_ROOT/artifacts/a/restore/lock"]), restore_files=files)
+
+    assert result["lock_elsewhere"] == {}
+
+
+def test_w1_for_a_record_or_lock_away_from_its_edge_s_restore_directory_names_the_directory_to_resume_with():
+    """A restore under the present settings reads its records only under the first of its directories, so the restore
+    that finishes one elsewhere is a restore run with replication_pair_artifact_dir set to that record's directory."""
+    files = {"records": [scanned_record("a", "dr")], "locks": [scanned_lock("out")]}
+
+    result = fleet(
+        fleet_host("a", restore_locks=["/inv/pair/a/restore/lock", "/inv/artifacts/a/restore/lock"]),
+        fleet_host("out", "7.11.0", relationships=replicates("a"), restore_locks=["/inv/pair/out/restore/lock"]),
+        limit=["a"],
+        restore_files=files,
+    )
+
+    resume = " -e replication_pair_artifact_dir=/inv/artifacts, which finishes"
+    assert warned(result, "W1") == [
+        record_w1("a", "a").replace(", which finishes", resume),
+        lock_w1("a", "out").replace(", which finishes", resume),
+    ]
+
+
+def test_w1_for_a_record_in_its_edge_s_restore_directory_names_no_directory():
+    files = {"records": [scanned_record("a", "dr")], "locks": []}
+
+    result = fleet(fleet_host("a", restore_locks=["/inv/./artifacts/a/restore/lock", "/inv/default/a/restore/lock"]), restore_files=files)
+
+    assert warned(result, "W1") == [record_w1("a", "a")]
+
+
+def test_one_run_s_live_locks_under_several_directories_give_one_w1_and_one_refusal():
+    """A restore or an upgrade locks its host under each of its directories, so the scan lists one run's lock once per
+    directory: out's gives one W1, and a's, away from every lock this run takes, one refusal."""
+    copies = [
+        {**lock, "path": f"/inv/{directory}/{lock['host']}/restore/lock"}
+        for lock in (scanned_lock("out"), scanned_lock("a"))
+        for directory in ("artifacts", "pair")
+    ]
+
+    result = fleet(
+        fleet_host("a", restore_locks=["/inv/new/a/restore/lock"]),
+        fleet_host("out", "7.11.0", relationships=replicates("a")),
+        limit=["a"],
+        restore_files={"records": [], "locks": copies},
+    )
+
+    assert warned(result, "W1") == [lock_w1("a", "out")]
+    assert len(result["lock_elsewhere"]["a"]) == 1
+    assert result["lock_elsewhere"]["a"][0].startswith(f"{RESTORE_DIR.format('a')}/lock shows a restore of a under way since ")
+
+
+def test_one_run_s_locks_whose_start_times_differ_give_one_w1():
+    """A take on a controller without /proc wrote its own time as the start, which a take before #560's review read
+    once per file."""
+    lock = scanned_lock("out")
+    copies = [
+        {**copy, "start_time": start}
+        for copy, start in zip(copies_of(lock, "/inv/artifacts", "/inv/pair"), ["2026-11-04T09:00:00.000Z", "2026-11-04T09:00:00.004Z"])
+    ]
+
+    result = fleet(fleet_host("a"), fleet_host("out", "7.11.0", relationships=replicates("a")), limit=["a"], restore_files={"records": [], "locks": copies})
+
+    assert len(warned(result, "W1")) == 1
+
+
+def test_the_directory_w1_names_to_resume_with_is_quoted_for_the_shell_and_for_ansible():
+    """A directory with a space or a quote stays one value through the shell and through -e's key=value parsing."""
+    files = {"records": [], "locks": [scanned_lock("out", artifact_dir="/inv/it's here")]}
+
+    result = fleet(
+        fleet_host("a"),
+        fleet_host("out", "7.11.0", relationships=replicates("a"), restore_locks=["/inv/pair/out/restore/lock"]),
+        limit=["a"],
+        restore_files=files,
+    )
+
+    (w1,) = warned(result, "W1")
+    assert """ -l out -e 'replication_pair_artifact_dir="/inv/it'"'"'s here"', which finishes""" in w1
+
+
+def test_a_lock_host_s_lock_under_a_link_to_a_directory_the_run_takes_is_no_refusal(tmp_path):
+    """The take locks at the path the kernel resolves, so the plan compares resolved paths too (#560)."""
+    (tmp_path / "real").mkdir()
+    os.symlink(tmp_path / "real", tmp_path / "link")
+    lock = {**scanned_lock("a"), "path": f"{tmp_path}/link/a/restore/lock"}
+
+    result = fleet(fleet_host("a", restore_locks=[f"{tmp_path}/real/a/restore/lock"]), restore_files={"records": [], "locks": [lock]})
+
+    assert result["lock_elsewhere"] == {}
+
+
+def copies_of(lock, *directories):
+    """One run's lock as the scan lists it, once under each directory, in the scan's sorted order."""
+    return [{**lock, "path": f"{directory}/{lock['host']}/restore/lock"} for directory in sorted(directories)]
+
+
+@pytest.mark.parametrize(
+    ("named", "directories", "listed", "resume"),
+    [
+        pytest.param("/inv/pair", ["/inv/artifacts", "/inv/pair"], ["/inv/pair", "/inv/artifacts"], "", id="named, the first of the edge's"),
+        pytest.param("/srv/old", ["/inv/artifacts", "/srv/old"], ["/inv/pair", "/inv/artifacts"], "/srv/old", id="named, one the edge's leave out"),
+        pytest.param(None, ["/inv/artifacts", "/inv/pair"], ["/inv/pair", "/inv/artifacts"], "", id="unnamed, one under the first"),
+        pytest.param(None, ["/inv/artifacts", "/inv/old"], ["/inv/pair", "/inv/artifacts"], "/inv/old", id="unnamed, one outside the edge's"),
+        pytest.param(None, ["/inv/artifacts", "/inv/rebuild"], ["/inv/pair", "/inv/rebuild", "/inv/artifacts"], "/inv/rebuild", id="unnamed, the earliest"),
+    ],
+)
+def test_w1_for_one_run_s_locks_under_several_directories_names_where_that_run_keeps_its_records(named, directories, listed, resume):
+    """A restore locks its edge under each of its directories and keeps its records under the one its take names in the
+    lock (#560), whichever the scan lists first. A lock that names none, as 0.1.0's, is read by where its copies are:
+    under the first of the edge's directories, then outside them, as under an earlier setting, then the earliest."""
+    lock = scanned_lock("out", **({"artifact_dir": named} if named else {}))
+
+    result = fleet(
+        fleet_host("a"),
+        fleet_host("out", "7.11.0", relationships=replicates("a"), restore_locks=[f"{d}/out/restore/lock" for d in listed]),
+        limit=["a"],
+        restore_files={"records": [], "locks": copies_of(lock, *directories)},
+    )
+
+    (w1,) = warned(result, "W1")
+    assert w1 == lock_w1("a", "out").replace(RESTORE_DIR.format("out"), f"{directories[0]}/out/restore").replace(
+        ", which finishes", f" -e replication_pair_artifact_dir={resume}, which finishes" if resume else ", which finishes"
+    )
+
+
+def test_the_refusal_of_a_lock_elsewhere_names_the_directory_the_run_s_take_named():
+    copies = copies_of(scanned_lock("a", artifact_dir="/inv/pair"), "/inv/artifacts", "/inv/pair")
+
+    result = fleet(fleet_host("a", restore_locks=["/inv/new/a/restore/lock"]), restore_files={"records": [], "locks": copies})
+
+    (refused_here,) = result["lock_elsewhere"]["a"]
+    assert refused_here.startswith("/inv/artifacts/a/restore/lock shows a restore of a under way since ")
+    assert "resume it with replication_pair_artifact_dir set to /inv/pair, from ctl01" in refused_here
+
+
+def test_a_run_holding_any_lock_the_run_takes_is_left_to_the_take():
+    """The take refuses that run at the lock they share (F22), so the plan gives no refusal of its own for its other copies."""
+    copies = copies_of(scanned_lock("a"), "/inv/artifacts", "/inv/old")
+
+    result = fleet(fleet_host("a", restore_locks=["/inv/pair/a/restore/lock", "/inv/old/a/restore/lock"]), restore_files={"records": [], "locks": copies})
+
+    assert result["lock_elsewhere"] == {}
+    assert warned(result, "W1") == []
+
+
+def test_a_lock_or_record_the_scan_lists_under_two_spellings_is_warned_once():
+    """W1 for a lock of a host the run does not lock, and for a record, is given once per file."""
+    lock, record = scanned_lock("out"), scanned_record("a", "dr")
+    files = {
+        "records": [record, {**record, "path": record["path"].replace("/inv/", "/inv/./")}],
+        "locks": [lock, {**lock, "path": "/inv//artifacts/out/restore/lock"}],
+    }
+
+    result = fleet(fleet_host("a"), fleet_host("out", "7.11.0", relationships=replicates("a")), limit=["a"], restore_files=files)
+
+    assert warned(result, "W1") == [record_w1("a", "a"), lock_w1("a", "out")]
 
 
 # The commit schedule (FR-015)
@@ -1089,7 +1291,9 @@ def test_a_component_none_of_whose_members_committed_has_no_window():
 
 # The hop's lease (FR-031)
 
-TIMEOUTS = {"wait": 100, "reboot": 1000, "unblock": 10, "peer": 7, "request": 50}
+TIMEOUTS = {"wait": 100, "reboot": 1000, "unblock": 10, "peer": 7, "request": 50, "poll_delay": 10}
+# Step 1's two waits at TIMEOUTS, each at its clock: every poll its timeout allows, given its delay and 10 seconds more.
+STEP_1 = 1000 // 10 * (10 + 10) + 10 // 10 * (10 + 10)
 
 
 def test_hop_lease_over_its_parts_with_forks_below_the_hops_size():
@@ -1097,7 +1301,7 @@ def test_hop_lease_over_its_parts_with_forks_below_the_hops_size():
     prepare = 50 + 100 + 50 + 100 + 1000
 
     expected = (
-        (1000 + 10) * 3  # step 1, in 3 batches of forks 2
+        STEP_1 * 3  # step 1, in 3 batches of forks 2
         + 2 * prepare * 3  # steps 2 and 3's prepares
         + 100 * 3  # step 3's readiness
         + (100 + 100) * 1  # zdr01's standalone step: readiness and commit
@@ -1113,7 +1317,36 @@ def test_hop_lease_counts_the_prepares_batches_from_the_throttle():
     hop = hop_of(fleet_host("a"), fleet_host("b"), fleet_host("c"), fleet_host("d"))
     prepare = 50 + 100 + 50 + 100 + 1000
 
-    assert upgrade_fleet.hop_lease(hop, TIMEOUTS, forks=10, throttle=2) == (1000 + 10) + 2 * prepare * 2 + 100 + (100 + 100) + 2 * 7 + 1000
+    assert upgrade_fleet.hop_lease(hop, TIMEOUTS, forks=10, throttle=2) == STEP_1 + 2 * prepare * 2 + 100 + (100 + 100) + 2 * 7 + 1000
+
+
+@pytest.mark.parametrize(
+    ("delay", "step_1"),
+    [
+        (30, 34 * (30 + 10) + 1 * (30 + 10)),  # 1000 / 30 rounds up to 34 polls, and 10 / 30 to 1
+        (7, 143 * (7 + 10) + 2 * (7 + 10)),
+        (0, 1000 * (0 + 10) + 10 * (0 + 10)),  # a delay of 0: the role counts one retry for each second of the timeout
+        # A delay below 0, which Ansible sleeps as 1 second, counts as 0, so no clock is 0 or below.
+        (-10, 1000 * (0 + 10) + 10 * (0 + 10)),
+        (-20, 1000 * (0 + 10) + 10 * (0 + 10)),
+    ],
+)
+def test_hop_lease_counts_step_1_s_waits_at_the_clock_the_role_gives_them(delay, step_1):
+    """Each of step 1's waits ends by its retries or by its clock, its retries times its delay and 10 seconds more. Polls
+    whose connections hang run it to the clock, so the lease counts that (#655)."""
+    hop = hop_of(fleet_host("a"))
+    prepare = 50 + 100 + 50 + 100 + 1000
+
+    lease = upgrade_fleet.hop_lease(hop, {**TIMEOUTS, "poll_delay": delay})
+
+    assert lease == step_1 + 2 * prepare + 100 + (100 + 100) + 2 * 7 + 1000
+
+
+def test_the_lease_s_poll_allowance_is_the_cluster_upgrade_role_s():
+    """The lease counts step 1's waits at the role's clock, so it gives each poll the allowance the role's vars give it."""
+    role_vars = yaml.safe_load((ROOT / "roles" / "cluster_upgrade" / "vars" / "main.yml").read_text(encoding="utf-8"))
+
+    assert role_vars["cluster_upgrade_poll_allowance"] == upgrade_fleet.POLL_ALLOWANCE
 
 
 def test_one_peer_wait_per_peer_step_however_many_hubs_and_sources():

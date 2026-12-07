@@ -42,16 +42,18 @@ attributes:
     support: full
 notes:
   - "API: GET and PUT /v2/cluster/settings/ssl/ciphers, with If-Match."
-  - The cluster refuses a TLS 1.3 name it does not know, and a TLS 1.2 name, such as V(ALL), that would let in RC4 or
-    anonymous suites; the module fails with the cluster's message.
+  - The cluster refuses a TLS 1.3 name it does not know and, from Qumulo Core 7.10.3 on, a TLS 1.2 name, such as
+    V(ALL), that would let in RC4 or anonymous suites; the module fails with the cluster's message. Qumulo Core
+    7.10.0.3 stores V(ALL), so there the task succeeds. The module itself refuses no such name on any release.
   - The cluster stores a TLS 1.2 name it does not know, so a misspelt name is kept as written and never used.
   - The cluster takes an empty list as the one suite it adds, so the module refuses an empty list itself (QUIRK-061).
   - The certificate the cluster serves is set by M(qumulo.cluster.ssl_certificate).
 """
 
 EXAMPLES = r"""
-# These tasks carry no connection options. Set them once for the play with module_defaults for
-# group/qumulo.cluster.qumulo, or in the QUMULO_* environment variables.
+# These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
+# module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
+# the variables, from the QUMULO_* environment variables.
 - name: Accept AES-GCM suites, AES-256 first
   qumulo.cluster.ssl_ciphers:
     tls_1_2:
@@ -113,13 +115,15 @@ maybe_applied:
   type: bool
   sample: true
 expected:
-  description: The values the task wrote, for the options that did not converge.
-  returned: when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  description: The values the read-back had to show, for the options that did not converge.
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {tls_1_3: [TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256]}
 observed:
   description: What the cluster read back for the keys of RV(expected).
-  returned: when the read-back after a write differs from what was written; after a lost connection the task returns RV(maybe_applied) instead
+  returned: on a failure when the read-back after a write did not converge, also when the write's answer was lost, beside
+    RV(maybe_applied)
   type: dict
   sample: {tls_1_3: [TLS_AES_128_GCM_SHA256]}
 """

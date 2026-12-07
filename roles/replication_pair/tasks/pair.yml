@@ -28,24 +28,31 @@
 # A refusal is a result for the plan to join, keeping its msg and unmet, so the target check still runs.
 - name: Check the source side without writing
   qumulo.cluster.replication_relationship:
+    cluster: "{{ replication_pair_source_host }}"
     source_path: "{{ replication_pair_relationship.source_path }}"
     target_cluster_uuid: "{{ replication_pair_target_uuid }}"
     target_path: "{{ replication_pair_relationship.target_path }}"
     target_address: "{{ replication_pair_target_address }}"
-    target_port: "{{ replication_pair_target_port }}"
-    replication_enabled: "{{ replication_pair_relationship.replication_enabled | default(omit) }}"
-    map_local_ids_to_nfs_ids: "{{ replication_pair_relationship.map_local_ids_to_nfs_ids | default(omit) }}"
-    source_root_read_only: "{{ replication_pair_relationship.source_root_read_only | default(omit) }}"
-    blackout_windows: "{{ replication_pair_relationship.blackout_windows | default(omit) }}"
-    blackout_window_timezone: "{{ replication_pair_relationship.blackout_window_timezone | default(omit) }}"
-    recreate: "{{ replication_pair_relationship.recreate | default(false) }}"
+    target_port: "{{ hostvars[replication_pair_target_host].qumulo_replication_port | default(omit, true) }}"
+    replication_enabled: >-
+      {{ omit if replication_pair_relationship.replication_enabled | default(none) is none
+         else replication_pair_relationship.replication_enabled }}
+    map_local_ids_to_nfs_ids: >-
+      {{ omit if replication_pair_relationship.map_local_ids_to_nfs_ids | default(none) is none
+         else replication_pair_relationship.map_local_ids_to_nfs_ids }}
+    source_root_read_only: >-
+      {{ omit if replication_pair_relationship.source_root_read_only | default(none) is none
+         else replication_pair_relationship.source_root_read_only }}
+    blackout_windows: "{{ omit if replication_pair_relationship.blackout_windows | default(none) is none else replication_pair_relationship.blackout_windows }}"
+    blackout_window_timezone: >-
+      {{ omit if replication_pair_relationship.blackout_window_timezone | default(none) is none
+         else replication_pair_relationship.blackout_window_timezone }}
+    recreate: "{{ replication_pair_relationship.recreate | default(false, true) }}"
     recreate_changed_peer: true
-    previous_target_cluster_uuids: "{{ replication_pair_previous_target_uuids }}"
+    previous_target_cluster_uuids: "{{ replication_pair_previous_targets }}"
     inventory_cluster_uuids: "{{ replication_pair_inventory_cluster_uuids }}"
     release: "{{ replication_pair_release }}"
     source_path_pending: "{{ replication_pair_source_path_pending }}"
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_source }}"
   check_mode: true
   changed_when: false
   register: replication_pair_source_check
@@ -57,24 +64,23 @@
 # refused source check returns neither, and the target check must still run.
 - name: Check the target side without writing
   qumulo.cluster.replication_target:
+    cluster: "{{ replication_pair_target_host }}"
     source_cluster_uuid: "{{ replication_pair_source_uuid }}"
     source_path: "{{ replication_pair_relationship.source_path }}"
     target_path: "{{ replication_pair_relationship.target_path }}"
     relationship_id: "{{ replication_pair_source_check.relationship.id | default(omit, true) }}"
     source_creates: "{{ replication_pair_source_check.relationship.id | default(none) is none }}"
-    allow_non_empty_directory: "{{ replication_pair_relationship.allow_non_empty_target | default(false) }}"
+    allow_non_empty_directory: "{{ replication_pair_relationship.allow_non_empty_target | default(false, true) }}"
     directory_pending: true
     source_empty: "{{ replication_pair_source_check.source_empty if replication_pair_source_check.source_empty | default(none) is not none else omit }}"
     source_files: "{{ replication_pair_source_check.source_files if replication_pair_source_check.source_files | default(none) is not none else omit }}"
     source_bytes: "{{ replication_pair_source_check.source_bytes if replication_pair_source_check.source_bytes | default(none) is not none else omit }}"
-    strict_capacity: "{{ replication_pair_strict_capacity }}"
+    strict_capacity: "{{ replication_pair_strict }}"
     release: "{{ replication_pair_forms.target_release }}"
     previous_source_cluster_uuids: "{{ replication_pair_previous_source_uuids }}"
     replication_address: "{{ replication_pair_target_address }}"
     planned_tenant_writes: "{{ replication_pair_target_tenant_writes }}"
     wait: false
-  module_defaults:
-    group/qumulo.cluster.qumulo: "{{ replication_pair_target }}"
   check_mode: true
   changed_when: false
   register: replication_pair_target_check
@@ -82,21 +88,26 @@
 
 - name: Join both checks
   qumulo.cluster.replication_pair_plan:
-    source: "{{ replication_pair_source_check }}"
-    target: "{{ replication_pair_target_check }}"
+    # The fields of each check that the plan reads. The rest of a registered result is the core's own, such as
+    # changed_when_result, which ansible-core 2.16 does not write.
+    source: "{{ replication_pair_source_check | dict2items | selectattr('key', 'in', replication_pair_check_fields) | items2dict }}"
+    target: "{{ replication_pair_target_check | dict2items | selectattr('key', 'in', replication_pair_check_fields) | items2dict }}"
     release: "{{ replication_pair_release }}"
     target_host: "{{ replication_pair_target_host }}"
     target_path: "{{ replication_pair_relationship.target_path }}"
     previous_source_cluster_uuids: "{{ replication_pair_previous_source_uuids }}"
-    allow_non_empty_target: "{{ replication_pair_relationship.allow_non_empty_target | default(false) }}"
+    allow_non_empty_target: "{{ replication_pair_relationship.allow_non_empty_target | default(false, true) }}"
     target_directories: "{{ replication_pair_target_directories }}"
     source_host: "{{ replication_pair_source_host if replication_pair_source_known else omit }}"
     source_path: "{{ replication_pair_relationship.source_path }}"
     source_cluster_uuid: "{{ replication_pair_source_uuid }}"
     source_license_rule: "{{ replication_pair_license_rule if replication_pair_source_known else omit }}"
     source_replication_address: >-
-      {{ hostvars[replication_pair_source_host].qumulo_replication_address | default(omit) if replication_pair_source_known else omit }}
+      {{ hostvars[replication_pair_source_host].qumulo_replication_address
+         if replication_pair_source_known and hostvars[replication_pair_source_host].qumulo_replication_address | default(none) is not none
+         else omit }}
   vars:
+    replication_pair_check_fields: [unmet, failed, msg, creates, replaces, holders, qumulo_connection_refused, source_empty]
     # The held message names the restore by the source host's inventory, by the license rule (specs/011-replication,
     # plan, Restore, step 1's preconditions): a qumulo_edges host expects a license unless it declares license: none.
     replication_pair_source_known: "{{ replication_pair_source_host | length > 0 and replication_pair_source_host in hostvars }}"
@@ -124,11 +135,13 @@
     msg: "{{ replication_pair_plan.message }}"
   when: replication_pair_plan.status == 'refused' or (replication_pair_plan.status == 'held' and replication_pair_on_held == 'fail')
 
+# For a target in qumulo_edges that declares qumulo_capacity.
 - name: Check that the target edge's license and clamp apply before a create or an authorize
   ansible.builtin.include_tasks: gate.yml
   when:
     - replication_pair_plan.status == 'go'
-    - replication_pair_target_capacity is not none
+    - replication_pair_target_host in groups['qumulo_edges'] | default([])
+    - hostvars[replication_pair_target_host].qumulo_capacity | default(none) is not none
     - replication_pair_plan.pairing
 
 - name: Pair the relationship
@@ -140,12 +153,11 @@
   block:
     - name: Create the target directory's declared ancestors, as the target host declares them
       qumulo.cluster.directory:
+        cluster: "{{ replication_pair_target_host }}"
         path: "{{ item.path }}"
-        mode: "{{ item.mode | default(omit) }}"
-        owner: "{{ item.owner | default(omit) }}"
-        group: "{{ item.group | default(omit) }}"
-      module_defaults:
-        group/qumulo.cluster.qumulo: "{{ replication_pair_target }}"
+        mode: "{{ omit if item.mode | default(none) is none else item.mode }}"
+        owner: "{{ omit if item.owner | default(none) is none else item.owner }}"
+        group: "{{ omit if item.group | default(none) is none else item.group }}"
       loop: "{{ replication_pair_forms.ancestors }}"
       loop_control:
         label: "{{ item.path }}"
@@ -154,46 +166,55 @@
     # never through the server's allow-fs-path-create.
     - name: Create the target directory, path only
       qumulo.cluster.directory:
+        cluster: "{{ replication_pair_target_host }}"
         path: "{{ replication_pair_relationship.target_path }}"
-      module_defaults:
-        group/qumulo.cluster.qumulo: "{{ replication_pair_target }}"
 
     - name: Create the relationship on the source, or change its settings
       qumulo.cluster.replication_relationship:
+        cluster: "{{ replication_pair_source_host }}"
         source_path: "{{ replication_pair_relationship.source_path }}"
         target_cluster_uuid: "{{ replication_pair_target_uuid }}"
         target_path: "{{ replication_pair_relationship.target_path }}"
         target_address: "{{ replication_pair_target_address }}"
-        target_port: "{{ replication_pair_target_port }}"
-        replication_enabled: "{{ replication_pair_relationship.replication_enabled | default(omit) }}"
-        map_local_ids_to_nfs_ids: "{{ replication_pair_relationship.map_local_ids_to_nfs_ids | default(omit) }}"
-        source_root_read_only: "{{ replication_pair_relationship.source_root_read_only | default(omit) }}"
-        blackout_windows: "{{ replication_pair_relationship.blackout_windows | default(omit) }}"
-        blackout_window_timezone: "{{ replication_pair_relationship.blackout_window_timezone | default(omit) }}"
-        recreate: "{{ replication_pair_relationship.recreate | default(false) }}"
+        target_port: "{{ hostvars[replication_pair_target_host].qumulo_replication_port | default(omit, true) }}"
+        replication_enabled: >-
+          {{ omit if replication_pair_relationship.replication_enabled | default(none) is none
+             else replication_pair_relationship.replication_enabled }}
+        map_local_ids_to_nfs_ids: >-
+          {{ omit if replication_pair_relationship.map_local_ids_to_nfs_ids | default(none) is none
+             else replication_pair_relationship.map_local_ids_to_nfs_ids }}
+        source_root_read_only: >-
+          {{ omit if replication_pair_relationship.source_root_read_only | default(none) is none
+             else replication_pair_relationship.source_root_read_only }}
+        blackout_windows: >-
+          {{ omit if replication_pair_relationship.blackout_windows | default(none) is none
+             else replication_pair_relationship.blackout_windows }}
+        blackout_window_timezone: >-
+          {{ omit if replication_pair_relationship.blackout_window_timezone | default(none) is none
+             else replication_pair_relationship.blackout_window_timezone }}
+        recreate: "{{ replication_pair_relationship.recreate | default(false, true) }}"
         recreate_changed_peer: true
-        previous_target_cluster_uuids: "{{ replication_pair_previous_target_uuids }}"
+        previous_target_cluster_uuids: "{{ replication_pair_previous_targets }}"
         inventory_cluster_uuids: "{{ replication_pair_inventory_cluster_uuids }}"
         release: "{{ replication_pair_release }}"
         source_path_pending: "{{ replication_pair_source_path_pending }}"
         # The source's own hand-off from its check, null after a create or when a delete is due.
         relationship_id: "{{ replication_pair_source_check.read_by_id | default(omit, true) }}"
-      module_defaults:
-        group/qumulo.cluster.qumulo: "{{ replication_pair_source }}"
       register: replication_pair_source_result
 
     # In check mode a create has no id yet, so the target predicts as its check did.
     - name: Authorize it on the target, and wait until it is ESTABLISHED
       qumulo.cluster.replication_target:
+        cluster: "{{ replication_pair_target_host }}"
         source_cluster_uuid: "{{ replication_pair_source_uuid }}"
         source_path: "{{ replication_pair_relationship.source_path }}"
         target_path: "{{ replication_pair_relationship.target_path }}"
-        allow_non_empty_directory: "{{ replication_pair_relationship.allow_non_empty_target | default(false) }}"
+        allow_non_empty_directory: "{{ replication_pair_relationship.allow_non_empty_target | default(false, true) }}"
         directory_pending: true
         source_empty: "{{ replication_pair_source_check.source_empty if replication_pair_source_check.source_empty | default(none) is not none else omit }}"
         source_files: "{{ replication_pair_source_check.source_files if replication_pair_source_check.source_files | default(none) is not none else omit }}"
         source_bytes: "{{ replication_pair_source_check.source_bytes if replication_pair_source_check.source_bytes | default(none) is not none else omit }}"
-        strict_capacity: "{{ replication_pair_strict_capacity }}"
+        strict_capacity: "{{ replication_pair_strict }}"
         release: "{{ replication_pair_forms.target_release }}"
         previous_source_cluster_uuids: "{{ replication_pair_previous_source_uuids }}"
         replication_address: "{{ replication_pair_target_address }}"
@@ -202,23 +223,55 @@
         source_creates: "{{ replication_pair_source_result.relationship.id | default(none) is none }}"
         wait: "{{ replication_pair_source_result.relationship.state | default('') not in replication_pair_failover }}"
         wait_timeout: "{{ replication_pair_wait_timeout }}"
-      module_defaults:
-        group/qumulo.cluster.qumulo: "{{ replication_pair_target }}"
       register: replication_pair_target_result
 
-    # The source learns of the authorize on its next poll of the target.
+    # The batch of forks the host's wait runs in, 1 for the first: a linear play hands its hosts the forks in
+    # ansible_play_batch's order, and a host past the first batch gets one only when a wait ahead of it ends. It is
+    # taken here, before any host waits, since a host that fails the wait leaves ansible_play_batch before the hosts
+    # queued behind it read it, and nothing around the wait keeps it there as a rescue would. The play's other hosts
+    # may not wait at all, which only gives this host more time; a host missing from the list, as one in an always:
+    # after it failed, counts after all of them.
+    - name: Note when the wait for the source's record starts, and its batch of forks
+      ansible.builtin.set_fact:
+        replication_pair_source_wait_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+        # same on ansible-core 2.16: its readers take it with | int
+        replication_pair_source_batch: >-
+          {{ (ansible_play_batch + [inventory_hostname]).index(inventory_hostname) // ansible_forks | int + 1 }}
+      when: not (ansible_check_mode or replication_pair_check_pass | bool)
+
+    # The source learns of the authorize on its next poll of the target. A read that gets no answer, a cluster that is
+    # not ready and a server error are waited through, as while a node restarts; any other failed read ends the wait.
+    # Each read is sent once, with retry_timeout 0, since the wait owns the timing. The wait also ends by the clock,
+    # once every poll its retries allow has had its delay and replication_pair_poll_allowance more, for each batch of
+    # forks up to the host's, since the start fact: a poll whose connection hangs cannot stretch the wait past that, and
+    # no wait whose polls take under 10 seconds on average, as an answering cluster's do, ends sooner than its retries
+    # would. A wait of 0 seconds has no retries: it reads the source's record once and records it as read.
     - name: Wait until the source's record is ESTABLISHED too
       qumulo.cluster.replication_info:
+        cluster: "{{ replication_pair_source_host }}"
         gather_subset: [source]
-      module_defaults:
-        group/qumulo.cluster.qumulo: "{{ replication_pair_source }}"
+        retry_timeout: 0
       register: replication_pair_source_side
+      # The wait only reads, and its clock counts batches of forks, so it runs as wide as forks under any throttle a
+      # caller's play puts around the role: an explicit 0 outranks an inherited one.
+      throttle: 0
       until: >-
-        replication_pair_source_side.replication.source_relationships | default([])
-        | selectattr('id', 'equalto', replication_pair_target_result.relationship.id)
-        | rejectattr('state', 'equalto', 'AWAITING_AUTHORIZATION') | list | length > 0
-      retries: "{{ (replication_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
+        replication_pair_source_settled | bool
+        or (replication_pair_source_side.replication is not defined and replication_pair_source_side is not qumulo.cluster.polled_past)
+        or replication_pair_source_wait_started | qumulo.cluster.seconds_since
+           >= replication_pair_source_retries | int * (5 + replication_pair_poll_allowance | int) * replication_pair_source_batch | int
+      retries: "{{ replication_pair_source_retries }}"
       delay: 5
+      failed_when: >-
+        replication_pair_source_side.failed | default(false)
+        or (replication_pair_source_retries | int > 0 and not replication_pair_source_settled | bool)
+      vars:
+        # same on ansible-core 2.16: retries converts it with int(), and its other readers take it with | int
+        replication_pair_source_retries: "{{ (replication_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
+        replication_pair_source_settled: >-
+          {{ replication_pair_source_side.replication.source_relationships | default([])
+             | selectattr('id', 'equalto', replication_pair_target_result.relationship.id)
+             | rejectattr('state', 'equalto', 'AWAITING_AUTHORIZATION') | list | length > 0 }}
       when:
         - not (ansible_check_mode or replication_pair_check_pass | bool)
         - replication_pair_target_result.relationship.state | default('') == 'ESTABLISHED'
@@ -265,18 +318,27 @@
     - replication_pair_previous_source_uuids | length > 0
     - replication_pair_source_host | length > 0
   vars:
+    # The stamp goes beside the source's rebuild report, in the edge_rebuild role's directory, which that role refuses
+    # empty, so an empty one reads as unset.
     replication_pair_stamp_artifact_dir: >-
       {{ hostvars[replication_pair_source_host].edge_rebuild_artifact_dir
-         | default(ansible_inventory_sources | qumulo.cluster.artifact_dir(hostvars[replication_pair_source_host].inventory_file | default(''))) }}
+         if hostvars[replication_pair_source_host].edge_rebuild_artifact_dir | default(none, true) is not none
+         else ansible_inventory_sources | qumulo.cluster.artifact_dir(hostvars[replication_pair_source_host].inventory_file | default('')) }}
     replication_pair_stamp_claims: "{{ replication_pair_report_claims[replication_pair_source_host] }}"
     replication_pair_stamp_dir: "{{ replication_pair_stamp_artifact_dir }}/{{ replication_pair_source_host }}/restore"
     replication_pair_stamp_file: "{{ replication_pair_stamp_dir }}/done-{{ replication_pair_key | qumulo.cluster.restore_key_hash }}.yml"
   block:
+    # The claim is read as the source's restore reads it, under the source's replication_pair_artifact_dir as well, so
+    # a stamp the restore wrote there retires it too. Where an empty edge_rebuild_artifact_dir gives the restore no
+    # directory, no restore ran, so the stamp's directory stands in.
     - name: Read the source's report claim, once per source host in a run
       ansible.builtin.include_tasks: restore_claims.yml
       vars:
         replication_pair_claims_host: "{{ replication_pair_source_host }}"
-        replication_pair_claims_dir: "{{ replication_pair_stamp_artifact_dir }}"
+        replication_pair_claims_dir: >-
+          {{ hostvars[replication_pair_source_host].replication_pair_artifact_dir
+             if hostvars[replication_pair_source_host].replication_pair_artifact_dir | default(none) is not none
+             else replication_pair_stamp_artifact_dir }}
       when: replication_pair_source_host not in replication_pair_report_claims | default({}, true)
 
     - name: Write the restore stamp while the report claims the relationship
@@ -327,7 +389,7 @@
              else "Could not read the rebuild report's claim for" }}
         replication_pair_stamp_warning_text: >-
           {{ replication_pair_stamp_failed }} the restore stamp {{ replication_pair_stamp_file }}:
-          {{ ansible_failed_result.msg | default('failed') | regex_replace('\\.$', '') }}.
+          {{ ansible_failed_result.msg | default('failed') | regex_replace('[.]$', '') }}.
           Until it is written, a second pass that finds a failover by hand or a target that does not answer fails on
           {{ replication_pair_source_host }}:{{ replication_pair_key.source_path }} to
           {{ replication_pair_target_host }}:{{ replication_pair_key.target_path }}. Make {{ replication_pair_stamp_artifact_dir }}

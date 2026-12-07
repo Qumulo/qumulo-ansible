@@ -6,19 +6,91 @@ argument_specs:
     short_description: Pair a spoke cluster with a hub cluster through a portal, or drain and decommission the pairing
     version_added: 0.1.0
     description:
-      - Reaches both clusters from one host, with one set of connection options for each, so it runs once per pairing.
-        Each set is what C(module_defaults) for C(group/qumulo.cluster.qumulo) takes, and must name its cluster's UUID
-        in C(expected_cluster_uuid). The pairing is identified by the two UUIDs.
+      - Reaches both clusters from one host by their inventory hosts, so it runs once per pairing. Each module task
+        names its side in the module's C(cluster) option, so the module connects with that host's C(qumulo_*)
+        connection variables, and the host's C(qumulo_cluster_uuid) is its cluster's UUID. The pairing is identified by
+        the two UUIDs. A play that runs the role gives no C(module_defaults) for C(group/qumulo.cluster.qumulo) that set
+        a connection option other than C(request_timeout) and C(retry_timeout); the role's first module task refuses
+        them.
+      - Before its first task, Ansible refuses a key that the options of O(portal_pair_hub_hosts),
+        O(portal_pair_spoke_hosts) or O(portal_pair_roots) do not list, with C(Validation of arguments failed:) and the
+        dotted path to the key. Before any module call, the role itself refuses a side that is not the name of an
+        inventory host, a host with no C(qumulo_cluster_uuid), two sides with the same UUID, and a side whose host has
+        no C(qumulo_api_host).
       - With O(portal_pair_state=present), checks that both clusters run the same Qumulo Core version, proposes the
         portal and its roots on the spoke with M(qumulo.cluster.portal_spoke), accepts it and authorizes the roots on
-        the hub with M(qumulo.cluster.portal_hub), and waits until both sides are ACCEPTED and ACTIVE with every root
-        authorized. Roots proposed outside O(portal_pair_roots) are left as they are, and not waited for. A second run
-        changes nothing.
+        the hub with M(qumulo.cluster.portal_hub), and waits until both sides are ACCEPTED with the declared type and
+        ACTIVE (INACTIVE for a suspended portal) with every root authorized. Roots proposed outside
+        O(portal_pair_roots) are left as they are, and not waited for. A second run changes nothing.
       - With O(portal_pair_state=absent), drains the spoke first by setting the portal's type to read-only on the hub
         and waiting until both sides show it, then deletes the spoke portal and waits until the hub portal is gone too.
         A portal whose spoke is DISCONNECTED cannot be drained, and its deletion needs O(portal_pair_allow_data_loss);
         without it, the role fails before any change when the hub sees the spoke DISCONNECTED. A PENDING portal holds
-        no spoke writes and is deleted without a drain.
+        no spoke writes and is deleted without a drain. The collection drains a portal only on a hub that
+        runs Qumulo Core 7.10.3 or later, and Qumulo Core 7.10.0.3 refuses making a portal read-only. The role reads the
+        hub's release before its first refusal and, below 7.10.3, fails before any change when it would drain an
+        accepted read-write portal the hub reaches. Upgrading the hub and the spoke to 7.10.3 or later lets it drain;
+        O(portal_pair_allow_data_loss) instead deletes the portal without the drain. Qumulo Core 7.10.0.3 has no
+        DISCONNECTED status and reads a spoke it cannot reach DEGRADED, as it reads a reachable spoke in trouble, so
+        below 7.10.3 the role takes an accepted portal the hub reads DEGRADED as it takes a DISCONNECTED one on any
+        release, so it fails before any change without O(portal_pair_allow_data_loss), saying that the collection takes
+        DEGRADED as a spoke the hub cannot reach, and with it deletes the portal without the drain, a read-only one
+        included, forcing the spoke portal's own delete too when it reads DEGRADED. The hub record of a spoke that is
+        gone M(qumulo.cluster.portal_hub) removes. From 7.10.3 on, a DEGRADED
+        portal is a spoke the hub reaches and is drained as before. The release does not matter for a PENDING or
+        DELETING portal, or for a DISCONNECTED one, or a DEGRADED one below 7.10.3, which each go as described above, or
+        for one already read-only that the hub reaches, which the role waits for without a type change and then deletes.
+      - O(portal_pair_type) is applied like any other declared value, on every run, and takes all four types. A portal
+        paused or suspended by hand while the inventory declares V(read_write) is set back to V(read_write) by the next
+        run, which C(--check) and C(--diff) show first. V(paused) and V(suspended) need Qumulo Core 7.11.0 or later on
+        the hub. With no accepted portal and a declared V(paused) or V(suspended), the spoke proposes the portal
+        V(read_write), as a spoke cannot propose either, and the hub step accepts it and sets the declared type in the
+        same run. Below 7.11.0 on the hub, a declared V(paused) or V(suspended) fails before any change, before the
+        spoke proposes anything. The hub step also refuses to pause or suspend an accepted portal that the hub reads
+        DISCONNECTED, after waiting for the status to clear for 60 seconds at most, because with the link down the hub's
+        record would stay PAUSING or SUSPENDING and DISCONNECTED and drain nothing until the spoke is back. That refusal
+        says to restore the link and run again once both sides read the portal ACTIVE. A O(portal_pair_wait_timeout) of
+        60 seconds or less always ends the wait with a timeout in place of the refusal, as the
+        O(qumulo.cluster.portal_hub#module:type) option says. The hub step also refuses a portal that already reads
+        PAUSING or SUSPENDING and DISCONNECTED, after the same wait, rather than wait O(portal_pair_wait_timeout) for
+        it; that refusal says to restore the link and run again once the change has completed. Both say, when the spoke
+        is gone for good, to delete the portal instead. C(docs/explanation/edges-and-portals.md) says which type suits
+        which maintenance.
+      - A decommission deletes a paused or suspended portal without a drain of its own and without
+        O(portal_pair_allow_data_loss), since the pause or the suspension drained the spoke before it settled. A portal
+        that is still PAUSING or SUSPENDING has not finished its drain, so the role first waits for it with
+        M(qumulo.cluster.portal_hub), naming no type, up to O(portal_pair_wait_timeout), until it is settled, and then
+        acts on what the portal settled as, unless the hub reads it DISCONNECTED, and not ACTIVE since, for 60 seconds,
+        which refuses the decommission as below. Paused or suspended, it is deleted without a drain; anything else, as
+        when someone changes the type back, is drained as any read-write portal first. With
+        O(portal_pair_allow_data_loss), a PAUSING or SUSPENDING portal that the hub reads DISCONNECTED is deleted
+        without the wait and without a drain, losing the spoke writes the hub has not received; without it, outside
+        check mode, the decommission of such a portal fails after 60 seconds with the refusal of a portal already
+        PAUSING or SUSPENDING and DISCONNECTED, or with a timeout in place of it if O(portal_pair_wait_timeout) runs out
+        first, since the wait goes through M(qumulo.cluster.portal_hub). A portal that was PAUSING and settles as
+        paused, and then reads ACCEPTED and DISCONNECTED because the spoke was lost, ends the wait with the refusal of a
+        finished pause after the same 60 seconds, unless O(portal_pair_wait_timeout) runs out first, or the pause
+        finished before the module's first read, when the wait gets no grace and runs to O(portal_pair_wait_timeout).
+        The role does not fail on that, since the module returns RV(qumulo.cluster.portal_hub#module:drained), so the
+        role takes the portal as settled in the type RV(qumulo.cluster.portal_hub#module:drained_type) names, notes that
+        the spoke was drained, and goes on to the deletes without a drain, as for a portal it finds paused. Without
+        O(portal_pair_allow_data_loss) the spoke portal's delete comes first and refuses after its 60 seconds while the
+        spoke reads its record DISCONNECTED, saying that the pause drained the spoke, so a forced delete loses nothing,
+        or fails to connect when the spoke does not answer; either way nothing is deleted on either side. When the spoke
+        reads itself ACTIVE, as with a link that works one way, its delete goes through, and if the hub's record is
+        left, the hub's delete refuses it after its grace, as for a portal found paused at the start. With
+        O(portal_pair_allow_data_loss) both deletes are forced and lose nothing when the spoke answers; when it is gone,
+        remove only the hub's record with M(qumulo.cluster.portal_hub). Any other failure of the wait fails the role
+        before any delete. The decommission's refusal of a DISCONNECTED portal, above, does not apply to a paused or
+        suspended portal, settled or under way, since each side reads one DISCONNECTED for a few seconds as the pause or
+        the suspension starts and as it settles; instead the modules wait. A portal under way is refused with the
+        refusal of a pending change once the hub has read it DISCONNECTED, and not ACTIVE since, for 60 seconds, whether
+        it read so when the wait started or the link dropped during it. M(qumulo.cluster.portal_spoke) and
+        M(qumulo.cluster.portal_hub) then wait up to 60 seconds (O(portal_pair_wait_timeout) if that is shorter) while a
+        portal that reads paused or suspended also reads DISCONNECTED, and up to O(portal_pair_wait_timeout) for the
+        hub's record after the spoke portal's delete, which reads DELETING. They refuse it if it still does, saying that
+        a forced delete loses no spoke writes, which holds for a settled portal. Under C(--check) they wait for nothing
+        and refuse it at once.
       - Removing only the hub's record of a spoke that no longer exists, such as an edge rebuilt with a new UUID, is
         M(qumulo.cluster.portal_hub) with O(qumulo.cluster.portal_hub#module:state=absent); this role needs both
         clusters.
@@ -29,16 +101,20 @@ argument_specs:
     options:
       portal_pair_spoke:
         description:
-          - Connection options for the spoke cluster, such as C(api_host), C(api_password) and C(expected_cluster_uuid).
-        type: dict
+          - The name of the spoke cluster's inventory host. The role connects with that host's C(qumulo_*) variables, and the
+            host's C(qumulo_cluster_uuid) identifies the cluster.
+        type: raw
         required: true
       portal_pair_hub:
         description:
-          - Connection options for the hub cluster, as for O(portal_pair_spoke).
-        type: dict
+          - The name of the hub cluster's inventory host, as for O(portal_pair_spoke).
+        type: raw
         required: true
       portal_pair_state:
-        description: Whether the pairing exists.
+        description:
+          - Whether the pairing exists. C(cluster_baseline) passes V(present) whatever the inventory holds.
+            C(-e portal_pair_state) outranks that value, so a C(cluster_baseline) run given V(absent) with C(-e)
+            decommissions the portal at its portal step, step 16.
         type: str
         choices: [present, absent]
         default: present
@@ -49,16 +125,42 @@ argument_specs:
           - The role takes them as given and never derives them from the cluster's network status.
         type: list
         elements: dict
+        options:
+          address:
+            description: See O(qumulo.cluster.portal_spoke#module:hub_hosts[].address).
+            type: str
+          port:
+            description: See O(qumulo.cluster.portal_spoke#module:hub_hosts[].port).
+            type: int
       portal_pair_spoke_hosts:
         description:
           - The spoke's IP addresses, as the hub reaches them, in the form of O(portal_pair_hub_hosts). Needed with
             O(portal_pair_state=present).
         type: list
         elements: dict
+        options:
+          address:
+            description: See O(qumulo.cluster.portal_hub#module:spoke_hosts[].address).
+            type: str
+          port:
+            description: See O(qumulo.cluster.portal_hub#module:spoke_hosts[].port).
+            type: int
       portal_pair_type:
-        description: The portal's type, V(read_write) or V(read_only).
+        description:
+          - The portal's type, set on every run like any other declared value.
+          - V(read_write) and V(read_only) are what the spoke proposes. V(paused) and V(suspended) need Qumulo Core
+            7.11.0 or later on the hub, and the role refuses either before any change, before the spoke proposes anything,
+            when the hub runs a release below it. With no accepted portal and a declared V(paused) or V(suspended), the
+            spoke proposes the portal V(read_write), and the hub step accepts it and sets the declared type in the same
+            run.
+          - A V(paused) portal reads ACCEPTED and ACTIVE on both sides, with client access to the spoke root off, and
+            resumes at once when the type is set back. A V(suspended) one reads ACCEPTED and INACTIVE on both sides
+            until the type is changed back, and its spoke's refusals say it "takes no part in portal quorum". Both drain
+            the spoke first, as V(read_only) does.
+          - A portal on a different type, such as one paused by hand, is set to this one by the next run, which
+            C(--check) and C(--diff) show first.
         type: str
-        choices: [read_write, read_only]
+        choices: [read_write, read_only, paused, suspended]
         default: read_write
       portal_pair_roots:
         description:
@@ -67,13 +169,40 @@ argument_specs:
         type: list
         elements: dict
         default: []
+        options:
+          spoke_root:
+            description: See O(qumulo.cluster.portal_spoke#module:roots[].spoke_root).
+            type: str
+          hub_root:
+            description: See O(qumulo.cluster.portal_spoke#module:roots[].hub_root).
+            type: str
       portal_pair_allow_data_loss:
         description:
-          - Allow deleting a portal whose other side is DISCONNECTED, which forces the delete and loses spoke writes the
-            hub has not received.
+          - Allow deleting a portal whose other side is DISCONNECTED, or, when the hub runs Qumulo Core below 7.10.3,
+            DEGRADED, which that release reads a spoke it cannot reach, which forces the delete and loses spoke writes
+            the hub has not received. A paused or suspended portal loses none, since the pause or the suspension drained
+            the spoke into the hub, and a read-only portal on such a hub holds none, so the consent stands there for the
+            check that the spoke is gone.
+          - Also allows deleting an accepted read-write portal the hub reaches without a drain when the hub runs Qumulo
+            Core below 7.10.3, where the collection does not drain; the spoke writes the hub has not received are lost.
+            Upgrading the hub and the spoke to 7.10.3 or later drains the portal instead.
+          - Below Qumulo Core 7.10.3 it also forces the delete of a spoke portal that reads DEGRADED, as a spoke on
+            Qumulo Core 7.10.0.3 that cannot reach its hub reads its own portal, where a delete without force fails with
+            HTTP 503, and the delete of a hub record that reads DEGRADED after the spoke portal's delete. Without it the
+            role waits for such a record to go, and fails if it still reads DEGRADED after 60 seconds at most
+            (O(portal_pair_wait_timeout) if that is shorter) for a record that is not DELETING, or at
+            O(portal_pair_wait_timeout) for a DELETING one.
+          - "The role sets it in its own C(vars/main.yml), so a value in C(group_vars), C(host_vars), a play's C(vars) or
+            C(vars_files) is ignored, and the decommission refuses as if it were unset. Give it for the run that needs
+            it, as a role parameter, in the include's C(vars) or with C(-e portal_pair_allow_data_loss=true) on a direct
+            run of the role: a rebuild refuses it."
         type: bool
         default: false
       portal_pair_wait_timeout:
-        description: Seconds each wait may take, passed to the modules as their C(wait_timeout).
+        description:
+          - Seconds each wait is given, passed to the modules as their C(wait_timeout).
+          - The role's own waits for the spoke, in a pairing and in a decommission's drain, end by the clock once it has
+            passed since they started, and poll past and end on failed reads as C(docs/explanation/authentication.md)
+            says, under "What a wait polls past" and "How long a role's wait takes".
         type: int
         default: 600

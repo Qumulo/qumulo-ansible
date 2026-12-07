@@ -32,10 +32,10 @@ The reasons are in [State management](../explanation/state-management.md#capture
 | File | Written | Location | Mode | Holds |
 |---|---|---|---|---|
 | Capture | every run | `<qumulo_capture_dir>/<host>/host_vars.captured.yml` | directory `<host>` 0700, file 0600 | Every variable the cluster returns, the secrets to supply and what was left out. |
-| Host file | with `qumulo_adopt=true` | `host_vars/<host>.yml` beside the inventory source that defines the host | file 0644, a new `host_vars` directory 0755 | Every captured variable the host does not already have, with the same trailing comments. |
+| Host file | with `qumulo_adopt=true` | `host_vars/<host>.yml` beside the inventory source that defines the host | file 0644, a new `host_vars` directory 0755 | Every captured variable the inventory does not define, a null counting as undefined, with the same trailing comments. |
 
-- `qumulo_capture_dir` defaults to a `captures` directory beside the inventory source that defines the host: in the
-  source's parent when the source is a directory, in the file's directory when it is a file.
+- `qumulo_capture_dir`, unset or null, defaults to a `captures` directory beside the inventory source that defines the
+  host: in the source's parent when the source is a directory, in the file's directory when it is a file.
   When several sources define the host, the first in sorted order is used.
   A host that comes from no inventory file or directory needs `qumulo_capture_dir`.
 - The default capture directory is never inside a directory given to `-i` in that run, because Ansible reads every
@@ -46,6 +46,14 @@ The reasons are in [State management](../explanation/state-management.md#capture
   `host_vars` fails first (see [Adoption refusals](#adoption-refusals)).
 - The capture file holds `qumulo_cluster_uuid`.
   The host file does not when the inventory defines it, as `hosts.yml` does.
+- A variable the inventory sets to null does not count as one the inventory defines, so the host file holds the captured
+  value, which outranks the null. A group's `qumulo_quotas: ~`, meant as "leave quotas alone", therefore gets the
+  captured quotas in the host file, and the baseline manages them from then on.
+  The file's header ends by naming each such variable and saying that deleting one from the file leaves it unset, and
+  the run prints one line that names them and the file ([Shape of the files](#shape-of-the-files)). Nothing is added
+  or printed when no variable the file holds is null in the inventory. When adoption writes the ownership pair because
+  the inventory defines neither `qumulo_managed_by` nor `qumulo_terraform_owned_areas`, it names the one the inventory
+  sets to null, or both, the same way.
 - Capture uses the connection variables (`qumulo_api_host`, `qumulo_api_password` and the rest) to reach the cluster
   and never writes them, so no file holds one.
 - When the host defines `qumulo_cluster_uuid`, the capture fails on a cluster with another UUID (the identity guard).
@@ -54,7 +62,7 @@ The reasons are in [State management](../explanation/state-management.md#capture
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `qumulo_adopt` | `false` | When true, also write the host file. |
+| `qumulo_adopt` | `false` | When true, also write the host file. A flag of the run that adopts the host: the play holds it `false` and refuses a value the inventory gives, so give it with `-e` on a run limited to the host. |
 | `qumulo_capture_dir` | see above | The directory that holds one subdirectory per host. |
 
 Capture also reads `qumulo_managed_by` and `qumulo_terraform_owned_areas` to choose what to leave out; see
@@ -124,6 +132,8 @@ A shared entry of the file, in a flat list, loses only the tenants the inventory
 When it sets `tenants: all`, it is written as the list of the present tenants that remain, and its comment says so:
 "its tenants: all is written as the list of the other tenants, which does not cover a tenant added to the inventory
 later".
+Beside the captured tenants of [the next section](#when-the-inventory-defines-qumulo_tenants), the list also names the
+tenants the inventory removes that the cluster holds.
 
 ##### When the inventory defines `qumulo_tenants`
 
@@ -134,18 +144,31 @@ The baseline reads the cluster's tenants from the cluster, not from `qumulo_tena
 captured tenants:
 
 - Tenant 1 is the cluster's: the captured tenant renamed from `Default`, else the captured `Default`.
-  An inventory entry with `previous_name: Default` renames it only when the cluster still holds `Default`, since the
-  baseline renames a tenant only from a name the cluster holds.
+  A present inventory entry with `previous_name: Default` renames it only when the cluster still holds `Default`,
+  since the baseline renames a tenant only from a name the cluster holds.
 - The one tenant that a flat entry with no `tenants` names is the one tenant the run holds, which counts a tenant the
   inventory removes, as the baseline counts it until it deletes the tenant.
-- A captured tenant that the inventory renames is matched to the inventory's entry by `previous_name`, and written
+- A captured tenant that a present inventory entry renames is matched to that entry by `previous_name`, and written
   under the new name.
   The match applies only when the cluster does not already hold the entry's name, as the baseline renames nothing
   then.
+  An entry that renames a tenant is that tenant's entry before an entry under its old name, as the baseline reads
+  them: beside `[{name: Corp, previous_name: Default}, {name: Default}]` the cluster's `Default` becomes `Corp`, and the
+  entry named `Default` is a tenant the baseline creates.
 - `tenants: all` means the captured tenants, not the tenants the inventory declares.
-  A captured shared entry with `tenants: all` is rewritten as the list of the cluster's tenants, with a comment that
-  says why, only when the inventory's present tenants differ from the captured ones after its renames and removals;
-  when it declares them, `all` means the same and is left as it is.
+  A captured shared entry with `tenants: all` is rewritten as the list of the captured tenants under their names after
+  the inventory's renames, with a comment that says why, only when the inventory's present tenants differ from the
+  captured ones after its renames and removals; when it declares them, `all` means the same and is left as it is.
+  The list names a tenant the inventory declares `state: absent` too when the cluster holds it, as the list of a listed
+  entry does, since the baseline reads a removed tenant in a shared entry as its claim of that tenant's copy, and
+  otherwise refuses to delete the tenant.
+  Adoption's cluster holds every captured tenant, so adoption lists each one, and an inventory that removes every
+  captured tenant gets the entry written with them all.
+  The comment names the removed tenants and says why they stay.
+  A clone's target is a new cluster that holds no copy of a source tenant it lacks, so its list leaves out a removed
+  tenant the target does not hold, and, when no tenant is left in the list, the entry is left out, with the comment
+  "its tenants: all would mean the tenants the inventory declares, and every tenant that holds it is one the inventory
+  removes".
 
 What adoption does for each captured tenant:
 
@@ -183,10 +206,47 @@ A network of a tenant the inventory does not declare is refused too, unless the 
 belong to `Default`, unless the inventory lists them.
 [When adoption refuses](../how-to/adopt-a-cluster.md#when-adoption-refuses) gives the remedy.
 
-The clone leaves out `qumulo_tenants` when the target's inventory defines it, with a comment, and writes none of the
-tenants' shares, exports or networks.
+The clone also leaves out `qumulo_tenants` when the target's inventory defines it, with a comment, and judges each
+source tenant against the inventory's entries as adoption does, so that no tenant's shares or exports are dropped,
+unless the inventory removes the tenant, or the file can hold the share or export in neither flat list, which gets a
+comment.
+It writes no tenant's networks, since the clone drops them.
+The target is fresh, so the clone reads the cluster's tenants from the target's own capture, not from the source's:
+
+- The source's tenant 1 is the target's tenant 1, whatever either is named, and any other source tenant is the target's
+  tenant of the same name.
+- A present inventory entry with `previous_name` renames a target tenant only from a name the target holds, and only
+  when the entry's name is not one the target holds, as in adoption.
+  It is the tenant's entry before an entry under the old name, as in adoption.
+- Each share and export of a source tenant that the inventory does not declare is written in the file's flat
+  `qumulo_smb_shares` or `qumulo_nfs_exports` with `tenants: [<tenant>]`, naming the
+  target's tenant that it is, under that tenant's name after the inventory's renames.
+  One the inventory declares the same way is left out with the usual comment.
+- A shared entry of the flat lists names its tenants in `tenants`, and the clone writes them as the target's tenants,
+  under their names after the inventory's renames.
+  A tenant the inventory declares `state: absent` stays in the list, which the baseline reads as its claim of the
+  copy for removal.
+  The list that replaces a `tenants: all` names such a tenant only when the target holds it
+  ([when the inventory defines `qumulo_tenants`](#when-the-inventory-defines-qumulo_tenants)).
+- A tenant the inventory declares `state: absent` gets a comment, as in adoption, and nothing of it is written.
+  When the target does not hold the tenant, the comment says the target does not get it, and counts the shares and
+  exports that are not written.
+- When the inventory's entry names a source tenant otherwise on the target, as `{name: Default}` beside a source whose
+  tenant 1 is `Corp`, the entry applies to the target's tenant, the shares are written under the entry's name, and a
+  comment says that the source's name is not kept.
+- The inventory's entry for a tenant applies to the target.
+  A switch or setting that the entry leaves out can be refused
+  ([what the adoption and the clone refuse](#what-the-adoption-and-the-clone-refuse)).
+- A tenant the inventory does not declare and the target holds with the source's switches and settings gets the comment
+  adoption writes.
+- When the inventory defines the flat `qumulo_smb_shares` or `qumulo_nfs_exports` too, a share or export of a source
+  tenant that the file can hold in neither list gets a comment, as in adoption, and the inventory's list applies.
+  The comment says to declare the entry under its tenant in the inventory's `qumulo_tenants`, and adds that the baseline
+  does not create it.
+
+[What the adoption and the clone refuse](#what-the-adoption-and-the-clone-refuse) lists the refusals.
 The documentation of the [`host_vars_duplicates`](../../plugins/filter/host_vars_duplicates.yml) filter says how the
-filter takes the captured tenants.
+filter takes the captured tenants and the target's.
 
 ##### What is compared as the same values
 
@@ -204,9 +264,9 @@ What happens depends on who creates the share or export:
   When such a key holds a value that a create does not give, its comment names the key and says the cluster keeps it.
 - Clone: the target is fresh, so the baseline creates each share or export from the inventory's entry alone, and each
   key it omits takes the create default.
-  A key whose value in the source differs from that default refuses, as "with other values of `<keys>`, which the
-  inventory's entry leaves out".
-  A key equal to its default does not.
+  A key whose value in the source differs from that default is refused
+  ([what the adoption and the clone refuse](#what-the-adoption-and-the-clone-refuse)).
+  A key equal to its default is not.
 
 A key set to null counts as left out.
 
@@ -222,10 +282,53 @@ The adoption and the clone refuse, before they write the `host_vars` file, when 
 - a share or export the inventory declares with other values, which the message lists as the keys that differ;
 - for the clone only, a share or export whose entry gives a key the inventory's entry leaves out, with a value other
   than a create gives;
-- for the adoption only, beside an inventory that defines `qumulo_tenants`, a captured tenant whose switches or settings
-  the inventory declares with other values, and a captured tenant network the inventory does not list for that tenant, or
-  lists with other values
-  ([when the inventory defines `qumulo_tenants`](#when-the-inventory-defines-qumulo_tenants)).
+- beside an inventory that defines `qumulo_tenants`, a captured tenant whose switches or settings the inventory declares
+  with other values
+  ([when the inventory defines `qumulo_tenants`](#when-the-inventory-defines-qumulo_tenants));
+- for the adoption only, beside such an inventory, a captured tenant network the inventory does not list for that
+  tenant, or lists with other values;
+- a flat shared entry of the file whose `tenants` names a tenant that no captured tenant has.
+  A capture names in a shared entry only the tenants it captures, so this is a defect, not something the inventory
+  causes, and its message says to report it.
+  Troubleshooting gives the message and what to do ([adoption](troubleshooting.md#adoption),
+  [cloning](troubleshooting.md#cloning));
+- for the clone only, beside such an inventory, two source tenants that would be one target tenant, and the message
+  names both and the reason.
+  Either the inventory renames the target tenant that holds one of them to the other's name: "tenants Default and eng of
+  the source, which the target would hold as one tenant, eng, since the inventory's qumulo_tenants[eng] renames the
+  target's Default to eng through previous_name".
+  Or the source's renamed tenant 1, which is the target's tenant 1, sits beside a source tenant named as the target's
+  tenant 1, and nothing renames: "tenants Corp and Default of the source, which the target would hold as one tenant,
+  Default, since the source's Corp is the target's tenant 1";
+- for the clone only, beside such an inventory, a source tenant that:
+  - the inventory does not declare and the target does not hold, since nothing creates it for its shares and exports;
+  - the target holds only as its tenant 1, which another source tenant is, with that reason in the message;
+  - the target holds under another name, and the inventory has no entry for the target's tenant, under its name or
+    renaming it with `previous_name`, as when the source's tenant 1 is `Corp` and the inventory declares neither
+    `Default` nor an entry with `previous_name: Default`.
+    An entry for the target's `Default` applies instead, and the shares are written naming the tenant it gives:
+    `Default`, or the new name of an entry with `previous_name: Default`;
+  - the inventory does not declare and whose switches or settings differ from the target's;
+  - the inventory declares, but whose entry leaves out a switch, a setting, or an option of its `smb_settings` or
+    `nfs_settings` mapping, whose value on the target differs from the source's.
+    The message says "which the inventory's entry leaves out" after the keys, and names an option as
+    `smb_settings.session_encryption`.
+    The target's value is its own for a tenant it holds, and what a create gives for a tenant the first pass creates:
+    every switch `false`, and `smb_settings` and `nfs_settings` `inherit`.
+    An option that the entry's mapping leaves out is the target's override's, when it holds one, and else the global
+    setting that the first pass starts a new override from: the file's `qumulo_smb_settings` or `qumulo_nfs_settings`,
+    else the inventory's keys over the target's.
+- for the clone only, beside an inventory that defines `qumulo_tenants`, a target whose capture holds no tenant list.
+  The play fails first, before it judges any tenant, with the reason the capture gives for the tenants area.
+
+On the clone, each message about one tenant says "the source" where the adoption's says "the capture", and "the target"
+where it says "the cluster", and ends with the entry to declare, as the source holds the tenant: "(the entry as the
+source holds it: {name: Corp, previous_name: Default, web_ui_enabled: true, smb_settings: inherit, nfs_settings:
+inherit, ...})".
+The entry holds the tenant's name, its `previous_name` when the target holds it under another name or the source's
+tenant 1 is renamed, its switches and its settings.
+A share or export that the file can hold in neither list is not refused beside such an inventory; it gets a comment
+([when the inventory defines `qumulo_tenants`](#when-the-inventory-defines-qumulo_tenants)).
 
 The adoption has written `captures/<host>/host_vars.captured.yml` by then, and the clone writes nothing.
 Each refusal entry reads as "the SMB share Projects of tenant Default, which the inventory declares in
@@ -267,7 +370,7 @@ Lists are sorted and values canonical, so a second capture of an unchanged clust
 | `saml` | `qumulo_saml`, the identity provider's certificate included | The SAML sign-in settings | `saml_settings` | only once SAML is set up |
 | `identity_mappings` | `qumulo_user_defined_mappings`, sorted by `down_level_logon_name` | The mappings from AD users to LDAP users | `user_defined_mappings` | only when there are mappings. `qumulo_identity_attributes` is never written. |
 | `roles` | `qumulo_roles`, `qumulo_role_members` | The custom roles and their privileges; the members of each role | `role`, `role_member` | `qumulo_roles` only when custom roles exist; `qumulo_role_members` always |
-| `portal` | `qumulo_portal`: `hub`, `type`, `roots` | The spoke portal, its hub named by inventory host, and its roots | `portal_spoke`, `portal_hub` | for one ACCEPTED spoke portal whose hub is in the inventory (see [Left out](#what-capture-leaves-out)) |
+| `portal` | `qumulo_portal`: `hub`, `type`, `roots` | The spoke portal, its hub named by inventory host, its type as the portal reads it (`paused` and `suspended` included, which the baseline sets), and its roots | `portal_spoke`, `portal_hub` | for one ACCEPTED spoke portal whose hub is in the inventory (see [Left out](#what-capture-leaves-out)) |
 | `directories` | `qumulo_directories`, `qumulo_file_acls` | Each directory that something names, and the ACLs the mode cannot express | `directory`, `file_acl` | always. See [Directories](#directories). |
 | `smb` | `qumulo_smb_settings`, `qumulo_smb_shares`, `qumulo_factory_defaults.smb_files_share` | SMB settings and the shares that several tenants share; whether the factory `Files` share exists. A tenant's shares and its SMB override are written under the tenant ([Tenants](#tenants)). | `smb_settings`, `smb_share` | always. The factory key is `present` when tenant 1 holds a share named `Files`, else `absent`. |
 | `nfs` | `qumulo_nfs_settings`, `qumulo_nfs_exports`, `qumulo_factory_defaults.nfs_root_export` | NFS settings and the exports that several tenants share; whether the factory export at `/` exists. A tenant's exports and its NFS override are written under the tenant ([Tenants](#tenants)). | `nfs_settings`, `nfs_export` | always. The factory key is `present` when tenant 1 holds an export at `/`, else `absent`. |
@@ -301,9 +404,6 @@ Each entry has the options `directory` takes.
 
 #### Tenants
 
-Qumulo marks the multitenancy REST API as preview in Qumulo Core 7.10.3 and 7.11.0. The collection manages tenants
-through it on those releases, and a later Qumulo Core release may change it.
-
 The `tenants` area runs after `network`, `smb` and `nfs`, which hand it what each tenant holds. It writes
 `qumulo_tenants` on every cluster that offers the tenant list, by tenant name and never by id, sorted by name. A cluster
 with one tenant has one entry. No tenant id is written anywhere in a capture. Each entry holds:
@@ -330,7 +430,9 @@ with one tenant has one entry. No tenant id is written anywhere in a capture. Ea
     [Rebuilds](../explanation/rebuilds.md) says why a rebuild keeps the HOST network in tenant 1.
 - `networks`, the tenant's frontend networks without a tenant id, `[]` for a tenant with none, when the `network` area
   is read. A network on a frontend VLAN has `vlan_id`, and `mtu` when the VLAN sets one. `managed_interfaces` is written
-  without the VLANs that carry only tenant networks, and the frontend bond's network list without tenant networks;
+  without the VLANs that carry only tenant networks, and the frontend bond's network list without tenant networks. Once a
+  tenant network is written under its tenant, a VLAN that carries no network is left out with them, so capture notes it in `left_out` as `VLAN <id>`: a run of the
+  inventory removes it, and adding it to `qumulo_network.managed_interfaces.frontend_vlans` keeps it;
 - `smb_settings` and `nfs_settings`, when the `smb` or `nfs` area is read: `inherit` for a tenant with no override, and
   the override's full record for one with it, an override equal to the global settings included;
 - `smb_shares` and `nfs_exports`, each left out when empty. The factory `Files` share and `/` export stay under tenant 1.
@@ -346,11 +448,15 @@ Three things go elsewhere:
   and export never merge.
 - A network of the backend bond, or that no tenant holds, goes in `qumulo_network.frontend_networks`. Capture notes a
   backend network a tenant holds on a cluster with two or more tenants, which a replay onto a rebuilt cluster refuses
-  while a tenant holds it, and an unbound network on such a cluster. A rebuild whose replay has several tenants
-  refuses, in its preflight, an unbound network that the newly formed edge lacks (on managed networking, any network
-  but 1; on host-managed networking, none, since the replay's tenant 1 pass writes every network sent with no tenant
-  first), and otherwise puts it in tenant 1, which the preflight reports as drift;
-  [A network sent with no tenant](../explanation/rebuilds.md#a-network-sent-with-no-tenant) says when.
+  while a tenant holds it, and an unbound network on such a cluster. It notes an unbound network off the backend bond on
+  a cluster whose one tenant is tenant 1 too, when it read the tenant list: a replay onto that cluster leaves the
+  network unbound, but a rebuild puts it in tenant 1, which the preflight reports as drift, so the note says to list the
+  network under the tenant that is to hold it. A cluster whose one tenant is another gets the note for several tenants,
+  with or without the tenants area, since a rebuild adds `Default` beside the cluster's tenant. A rebuild whose replay
+  has several tenants refuses, in its preflight, an unbound network that the newly formed edge lacks (on managed
+  networking, any network but 1; on host-managed networking, none, since the replay's tenant 1 pass writes every network
+  sent with no tenant first), and otherwise puts it in tenant 1, which the preflight reports as drift; [A network sent
+  with no tenant](../explanation/rebuilds.md#a-network-sent-with-no-tenant) says when.
 - On a cloud cluster, which capture knows from the protection type, the six switches are left out of every entry and
   noted once, since no cloud cluster supports a tenant write.
 
@@ -408,7 +514,7 @@ multi-tenant cluster refuses it with the stale name when another owner of `tenan
 ### Areas Terraform owns
 
 The playbook reads `cluster_baseline_owned_areas` from the
-[role's vars](../../roles/cluster_baseline/vars/main.yml) and passes it as `leave_out`.
+[role's vars](../../roles/cluster_baseline/vars/main/ownership.yml) and passes the areas of it that the role knows as `leave_out`.
 That list is `qumulo_terraform_owned_areas`, which defaults to `[network.floating_ips]` when `qumulo_managed_by` is
 `terraform_provider`, unless `qumulo_cluster_kind` is `edge` or `baremetal`, and to nothing otherwise.
 
@@ -425,7 +531,7 @@ Any other name fails `capture_info` before a request is sent.
 An area that is left out raises none of its secrets, so a left-out `ssl` area names no certificate to supply.
 
 With `qumulo_adopt=true`, the host file gets `qumulo_managed_by: none` and `qumulo_terraform_owned_areas: []` when the
-inventory defines neither variable, and neither otherwise.
+inventory defines neither variable (a null counts as undefined), and neither otherwise.
 A hand-written `qumulo_managed_by: terraform_provider` therefore keeps the floating addresses Terraform's, unless the
 host's `qumulo_cluster_kind` is `edge` or `baremetal`.
 The adoption of a host from the [Terraform inventory plugin](terraform-inventory.md) leaves out every variable the
@@ -442,11 +548,12 @@ of the file, under "Read from the cluster but left out".
 | An area | The area is in `leave_out`, or the cluster does not offer it. |
 | A directory, quota, snapshot policy or S3 bucket, and the policy of a left-out bucket | It lies in a spoke root. The data there is the hub's, and the hub's capture declares it. |
 | A directory inside a replication target directory | The target directory is declared by its path alone, and replication sets what is inside it. No comment is written for it. |
-| A spoke portal | It is not ACCEPTED; or another portal is already declared (`qumulo_portal` declares one); or no inventory host has the hub's `qumulo_cluster_uuid`; or a root's directory no longer exists; or the hub has not reported every root's path. |
+| A spoke portal | It is not ACCEPTED; or another portal is already declared (`qumulo_portal` declares one); or no inventory host has the hub's `qumulo_cluster_uuid`; or a root's directory no longer exists; or the hub has not reported every root's path. A spoke on Qumulo Core 7.10.0.3 carries no hub path for a root, so below 7.10.3 its comment names the running release and says to declare `qumulo_portal` by hand. |
 | A replication relationship | It has ENDED; or no inventory host has the target's `qumulo_cluster_uuid`; or its blackout windows have no timezone ([QUIRK-019](quirks.md)), which the replication roles refuse. |
 | The target side of a replication | The source's UUID is in no inventory host. The source host declares the relationship. |
 | An NFS export | A restriction maps to a user or group that no longer exists ([G-MAPTO](gaps.md)). |
 | A tenant's identity, and a network layout the baseline refuses | The tenant uses an identity configuration other than tenant 1's, or a VLAN carries two tenants' networks, or a backend network or an unbound network sits on a multi-tenant cluster. The entry is still written. See [Tenants](#tenants). |
+| An unbound network on a cluster of one tenant | No tenant holds the network, it is off the backend bond, and capture read the tenant list. The network is still written. See [Tenants](#tenants). |
 | An S3 bucket policy | Its principals cannot be converted to trustees. |
 | Each key of the file system key store | Always. The cluster registers a key only with its name signed by its private key, and keeps neither. A key is named by name and id. When the API user may not read the key store, one entry says so instead. |
 | The `lock_key` of a snapshot policy | Only when the API user may not read the key store, or the cluster stored the key with no name (QUIRK-120). Capture otherwise writes it by the key's name. Without a name it cannot name the key, and an id here can name another key elsewhere, so the entry has no `lock_key` and a note names the key's id and says to declare the key by its name, or, when it has no name, by its id on the cluster the inventory is applied to. |
@@ -497,7 +604,8 @@ source records the address it reaches the target at ([G-PORTAL-HOSTS](gaps.md)).
 - at least one record exists, and none is unusable;
 - every record gives the same value.
 
-A record is unusable when its portal is not ACCEPTED and ACTIVE, or its replication is not ESTABLISHED.
+A record is unusable when its portal is not ACCEPTED, or is ACCEPTED but not ACTIVE and not paused or suspended, or its replication is not ESTABLISHED.
+The addresses of an ACCEPTED portal that is paused or suspended are usable whatever its status, since a suspended portal reads INACTIVE until its type is changed back, so a capture of one replays.
 A portal being deleted, and a replication relationship that has ENDED, is ignored.
 
 | Variable | Written as |
@@ -551,6 +659,13 @@ One-shot actions are not configuration and leave nothing to read.
 - Each secret to supply is a comment: `# <variables>:` and then the reason, indented.
   Lines with the same reason share one heading.
 - Each item left out is a comment: `# <what>:` and then the reason, indented.
+- Once the adoption or the clone has written its `host_vars` file, the play also prints the items left out that the
+  file's comments end with, under "Read from the cluster but left out", as each `<what>: <reason>` in the comments' own
+  words when there are five or fewer, and otherwise how many there are and the file to read.
+  It prints nothing when the file leaves out nothing.
+  Under `--check` no file is written, so the line says the file "would leave out" what follows, which its comments
+  "would end with", and the line about a variable the file holds over the inventory's null says the file "would hold"
+  the value.
 
 The host file's header is the first three lines of the sample.
 The capture file's header reads "Captured from `<host>` by playbooks/capture.yml" and says that it is a one-time
@@ -613,8 +728,8 @@ qumulo_time:
 # Never captured. Supply each of these to manage what it guards, a secret encrypted with ansible-vault:
 #
 # qumulo_local_users[admin].password:
-#   the cluster never returns a password; give the user's password, encrypted with ansible-vault, to set it when the
-#   user is created, or on every run with update_password: always
+#   the cluster never returns a password; give the user's password, encrypted with ansible-vault in a vault_ variable
+#   that it refers to, to set it when the user is created, or on every run with update_password: always
 ```
 
 The sample is of a cluster that has no frontend network yet, so `Default` has `networks: []`; on a cluster with one, the
@@ -636,22 +751,33 @@ The target is a second cluster with a name of its own, and the clone never claim
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `clone_edge_source` | yes | | The source: an inventory host, or the name of a source outside the inventory, which then only names it in messages and in the file's header. |
+| `clone_edge_source` | yes | | The source: an inventory host, or the name of a source outside the inventory, which then only names it in messages and in the file's header, and holds no colon or square bracket. The `clone_edge_source_*` variables are refused beside an inventory host. |
 | `clone_edge_target` | yes | | The target: an inventory host in `qumulo_clusters`, other than the source. |
 | `clone_edge_name` | yes | | The target's name. It is also the target's computer account in the domain, so it must differ from the source's name and from the `qumulo_cluster_name` of every other inventory host that defines one. Names compare without regard to case. |
 | `clone_edge_supply` | no | `{}` | The secrets for the first pass: a map from the name of a supply line to the secret. The values are used for that run only and are never written. |
 | `clone_edge_check_only` | no | `false` | Write the file, then run the baseline in check mode. Needs the same secrets. |
-| `clone_edge_allow_configured_target` | no | `false` | Clone onto a target that holds configuration formation does not create. True in effect when this clone's own file exists. |
+| `clone_edge_allow_configured_target` | no | `false` | Clone onto a target that holds configuration formation does not create. True in effect when this clone's own file exists. A consent for one run: the play holds it `false` and refuses a value the inventory gives for the target, so give it with `-e`. |
 | `clone_edge_host_vars_dir` | no | `host_vars/` beside the one inventory source that defines the target | The absolute directory to write `<target>.yml` in. A relative path is refused. |
 | `clone_edge_source_api_host` | for a source outside the inventory | | The source's address. |
 | `clone_edge_source_api_port` | no | `8000` | |
 | `clone_edge_source_api_username` | no | `admin` | |
-| `clone_edge_source_api_password` | no | empty | |
-| `clone_edge_source_api_token` | no | empty | |
+| `clone_edge_source_api_password` | one of the two, for a source outside the inventory | | A source outside the inventory with neither a password nor a token is refused before it is added. |
+| `clone_edge_source_api_token` | one of the two, for a source outside the inventory | | |
 | `clone_edge_source_validate_certs` | no | `true` | |
-| `clone_edge_source_ca_path` | no | unset | |
-| `clone_edge_source_cluster_uuid` | no | empty | The UUID the source must have, for the identity guard. |
+| `clone_edge_source_ca_path` | no | unset, which verifies with the system's trust store | Neither the `qumulo_ca_path` of the inventory's `all` group nor `QUMULO_CA_PATH` stands in for it. |
+| `clone_edge_source_cluster_uuid` | no | unset, which turns the identity guard off | The UUID the source must have, for the identity guard. |
 
+Any other `clone_edge_source_*` variable but `clone_edge_source_api_host` given as null reads as unset,
+so it takes its default.
+A source outside the inventory takes no credential, port, certificate setting, CA path or UUID from the `QUMULO_*`
+environment variables, which describe the play's own clusters, not an address given on the command line: its reads run
+with `QUMULO_CA_PATH` empty, the plugin keeps the other covered variables from a second cluster, and the play gives
+every other setting.
+`QUMULO_REQUEST_TIMEOUT` and `QUMULO_RETRY_TIMEOUT` still set its timeouts. The source makes the inventory's clusters
+more than one, so for the rest of the run the `QUMULO_*` variables fill the target's connection no more either, but for
+`QUMULO_CA_PATH` and the timeouts: a target that leaves its password, or another setting, to an exported variable is
+refused at its first read ([One cluster or several](variables.md#one-cluster-or-several)). An exported
+`QUMULO_EXPECTED_CLUSTER_UUID` with no `clone_edge_source_cluster_uuid` is refused before the source is added.
 A key of `clone_edge_supply` is `<variable>.<key>`, such as `qumulo_ad.join_user`, or
 `qumulo_local_users[<name>].password`.
 A key that no supply line of the file names fails the clone.
@@ -724,7 +850,7 @@ to Terraform left out.
 | `qumulo_ftp_settings` | copy | Copied. The anonymous user is a local user, which `qumulo_local_users` carries to the target. |
 | `qumulo_s3_settings` | copy | Copied. `base_path` is left out, and the target keeps its own, when the base path lies in a spoke root of the source or in a replication target directory. |
 | `qumulo_directories`, `qumulo_file_acls`, `qumulo_smb_shares`, `qumulo_nfs_exports`, `qumulo_quotas`, `qumulo_snapshot_policies`, `qumulo_s3_buckets` | filter | Each entry whose path lies in a spoke root of the source, or in a directory the source receives replication into, is left out with a note. |
-| `qumulo_tenants` | filter | Every tenant is kept, with its `name`, `previous_name`, switches, `smb_settings` and `nfs_settings`. `networks` is dropped from every entry, with one note for each tenant that had any, since the networks hold the source's own addresses. Each nested share and export passes the filter the flat lists pass, so one in a spoke root or a replication target directory is left out with the note a flat one gets, naming its tenant. The shared entries of the flat lists are filtered as those lists are. |
+| `qumulo_tenants` | filter | Every tenant is kept, with its `name`, `previous_name`, switches, `smb_settings` and `nfs_settings`. `networks` is dropped from every entry, with one note for each tenant that had any, since the networks hold the source's own addresses. Each nested share and export passes the filter the flat lists pass, so one in a spoke root or a replication target directory is left out with the note a flat one gets, naming its tenant. The shared entries of the flat lists are filtered as those lists are. When the target's inventory defines `qumulo_tenants`, the file leaves it out, and the clone writes the shares and exports the inventory does not declare in the flat lists, and notes or refuses the others ([the rules](#when-the-inventory-defines-qumulo_tenants)). |
 | `qumulo_s3_bucket_policies` | filter | A policy goes where its bucket goes. |
 | `qumulo_portal` | drop | The hub's record of the portal is the source's. Declare the target's own portal, with spoke roots of its own. |
 | `qumulo_replication_relationships` | drop | The peer's record of each relationship is the source's. Declare the target's own, with target directories of its own. One note per relationship. |
@@ -774,20 +900,37 @@ The exception is a mapping that holds only the variable's secrets.
 `qumulo_ad` with only `join_user` and `join_password`, `qumulo_kerberos` with only `keytab` or `keytab_path`,
 `qumulo_monitoring` with only `nexus_join_key`, and `qumulo_capacity` with only `license_document` each keep the
 source's other settings in the file.
-The first pass takes those secrets from the inventory, but the file's variable outranks the inventory's from then on,
-and the note says to move the secrets into the file.
+The first pass takes only those secrets from the inventory, not the rest of its mapping, since the file holds the
+source's other keys.
+The file's variable outranks the inventory's from then on, and the note says to move the secrets into the file.
 
-- A mapping key counts only when its value is not empty (an empty string, list or mapping, `false` and `0` are empty).
-  An empty mapping, or one that holds only empty placeholders, therefore counts as holding only the variable's secrets,
-  and the source's settings are kept.
+- A mapping key counts as given unless its value is null, or the empty string for a secret, which is a placeholder.
+  A `false`, a `0`, an empty list and an empty string for any other key count, so `{enabled: false}` or
+  `{greeting: ''}` in the inventory's mapping leaves the variable out of the file, and the inventory's value applies.
+  A mapping in which no key counts, such as `qumulo_capacity: {}`, one that holds only `license_document: ~` or one whose
+  secrets are all empty strings, defines nothing, as a null does, so the file holds the source's mapping.
+  Its note says that the file's mapping outranks the inventory's from now on.
+  For a variable with secrets, the note adds that the secrets go in `clone_edge_supply`, as the supply lines say, since
+  deleting the mapping from the file would leave the inventory's placeholders in force.
+  For any other variable, it adds that deleting the mapping from the file leaves the inventory's in force.
+  The note names the target's inventory, or `-e`, as where the mapping comes from.
 - A variable that the clone's own existing file holds does not count as one the inventory defines. A second run
   therefore writes the same file.
+- A variable the inventory sets to null does not count as one the inventory defines, so the file holds what the clone
+  writes for it from the source, and that value outranks the null. A group's `qumulo_quotas: ~`, meant as "leave quotas
+  alone", therefore gets the source's quotas in the target's file.
+  The file's header ends by naming each such variable and saying that deleting one from the file leaves it unset, and
+  the run prints one line that names them and the file ([Shape of the files](#shape-of-the-files)). A second run reads the names back from the existing file's
+  header, since the file's values now hide the null, so it still writes the same file. Nothing is added or printed
+  when no variable the file holds is null in the inventory.
 
 The target's `qumulo_cluster_name` in the inventory must equal `clone_edge_name`, or the clone fails.
 
 A variable the inventory defines that the file does not hold stays in force beside the file, so the clone leaves out
 each share or export entry the inventory also declares, and refuses one it declares with other values; see
 [Declared again by the inventory](#declared-again-by-the-inventory).
+The note on a flat `qumulo_smb_shares` or `qumulo_nfs_exports` that the inventory defines names each of the source's
+shares or exports that the file does not write.
 The clone drops `qumulo_network` and each tenant's `networks`, so it never declares a network twice.
 On a re-run, the variables an earlier clone's file holds are that file's, not the inventory's, so the second run
 decides as the first did.

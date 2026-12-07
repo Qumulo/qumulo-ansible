@@ -12,23 +12,16 @@
 # The blocked_license and rebuild routes fail their edge on purpose, with the
 # hand-off or the plan. Under serial: 1 a failed edge ends the play for the
 # edges after it, whatever max_fail_percentage says, so each edge runs in a
-# block whose rescue keeps its message and ends only that edge, and the last
-# play fails, naming each edge that failed. A failed automatic rebuild still
-# ends the run, so the same failure cannot drain and destroy the edges after it.
+# block whose rescue keeps its message, and the last play fails, naming each
+# edge that failed. The block is the play's last task, so the play ends for
+# that edge once the rescue has run; a meta: end_host in the rescue would, on
+# ansible-core 2.16, end the run there, before the next edge and the last
+# play. A failed automatic rebuild still ends the run, so the same failure
+# cannot drain and destroy the edges after it.
 - name: Resize the cache of each edge
   hosts: qumulo_edges
   serial: 1
   gather_facts: false
-  module_defaults:
-    group/qumulo.cluster.qumulo:
-      api_host: "{{ qumulo_api_host }}"
-      api_port: "{{ qumulo_api_port | default(8000) }}"
-      api_username: "{{ qumulo_api_username | default('admin') }}"
-      api_password: "{{ qumulo_api_password | default('') }}"
-      api_token: "{{ qumulo_api_token | default('') }}"
-      validate_certs: "{{ qumulo_validate_certs | default(true) }}"
-      ca_path: "{{ qumulo_ca_path | default(omit) }}"
-      expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
   tasks:
     - name: Resize the edge's cache, keeping a failure for the last play
       block:
@@ -36,8 +29,20 @@
           ansible.builtin.set_fact:
             edge_cache_resize_failure: ""
 
+        # The action plugin fills each module's connection from this host's qumulo_* variables, and refuses every
+        # module task of this play on a host without an address: the role's, and the play's own, which name the host
+        # with cluster. This check refuses such a host once, before any task runs, and says what to set.
+        - name: Refuse a host without qumulo_api_host, before any task connects to it
+          ansible.builtin.assert:
+            that: qumulo_api_host | default('', true) | length > 0
+            fail_msg: "{{ inventory_hostname }} has no qumulo_api_host: set it to the address of the cluster's REST API"
+            quiet: true
+
+        # cluster refuses an edge without qumulo_api_host here too, so a run that skips the check above, as
+        # --start-at-task does, never connects to the cluster the controller's QUMULO_* variables name.
         - name: Check that the edge is the expected cluster, and wait until it is ready
           qumulo.cluster.cluster_guard:
+            cluster: "{{ inventory_hostname }}"
 
         - name: Resize the cache
           ansible.builtin.import_role:
@@ -55,9 +60,6 @@
           ansible.builtin.fail:
             msg: "{{ edge_cache_resize_failure }}"
           when: edge_cache_resize_rebuilding | default(false) | bool
-
-        - name: Go on with the next edge
-          ansible.builtin.meta: end_host
 
 - name: Report the edges that failed
   hosts: qumulo_edges

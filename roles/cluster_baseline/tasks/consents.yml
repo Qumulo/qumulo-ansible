@@ -1,0 +1,44 @@
+---
+# Copyright (c) 2026 Qumulo, Inc.
+# SPDX-License-Identifier: MIT
+# Each run-level consent in cluster_baseline_consents belongs to the run that needs it. main.yml runs this before its
+# guard, opening_checks.yml first for its other callers, and playbooks/edge_license_complete.yml at the start of each
+# edge's license play, which runs this role's steps without its opening checks. A caller names in
+# cluster_baseline_consents_unread those its run never reads, whose refusal offers no -e. The release's form is
+# checked here too, so that it comes before the guard and before the second pass's writes.
+
+- name: Refuse a run-level consent the inventory gives
+  ansible.builtin.include_tasks: stored_consents.yml
+  vars:
+    cluster_baseline_stored_consents: "{{ cluster_baseline_consents }}"
+    cluster_baseline_stored_lists: {qumulo_replication_release: []}
+    cluster_baseline_stored_unread: "{{ cluster_baseline_consents_unread }}"
+    cluster_baseline_stored_host: cluster
+    cluster_baseline_stored_reader: role
+
+# The release's form check at step 21 takes a string as a list of one entry, and step 21 would fail on it after steps 3
+# to 20 have written, or on the second pass after its license and clamp writes. An empty one releases nothing. A caller
+# that never reads the release names it in cluster_baseline_consents_unread.
+- name: Check that the release is a list of entries
+  ansible.builtin.assert:
+    that: >-
+      qumulo_replication_release | default(none, true) is none
+      or (qumulo_replication_release is sequence and qumulo_replication_release is not string
+          and qumulo_replication_release is not mapping and qumulo_replication_release | reject('string') | list == [])
+    fail_msg: >-
+      {{ inventory_hostname }}: qumulo_replication_release must be a list of release entries, given as
+      -e '{"qumulo_replication_release": ["<entry>"]}' as a held relationship's refusal prints it; this run gives
+      {{ qumulo_replication_release | to_json }}.
+    quiet: true
+  when: "'qumulo_replication_release' not in cluster_baseline_consents_unread"
+
+# The list check above passes any strings. replication_pair_plan, which sends no request, checks each entry's form as
+# step 21 does, so a malformed entry is refused here too, before any write.
+- name: Check the form of every release entry, before any write
+  qumulo.cluster.replication_pair_plan:
+    release: "{{ qumulo_replication_release }}"
+    target_host: "{{ inventory_hostname }}"
+    target_path: /
+  when:
+    - "'qumulo_replication_release' not in cluster_baseline_consents_unread"
+    - qumulo_replication_release | default(none, true) is not none

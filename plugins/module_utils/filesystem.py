@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from ansible_collections.qumulo.cluster.plugins.module_utils.client import Route
+from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloMaybeApplied, Route, after_writes
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import CLUSTER_INFO_SUBSETS
 from ansible_collections.qumulo.cluster.plugins.module_utils.files import attributes, check_file_terms, directory_options, find_files
 from ansible_collections.qumulo.cluster.plugins.module_utils.identity import IdentityResolver
@@ -51,6 +51,10 @@ SETTINGS_FIELDS = {
 PERMISSIONS_MODES = ("NATIVE", "CROSS_PROTOCOL", "CROSS_PROTOCOL_POSIX_PRIORITY")
 
 
+def _document_name(route):
+    return route.path.rsplit("/", 1)[-1]
+
+
 def settings_options(documents):
     """{route path: document} in the option shape of filesystem_settings."""
     return {option: documents[route.path][wire] for option, (route, wire) in SETTINGS_FIELDS.items() if wire in documents[route.path]}
@@ -73,17 +77,43 @@ class FilesystemSettings(Resource):
     def desired(self, before):
         return {**before, **{option: self.params[option] for option in SETTINGS_FIELDS if self.params.get(option) is not None}}
 
+    def declared(self, after):
+        return {option: after[option] for option in SETTINGS_FIELDS if self.params.get(option) is not None}
+
     def update(self, current, after, keys):
-        written = False
-        for route, method in SETTINGS_DOCUMENTS:
-            options = [option for option in keys if SETTINGS_FIELDS[option][0] is route]
-            if options:
-                written |= self._write_document(route, method, options, after)
-        if not written:  # after a 412, the re-reads showed another writer had set every key
+        declared = self.declared(after)
+        latest = dict(current.data)  # route path -> the latest read of that document, which its write is built on
+        documents = [(route, method) for route, method in SETTINGS_DOCUMENTS if any(SETTINGS_FIELDS[option][0] is route for option in keys)]
+        self.unsent = [f"write the {_document_name(route)} settings" for route, _method in documents]
+        done = []
+        for route, method in documents:
+            self.sending()
+            # Each write compares the task's options of this document with its latest read, so a re-read after a
+            # 412 leaves another writer's change to any other option standing and puts back one the task sets.
+            options = [option for option in declared if SETTINGS_FIELDS[option][0] is route]
+            try:
+                with after_writes(done):
+                    wrote = self._write_document(route, method, options, after, latest)
+            except QumuloMaybeApplied as lost:
+                # latest keeps the read the lost write was built on: the read after it would show the task's own values
+                # as the state before the task.
+                self.carry_on_after(lost, lambda route=route, options=options: self._showing(route, options, after))
+                wrote = True
+            if wrote:
+                done.append(f"written the {_document_name(route)} settings")
+        if done:  # a re-read after a 412 may hold another writer's change to an option the task leaves unset
+            self.reread = self.normalize(Current(None, latest))
+        else:  # after a 412, the re-reads showed another writer had set every option the task sets
             self.wrote, self.reread = False, self.normalize(self.fetch())
 
-    def _write_document(self, route, method, options, after):
+    def _showing(self, route, options, after):
+        """Whether the document route, as read now, holds after's value of every option of options."""
+        data = self.client.get(route).data
+        return all(data.get(SETTINGS_FIELDS[option][1]) == after[option] for option in options)
+
+    def _write_document(self, route, method, options, after, latest):
         def build(data):
+            latest[route.path] = data
             wire = {SETTINGS_FIELDS[option][1]: after[option] for option in options if data.get(SETTINGS_FIELDS[option][1]) != after[option]}
             if not wire:
                 return None
