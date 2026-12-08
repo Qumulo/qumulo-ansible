@@ -1513,6 +1513,170 @@ def test_a_live_vlan_whose_kept_network_lands_on_no_interface_is_refused_without
     assert "network_changes" not in result
 
 
+FINANCE_B_UNDER = net(3, "finance-b", ["203.0.113.11-14"], netmask="255.255.255.0")
+FINANCE_B = {**FINANCE_B_UNDER, "tenant": "finance"}  # flat, on no interface of TWO
+
+
+def test_a_tenant_network_step_3_puts_on_no_frontend_interface_is_refused_once_there_are_two_tenants(run_module):
+    """Spec FR-006 (G-TENANT-BACKEND): such a network aborts every node. A flat network with a tenant goes on the bond only
+    where the bond already carries it, and on a VLAN only where a VLAN of the cluster or the inventory carries it."""
+    result = plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", networks=[INV2])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO),
+        network={"frontend_networks": [FINANCE_B]},
+    )
+
+    assert refusals(result) == [
+        (
+            "Step 3's network document puts network 3 (finance-b), which it binds to tenant finance, on no frontend bond, frontend "
+            "VLAN or HOST network, and with two tenants such a network aborts every node (G-TENANT-BACKEND). List it under tenant "
+            "finance in qumulo_tenants with the vlan_id of the VLAN that is to carry it, or declare that VLAN carrying it in "
+            "qumulo_network.managed_interfaces.frontend_vlans."
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("finance", "network"),
+    [
+        pytest.param([INV2, {**FINANCE_B_UNDER, "vlan_id": 30}], None, id="listed under its tenant with a vlan_id"),
+        pytest.param(
+            [INV2],
+            {"frontend_networks": [FINANCE_B], "managed_interfaces": {"frontend_vlans": [{"vlan_id": 30, "network_id": 3}]}},
+            id="on a declared vlan",
+        ),
+    ],
+)
+def test_the_remedies_for_a_tenant_network_on_no_frontend_interface_pass(run_module, finance, network):
+    passed(
+        plan(
+            run_module,
+            tenants=[entry("Default", networks=[INV1]), entry("finance", networks=finance)],
+            cluster=reads(DEFAULT, FINANCE, document=TWO),
+            network=network,
+        )
+    )
+
+
+def test_on_a_run_that_does_not_own_interfaces_the_remedy_for_a_tenant_network_on_no_interface_says_so(run_module):
+    """Such a run derives no VLAN from a vlan_id and writes no interface, so the listing alone cannot place the network."""
+    result = plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", networks=[INV2, {**FINANCE_B_UNDER, "vlan_id": 30}])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO),
+        owned_parts=["networks", "floating_ips"],
+    )
+
+    assert refusals(result) == [
+        (
+            "Step 3's network document puts network 3 (finance-b), which it binds to tenant finance, on no frontend bond, frontend "
+            "VLAN or HOST network, and with two tenants such a network aborts every node (G-TENANT-BACKEND). This run does not "
+            "own interfaces, so it puts no network on a VLAN or the bond: add interfaces to owned_parts, and list it under tenant "
+            "finance in qumulo_tenants with the vlan_id of the VLAN that is to carry it."
+        )
+    ]
+
+
+# Network 5 for Default, whose network 1 alone the frontend bond of TWO carries, so the bond can take it too.
+DEFAULT_5 = net(5, "corp-b", ["192.0.2.31-34"], netmask="255.255.255.0")
+
+
+def test_where_the_bond_carries_only_the_tenant_s_networks_the_remedy_offers_the_bond_too(run_module):
+    result = plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1]), entry("finance", networks=[INV2])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO),
+        network={"frontend_networks": [{**DEFAULT_5, "tenant": "Default"}]},
+    )
+
+    assert refusals(result) == [
+        (
+            "Step 3's network document puts network 5 (corp-b), which it binds to tenant Default, on no frontend bond, frontend "
+            "VLAN or HOST network, and with two tenants such a network aborts every node (G-TENANT-BACKEND). List it under tenant "
+            "Default in qumulo_tenants with no vlan_id, which puts it on the frontend bond, or with the vlan_id of the VLAN that "
+            "is to carry it, or declare that VLAN carrying it in qumulo_network.managed_interfaces.frontend_vlans."
+        )
+    ]
+
+
+def test_on_a_run_that_does_not_own_interfaces_the_bond_remedy_asks_for_interfaces_too(run_module):
+    result = plan(
+        run_module,
+        tenants=[entry("Default", networks=[INV1, DEFAULT_5]), entry("finance", networks=[INV2])],
+        cluster=reads(DEFAULT, FINANCE, document=TWO),
+        owned_parts=["networks", "floating_ips"],
+    )
+
+    assert refusals(result) == [
+        (
+            "Step 3's network document puts network 5 (corp-b), which it binds to tenant Default, on no frontend bond, frontend "
+            "VLAN or HOST network, and with two tenants such a network aborts every node (G-TENANT-BACKEND). This run does not "
+            "own interfaces, so it puts no network on a VLAN or the bond: add interfaces to owned_parts, and list it under tenant "
+            "Default in qumulo_tenants with no vlan_id, which puts it on the frontend bond, or with the vlan_id of the VLAN that is "
+            "to carry it."
+        )
+    ]
+
+
+def test_the_bond_remedy_for_a_tenant_network_on_no_frontend_interface_passes(run_module):
+    passed(
+        plan(
+            run_module,
+            tenants=[entry("Default", networks=[INV1, DEFAULT_5]), entry("finance", networks=[INV2])],
+            cluster=reads(DEFAULT, FINANCE, document=TWO),
+        )
+    )
+
+
+# Each tenant on a VLAN of its own: the frontend bond carries no network, or only network 6, which no tenant holds.
+NET6_UNBOUND = static(6, "spare6", ["203.0.113.11-14"])
+OWN_VLANS = reads(DEFAULT, FINANCE, document=doc(NET1, NET2, vlans=[vlan(10, 1), vlan(20, 2, mtu=1500)], bond=(), tenants=(DEFAULT, FINANCE)))
+OWN_VLANS_6 = reads(DEFAULT, FINANCE, document=doc(NET1, NET2, NET6_UNBOUND, vlans=[vlan(10, 1), vlan(20, 2, mtu=1500)], bond=(6,), tenants=(DEFAULT, FINANCE)))
+FLAT_6 = net(6, "spare6", ["203.0.113.11-14"], netmask="255.255.255.0")
+BOND_OFFERED = (
+    "Step 3's network document puts network 5 (corp-b), which it binds to tenant Default, on no frontend bond, frontend VLAN or "
+    "HOST network, and with two tenants such a network aborts every node (G-TENANT-BACKEND). List it under tenant Default in "
+    "qumulo_tenants with no vlan_id, which puts it on the frontend bond, or with the vlan_id of the VLAN that is to carry it, or "
+    "declare that VLAN carrying it in qumulo_network.managed_interfaces.frontend_vlans."
+)
+
+
+@pytest.mark.parametrize(
+    ("cluster", "flat"),
+    [pytest.param(OWN_VLANS, [], id="a bond of no network"), pytest.param(OWN_VLANS_6, [FLAT_6], id="a bond of a network no tenant holds")],
+)
+def test_a_bond_that_carries_no_tenant_s_network_is_offered_for_a_tenant_network_on_no_interface(run_module, cluster, flat):
+    result = plan(
+        run_module,
+        tenants=[entry("Default", networks=[{**INV1, "vlan_id": 10}]), entry("finance", networks=[INV2])],
+        cluster=cluster,
+        network={"frontend_networks": [*flat, {**DEFAULT_5, "tenant": "Default"}]},
+    )
+
+    assert refusals(result) == [BOND_OFFERED]
+
+
+@pytest.mark.parametrize(
+    ("cluster", "flat"),
+    [pytest.param(OWN_VLANS, None, id="a bond of no network"), pytest.param(OWN_VLANS_6, [FLAT_6], id="a bond of a network no tenant holds")],
+)
+def test_the_bond_remedy_passes_where_the_bond_carries_no_tenant_s_network(run_module, cluster, flat):
+    passed(
+        plan(
+            run_module,
+            tenants=[entry("Default", networks=[{**INV1, "vlan_id": 10}, DEFAULT_5]), entry("finance", networks=[INV2])],
+            cluster=cluster,
+            network=None if flat is None else {"frontend_networks": flat},
+        )
+    )
+
+
+def test_a_network_on_no_frontend_interface_passes_with_one_tenant(run_module):
+    """With one tenant nothing aborts: a cluster of one tenant holds its backend-bond network in that tenant."""
+    passed(plan(run_module, tenants=[entry("Default", networks=[INV1])], network={"frontend_networks": [{**FINANCE_B, "tenant": "Default"}]}))
+
+
 @pytest.mark.parametrize(
     ("finance", "network", "vlans"),
     [
@@ -1543,6 +1707,162 @@ def test_a_live_vlan_whose_other_network_the_run_removes_or_puts_on_a_vlan_passe
     )
 
     assert interfaces(result)["frontend_vlans"] == vlans
+
+
+# Issue #630: the cluster refuses both shapes at step 3's PUT, after step 3a's tenant writes, so step 2 refuses them first.
+NO_ADDRESSES = (
+    "qumulo_tenants[0].networks[1]: step 3 would send network 3 (spare) as STATIC with no ip_ranges, and the cluster refuses a "
+    'STATIC network without an address for each node ("Provide at least one dedicated persistent address per node."). Give '
+    "it ip_ranges in that listing."
+)
+HOST_MASKED = (
+    "qumulo_tenants[0].networks[1]: step 3 would send network 3 (spare) as HOST with netmask 255.255.255.0 and no "
+    'floating_ip_ranges, and the cluster refuses a HOST network with a netmask and no floating address ("Provide at least '
+    'one floating address."). {}'
+)
+
+
+UNFLOATED = ("floating_ip_ranges",)  # the keys a listing leaves out where the run does not own floating_ips
+
+
+@pytest.mark.parametrize(
+    ("networks", "options", "message"),
+    [
+        pytest.param([INV1, net(3, "spare", netmask="255.255.255.0")], {}, NO_ADDRESSES, id="a static network without ip_ranges"),
+        pytest.param(
+            [INV1, net(3, "spare", type="HOST", netmask="255.255.255.0")],
+            {},
+            HOST_MASKED.format("Give it floating_ip_ranges in that listing, or leave netmask out of it."),
+            id="a host network with a netmask and no floating range",
+        ),
+        pytest.param(
+            [{key: value for key, value in item.items() if key not in UNFLOATED} for item in (INV1, net(3, "spare", type="HOST", netmask="255.255.255.0"))],
+            {"owned_parts": ["interfaces", "networks"]},
+            HOST_MASKED.format("This run does not own floating_ips, so leave netmask out of that listing."),
+            id="the same, the floating ranges not owned",
+        ),
+    ],
+)
+def test_a_network_step_3_would_send_in_a_shape_the_cluster_refuses_is_refused_before_any_write(run_module, networks, options, message):
+    result = plan(run_module, tenants=[entry("Default", networks=networks)], **options)
+
+    assert refusals(result) == [message]
+
+
+# Network 3 as the cluster holds it, STATIC with a netmask and no floating range, in tenant 1. A listing that leaves
+# netmask unset keeps the cluster's, so leaving it out clears nothing.
+SPARE_HELD = static(3, "spare", ["198.51.100.11-14"], tenant=1)
+HELD_SPARE = reads(tenant(1, "Default", networks=[1, 3]), document=doc(NET1, SPARE_HELD))
+KEPT_MASK = (
+    "qumulo_tenants[0].networks[1]: step 3 would send network 3 (spare) as HOST with no floating_ip_ranges and with netmask "
+    "255.255.255.0, which it keeps from the cluster's network 3 since the listing gives none, and the cluster refuses a HOST "
+    'network with a netmask and no floating address ("Provide at least one floating address."). {}'
+)
+NOT_OWNED_KEPT = (
+    "This run does not own floating_ips, and a listing that leaves netmask out keeps the cluster's netmask 255.255.255.0, so "
+    "add floating_ips to owned_parts and give it floating_ip_ranges in that listing."
+)
+
+
+@pytest.mark.parametrize(
+    ("spare", "options", "message"),
+    [
+        pytest.param({"id": 3, "name": "spare", "type": "HOST"}, {}, KEPT_MASK.format("Give it floating_ip_ranges in that listing."), id="kept, owned"),
+        pytest.param(
+            {"id": 3, "name": "spare", "type": "HOST"}, {"owned_parts": ["interfaces", "networks"]}, KEPT_MASK.format(NOT_OWNED_KEPT), id="kept, not owned"
+        ),
+        pytest.param(
+            {"id": 3, "name": "spare", "type": "HOST", "netmask": "255.255.255.0"},
+            {},
+            HOST_MASKED.format("Give it floating_ip_ranges in that listing."),
+            id="listed, the cluster's network giving one too, owned",
+        ),
+        pytest.param(
+            {"id": 3, "name": "spare", "type": "HOST", "netmask": "255.255.255.0"},
+            {"owned_parts": ["interfaces", "networks"]},
+            HOST_MASKED.format(NOT_OWNED_KEPT),
+            id="listed, the cluster's network giving one too, not owned",
+        ),
+    ],
+)
+def test_a_host_network_whose_netmask_the_cluster_s_network_keeps_is_refused_with_a_remedy_that_clears_it(run_module, spare, options, message):
+    """Leaving netmask out keeps the cluster's, so only floating ranges clear the refusal."""
+    inv1 = {key: value for key, value in INV1.items() if "floating_ips" in options.get("owned_parts", network.PARTS) or key not in UNFLOATED}
+
+    result = plan(run_module, tenants=[entry("Default", networks=[inv1, spare])], cluster=HELD_SPARE, **options)
+
+    assert refusals(result) == [message]
+
+
+def test_the_remedy_for_a_host_network_whose_netmask_the_cluster_keeps_passes(run_module):
+    """With floating_ips owned, as the remedy of a run without them asks too."""
+    spare = {"id": 3, "name": "spare", "type": "HOST", "floating_ip_ranges": ["198.51.100.21"]}
+
+    passed(plan(run_module, tenants=[entry("Default", networks=[INV1, spare])], cluster=HELD_SPARE))
+
+
+def test_a_host_network_s_floating_ranges_cleared_on_host_managed_networking_names_the_netmask_it_keeps(run_module):
+    """The cluster holds HOST network 1 with a netmask beside its floating range, and the listing clears the range."""
+    held = {
+        "id": 1,
+        "name": "Default",
+        "tenant_id": 1,
+        "addresses": {"type": "HOST", "host_addresses": {"floating_ip_ranges": ["192.0.2.21-24"], "netmask": "255.255.255.0"}},
+    }
+    cluster = reads(document=doc(held, managed=False), unavailable="HTTP 500 (G-NET-APPLY)")
+    listed = {"id": 1, "name": "Default", "type": "HOST", "floating_ip_ranges": []}
+
+    result = plan(run_module, tenants=[entry("Default", networks=[listed])], cluster=cluster, management_network=[1])
+
+    assert refusals(result) == [
+        KEPT_MASK.format("Give it floating_ip_ranges in that listing.")
+        .replace("networks[1]", "networks[0]")
+        .replace("network 3 (spare)", "network 1 (Default)")
+        .replace("network 3 since", "network 1 since")
+    ]
+
+
+def test_a_static_network_that_gives_no_address_or_netmask_is_of_no_family_on_its_vlan(run_module):
+    """Nothing tells its address family, so it is not counted as a second IPv4 network beside network 3; step 2 refuses
+    it for its missing ip_ranges."""
+    tagged = [net(3, "spare", ["203.0.113.11-14"], netmask="255.255.255.0", vlan_id=30), net(4, "spare4", vlan_id=30)]
+
+    result = plan(run_module, tenants=[entry("Default", networks=[INV1, *tagged])])
+
+    assert refusals(result) == [NO_ADDRESSES.replace("[1]", "[2]").replace("network 3 (spare)", "network 4 (spare4)")]
+
+
+THREE_ON_30 = "VLAN 30 carries 3 networks, 3 (a), 4 (b) and 5 (c); a VLAN carries two networks at most, one of each address family."
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        pytest.param(["203.0.113.11-14"], [], id="IPv4 beside two address-less"),
+        pytest.param(["203.0.113.11-14"], ["2001:db8::11-14"], id="IPv4, IPv6 and one address-less"),
+    ],
+)
+def test_three_networks_on_one_vlan_are_refused_where_no_two_share_a_known_family(run_module, first, second):
+    """A VLAN carries two networks at most, so a third is refused even where an address-less STATIC network leaves no
+    two of them of one known family."""
+    tagged = [net(3, "a", first, netmask="255.255.255.0", vlan_id=30), net(4, "b", second, vlan_id=30), net(5, "c", vlan_id=30)]
+
+    result = plan(run_module, tenants=[entry("Default", networks=[INV1, *tagged])])
+
+    assert refusals(result) == [THREE_ON_30]
+
+
+def test_three_networks_on_one_vlan_given_two_mtu_values_get_the_mtu_refusal_alone(run_module):
+    """The VLAN is refused once, for its mtu values, and not again for its count."""
+    tagged = [
+        net(3, "a", ["203.0.113.11-14"], netmask="255.255.255.0", vlan_id=30, mtu=1500),
+        net(4, "b", vlan_id=30, mtu=9000),
+        net(5, "c", vlan_id=30),
+    ]
+
+    result = plan(run_module, tenants=[entry("Default", networks=[INV1, *tagged])])
+
+    assert refusals(result) == ["VLAN 30 is given two mtu values, 1500 by network 3 (a) and 9000 by network 4 (b); give its networks one mtu."]
 
 
 HOSTED = doc(host(1, "Default", ["192.0.2.21-24"], tenant=1), managed=False)

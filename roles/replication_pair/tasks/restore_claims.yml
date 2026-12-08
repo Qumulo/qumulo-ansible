@@ -14,15 +14,18 @@
 # "" when that is empty, as a host from no inventory file on disk has; report,
 # the newest report's file name or none; claimed, the claimed keys,
 # normalized; stamped, the key hashes of the restore stamps that name that
-# report; and records, the key hashes of the restore records under directory.
+# report; records, the key hashes of the restore records under directory; and
+# searched, the host's directories the report was looked for in, each once
+# with repeated slashes collapsed, in the order read, which the restore names
+# when it finds no report.
 
 - name: Read the report claim and the restore records of {{ replication_pair_claims_host }}
   ansible.builtin.set_fact:
     replication_pair_report_claims: >-
       {{ replication_pair_report_claims | default({}, true) | combine({replication_pair_claims_host:
-           {'directory': replication_pair_claims_host_dir, 'records': replication_pair_claims_records}
-           | combine([replication_pair_claims_rebuild_host_dir, replication_pair_claims_host_dir] | select
-                     | unique(case_sensitive=true) | qumulo.cluster.restore_report_claims)}) }}
+           {'directory': replication_pair_claims_host_dir, 'records': replication_pair_claims_records,
+            'searched': replication_pair_claims_searched}
+           | combine(replication_pair_claims_searched | qumulo.cluster.restore_report_claims)}) }}
   vars:
     replication_pair_claims_host_dir: >-
       {{ (replication_pair_claims_dir ~ '/' ~ replication_pair_claims_host) if replication_pair_claims_dir | default('', true) | length > 0 else '' }}
@@ -33,6 +36,9 @@
          else ansible_inventory_sources | qumulo.cluster.artifact_dir(hostvars[replication_pair_claims_host].inventory_file | default('')) }}
     replication_pair_claims_rebuild_host_dir: >-
       {{ (replication_pair_claims_rebuild_dir ~ '/' ~ replication_pair_claims_host) if replication_pair_claims_rebuild_dir | length > 0 else '' }}
+    replication_pair_claims_searched: >-
+      {{ [replication_pair_claims_rebuild_host_dir, replication_pair_claims_host_dir] | select | map('regex_replace', '/+', '/')
+         | unique(case_sensitive=true) | list }}
     replication_pair_claims_records: >-
       {{ (query('ansible.builtin.fileglob', replication_pair_claims_host_dir ~ '/restore/*.yml') | map('basename')
           | select('match', '^[0-9a-f]{64}\.yml$') | map('regex_replace', '\.yml$', '') | sort | list)

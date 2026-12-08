@@ -113,6 +113,8 @@ def option_type(wire):
 def _described_type(wire, portal):
     """option_type of a record's type; a QumuloError that names portal where the record gives none."""
     if wire is None:
+        # No supported Qumulo Core release sends a portal without a type, so a rerun reads the same record and a declared type
+        # would only be a guess: there is deliberately no retry and no option to declare the type.
         raise QumuloError(f"{portal} reads its type as null, so the collection cannot judge it")
     return option_type(wire)
 
@@ -121,12 +123,21 @@ def hosts(entries):
     return [{"address": host["address"], "port": int(host["port"])} for host in entries]
 
 
-def path_of(client, file_id):
-    """The path of a directory on this cluster, from its file id; None when it no longer exists. Read once per id."""
+def path_of(client, file_id, poll=None):
+    """The path of a directory on this cluster, from its file id; None when it no longer exists. Read once per id.
+
+    With poll, a wait's read (Waits.poll), the read is one poll with no client retry, and UNANSWERED, not remembered,
+    when it reads nothing."""
     paths = client.memo.setdefault("portal_paths", {})
     if file_id not in paths:
-        found = client.get_or_none(FILE_ATTRIBUTES, params={"ref": file_id})
-        paths[file_id] = canonical_path(found.data["path"], "path") if found else None
+        if poll is None:
+            found = client.get_or_none(FILE_ATTRIBUTES, params={"ref": file_id})
+            attributes = found.data if found else None
+        else:
+            attributes = poll(FILE_ATTRIBUTES, ref=file_id)
+            if attributes is UNANSWERED:
+                return UNANSWERED
+        paths[file_id] = canonical_path(attributes["path"], "path") if attributes else None
     return paths[file_id]
 
 
@@ -373,6 +384,8 @@ class _Portal(PollingResource):
         return record is None or (record is not UNANSWERED and record["state"] == DELETING)
 
     def settle_absent(self):
+        """Wait for the portal to be gone. One whose last poll at wait_timeout read nothing fails as not answering or not
+        ready, rather than on the read before."""
         if not self.params["wait"]:
             return
         last = None
@@ -383,7 +396,8 @@ class _Portal(PollingResource):
             if record is not UNANSWERED:
                 last = record
             if not self._pause():
-                where = f"still {last['state']} (status {last['status']})" if last else self.waits.unread_reason()
+                read = last and not self.waits.last_failed
+                where = f"still {last['state']} (status {last['status']})" if read else self.waits.unread_reason()
                 raise QumuloError(f"{self.describe()} is {where} after {self.timeout}s")
 
 
@@ -532,8 +546,12 @@ class PortalSpoke(_Portal):
         return super().same(key, a, b)
 
     def create(self, after):
+        # A lost write stops the proposals after it, which cannot be retried safely (G-PORTAL-ONESHOT), so its read-back
+        # names them as not sent; nothing here carries on after one.
+        self.unsent = [f"propose spoke root {root['spoke_root']}" for root in after["roots"]]
         created = self.client.post(SPOKES, body={"type": wire_type(after["type"]), "hub_hosts": after["hub_hosts"]}).data
         if not _same_uuid(created["hub_cluster_uuid"], self.hub_uuid):
+            self.unsent = []  # the task refuses this spoke, so its roots were never to be proposed
             self.client.delete(SPOKE, params={"id": created["id"]})
             raise QumuloError(
                 f"hub_hosts reach cluster {created['hub_cluster_uuid']}, not hub_cluster_uuid {self.hub_uuid}; "
@@ -544,16 +562,19 @@ class PortalSpoke(_Portal):
             self._propose(created["id"], after["roots"])
 
     def update(self, current, after, keys):
+        known = _root_map(self.before["roots"])
+        new = [root for root in after["roots"] if root["spoke_root"] not in known] if "roots" in keys else []
+        self.unsent = [*(["set hub_hosts"] if "hub_hosts" in keys else []), *(f"propose spoke root {root['spoke_root']}" for root in new)]
         with self._after_writes():
             if "hub_hosts" in keys:
+                self.sending()
                 self._patch(current, {"hub_hosts": after["hub_hosts"]})
                 self.done.append("changed hub_hosts")
-            if "roots" in keys:
-                known = _root_map(self.before["roots"])
-                self._propose(current.id, [root for root in after["roots"] if root["spoke_root"] not in known])
+            self._propose(current.id, new)
 
     def _propose(self, spoke_id, roots):
         for root in roots:
+            self.sending()
             self.client.post(SPOKE_ROOTS, params={"id": spoke_id}, body={"spoke_root_path": root["spoke_root"], "hub_root_path": root["hub_root"]})
             self.done.append(f"proposed spoke root {root['spoke_root']}")
 
@@ -632,23 +653,30 @@ class PortalHub(_Portal):
             record = self._wait_while_going_away(record)
             if record is None:
                 return None
-        if self._pending_unreachable(record):
-            if self.params["wait"] and not self.module.check_mode:
-                record = self._wait_while(record, self._pending_and_not_active, self._grace_cut_short)
-                if record is None:
-                    return None
-                self._see_pause(record)
-            # Without a wait at once; with one, only when the grace ran out.
-            if self._pending_and_not_active(record):
-                self._refuse_pending_unreachable(record, self.unreachable_wait, changed=False)
-        if self._changes_type_after(record):
-            record = self._wait_until_moved(record)
-        if self._pauses_unreachable(record) and self.params["wait"] and not self.module.check_mode:
+        # Until a pass waits on nothing: the wait before a pause or a suspension can end on another client's change under
+        # way, which these checks take as they take one the first read shows, and the wait until it has moved can end
+        # ACCEPTED and DISCONNECTED again.
+        while True:
+            if self._pending_unreachable(record):
+                if self.params["wait"] and not self.module.check_mode:
+                    record = self._wait_while(record, self._pending_and_not_active, self._grace_cut_short)
+                    if record is None:
+                        return None
+                    self._see_pause(record)
+                # Without a wait at once; with one, only when the grace ran out.
+                if self._pending_and_not_active(record):
+                    self._refuse_pending_unreachable(record, self.unreachable_wait, changed=False)
+            if self._changes_type_after(record):
+                record = self._wait_until_moved(record)
+            if not (self._pauses_unreachable(record) and self.params["wait"] and not self.module.check_mode):
+                break
             record = self._wait_while(record, self._pauses_unreachable, self._grace_cut_short)
             if record is None:
                 return None
             # The record that ends the wait may be another client's pause under way, which then finishes during the task.
             self._see_pause(record)
+            if record["state"] not in MOVING_TO:
+                break
         self._refuse_pausing_unreachable(record)
         self._refuse_disconnected(record)
         return Current(self.portal_id, record)
@@ -809,10 +837,12 @@ class PortalHub(_Portal):
         return True
 
     def _wait_until_moved(self, record):
-        """The first record read that is no longer QUIESCING, PAUSING or SUSPENDING, within wait_timeout."""
+        """The first record read that is no longer QUIESCING, PAUSING or SUSPENDING, within wait_timeout. One whose last poll
+        at wait_timeout read nothing fails as not answering or not ready, rather than on the read before."""
         while record["state"] in MOVING_TO:
             if not self._pause():
-                raise QumuloError(f"{self.describe()} is still {record['state']} after {self.timeout}s; its type changes once it is ACCEPTED", changed=False)
+                where = self.waits.unread_reason() if self.waits.last_failed else f"still {record['state']}"
+                raise QumuloError(f"{self.describe()} is {where} after {self.timeout}s; its type changes once it is ACCEPTED", changed=False)
             polled = self._poll(HUB, id=self.portal_id)
             if polled is None:
                 raise QumuloError(f"{self.describe()} is gone; the spoke deleted it while its type was changing", changed=False)
@@ -979,16 +1009,58 @@ class PortalHub(_Portal):
                 authorized = [self.root_ids[root["hub_root"]] for root in after["roots"] if root["authorized"]]
                 self.link_coming_up = True
                 self.sending()
-                self.client.post(HUB_ACCEPT, params={"id": current.id}, body={"spoke_hosts": after["spoke_hosts"], "authorized_roots": authorized})
+                try:
+                    self.client.post(HUB_ACCEPT, params={"id": current.id}, body={"spoke_hosts": after["spoke_hosts"], "authorized_roots": authorized})
+                except QumuloMaybeApplied as lost:
+                    found = self._carry_on_after(lost, after, lambda record: self._accepted_as_sent(record, authorized, after["spoke_hosts"]))
+                    patched = self._left_to_patch(found, patched, after)
                 self.done.append("accepted the portal")
             for path in newly:
                 self.sending()
-                self.client.post(HUB_ROOT, params={"id": current.id, "dir": self.root_ids[path]})
+                file_id = self.root_ids[path]
+                try:
+                    self.client.post(HUB_ROOT, params={"id": current.id, "dir": file_id})
+                except QumuloMaybeApplied as lost:
+                    # Not into a pause or a suspension of a portal that reads DISCONNECTED, which fetch() refuses before
+                    # any write. A run that accepts a portal and pauses it reads DISCONNECTED while the link comes up, and
+                    # is not refused, so the accept above has no such check.
+                    found = self._carry_on_after(
+                        lost, after, lambda record, file_id=file_id: file_id in record["authorized_roots"] and not self._pauses_unreachable(record)
+                    )
+                    patched = self._left_to_patch(found, patched, after)
                 self.done.append(f"authorized hub root {path}")
             if patched:
                 self.link_coming_up = self.link_coming_up or "spoke_hosts" in patched
                 self.sending()
                 self._patch(current, {key: wire_type(after[key]) if key == "type" else after[key] for key in patched})
+
+    def _carry_on_after(self, lost, after, took):
+        """Go on to the writes planned after lost, a lost accept or root authorization, when one read of the portal shows
+        it took, as took(record) says, and the portal in after's state, the one the task planned those writes for. A
+        portal another client has set moving since, or is deleting, stops them, as does a read that does not show the
+        write: the read-back after the lost write then names them as not sent. The read waits until it is answered, as
+        _read_until_answered says. Returns the record it read."""
+
+        def read():
+            found = self._read_until_answered()
+            return found if found is not None and found["state"] == after["state"] and took(found) else None
+
+        return self.carry_on_after(lost, read)
+
+    def _left_to_patch(self, record, patched, after):
+        """The keys of patched that record, the read after a lost write, does not show yet: another client may have set
+        one meanwhile, and every PATCH here follows a diff (QUIRK-005). The PATCH self.unsent plans last names only these,
+        and is taken off when none is left."""
+        shown = {"spoke_hosts": hosts(record["spoke_hosts"]), "type": option_type(record["type"]) if record["type"] else None}
+        left = [key for key in patched if not self.same(key, shown[key], after[key])]
+        if left != patched:
+            self.unsent[-1:] = [f"set {_listed(left)}"] if left else []
+        return left
+
+    def _accepted_as_sent(self, record, authorized, spoke_hosts):
+        """Whether record, ACCEPTED, shows the accept this task sent: each root it authorized and its spoke_hosts. Another
+        client's accept of the same portal reads ACCEPTED too."""
+        return set(authorized) <= set(record["authorized_roots"]) and self.same("spoke_hosts", hosts(record["spoke_hosts"]), spoke_hosts)
 
     def _authorized(self, path):
         return any(root["hub_root"] == path and root["authorized"] for root in self.before["roots"])
@@ -1013,6 +1085,8 @@ class PortalHub(_Portal):
             record = self._poll(HUB, id=self.portal_id)
             if record is None:
                 raise QumuloError(f"{self.describe()} is missing after the write")
+            if record is not UNANSWERED and not self._root_paths_polled(record):
+                record = UNANSWERED
             if record is UNANSWERED:
                 self._grace_unanswered()
             else:
@@ -1028,12 +1102,20 @@ class PortalHub(_Portal):
                     return observed
                 last = observed
             if not self._pause():
-                raise QumuloError(self._timed_out(last, after), **_drained(last))
+                # A wait whose last poll read nothing fails as not answering, keeping the drain an answered read showed.
+                raise QumuloError(self._timed_out(None if self.waits.last_failed else last, after), **_drained(last))
 
-    def _read_once(self, after):
-        """The read a run without wait makes after its write: one read until retry_timeout, as the client retries any
-        request, rather than a poll until wait_timeout. It waits through what a wait's poll does: no answer, a 5xx, and an
-        answer not from Qumulo Core, since an accept or a change of type makes the hub briefly unavailable (spec 005)."""
+    def _root_paths_polled(self, record):
+        """Whether a poll read the path of each root of record that no read has yet, as one another client proposed during
+        the wait: a poll with no client retry, as a wait reads, so that a hub that restarts neither holds the wait in the
+        client's retries nor fails it with a gateway's answer. One that reads nothing makes the whole poll read nothing."""
+        file_ids = [*record["pending_roots"], *record["authorized_roots"]]
+        return all(path_of(self.client, file_id, self._poll) is not UNANSWERED for file_id in file_ids)
+
+    def _read_until_answered(self):
+        """The portal, or None once it is gone, from one read until retry_timeout, as the client retries any request,
+        rather than a poll until wait_timeout. It waits through what a wait's poll does: no answer, a 5xx, and an answer
+        not from Qumulo Core, since an accept or a change of type makes the hub briefly unavailable (spec 005)."""
         limit = self.params["retry_timeout"]
         deadline = self.client.clock() + limit
         delay = 1.0
@@ -1043,6 +1125,11 @@ class PortalHub(_Portal):
                 raise QumuloError(f"{self.describe()} is {self.waits.unread_reason()} after {limit}s")
             self.client.sleep(min(delay, MAX_BACKOFF, left))
             delay *= 2
+        return found
+
+    def _read_once(self, after):
+        """The read a run without wait makes after its write: one read until it is answered, as _read_until_answered says."""
+        found = self._read_until_answered()
         if found is None:
             raise QumuloError(f"{self.describe()} is missing after the write")
         observed = self.normalize(Current(self.portal_id, found))
@@ -1076,7 +1163,8 @@ class PortalHub(_Portal):
         return self.same(key, observed.get(key), wanted)
 
     def _timed_out(self, last, after):
-        """The failure of a wait that ran out: the last read, and what the wait was for that it did not show."""
+        """The failure of a wait that ran out: the last read, or None for not answering, and what the wait was for that it
+        did not show."""
         if "type" in after:
             goal = f"ACCEPTED and {_settled_status(after['type'])} as {after['type']}"
         else:

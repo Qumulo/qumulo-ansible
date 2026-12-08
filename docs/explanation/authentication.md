@@ -280,8 +280,9 @@ Every wait of the roles also ends by the clock, so a poll that hangs cannot stre
 Four end once their timeout has passed since they started: the `portal_pair` waits for the spoke, after the accept and
 in a decommission's drain, the peer wait of the `cluster_upgrade` role's steps 6 and 8, and the restore's round read.
 They take at most the timeout plus one delay and the poll after it, which takes up to one `request_timeout` when its connection hangs.
+The peer wait's timeout is one `cluster_upgrade_peer_timeout` for each batch of `forks` up to the host's own, as below.
 The other six poll until their retries run out, which the role takes from the timeout and the delay, rounded up to a
-whole delay: step 1's two waits, the `replication_pair` wait for the source's record, the restore's polls, the
+whole delay: step 1's two waits, the `replication_pair` wait for the source's record, the restore's polls by id, the
 failover's polls by id and the failback's wait for the recovery points.
 Each poll runs the module once, which takes about a second when the cluster answers, so these six take their timeout
 plus the time their polls take.
@@ -289,9 +290,17 @@ Their clock gives each poll its delay and 10 seconds more, so it ends no wait wh
 sooner than its retries would, and a poll whose connection hangs cannot stretch the wait past it.
 Step 1's reboot wait, for example, with `cluster_upgrade_reboot_timeout` at 43200 seconds and a delay of 30, makes at
 most 1440 retries and ends within 16 hours (1440 times 40 seconds), plus one delay and the poll after it.
-Step 1's two waits and the `replication_pair` wait for the source's record start their clock for every host at once,
-while a host past the first batch of `forks` waits for a fork, so each host's clock is one clock for each batch up to
-its own, and step 1 takes up to one clock for each batch.
+Step 1's two waits, the `replication_pair` wait for the source's record and its restore's polls by id, the
+`replication_failover` polls by id and the failback's wait for the recovery points, and the upgrade's peer wait, start
+their clock for every host at once, while a host past the first batch of `forks` waits for a fork, so each host's
+clock is one clock for each batch up to its own, and the step takes up to one clock for each batch.
+The peer wait counts its batches among the hosts that read portals, and its clock is one
+`cluster_upgrade_peer_timeout` for each.
+A host in a later batch gets its fork only when a wait ahead of it ends, so it keeps the whole timeout once its turn
+comes: the waits that count their retries from the start fact take off the clocks of the batches ahead, and the peer
+wait's retries begin with the host's own wait.
+A host in the first batch gets one clock.
+These waits only read, so they run as wide as `forks` under any `throttle` a caller's play puts around the role.
 In the failover's polls by id and the restore's polls, which read one record after another, each record still makes
 its one read once the clock has passed.
 Each role's page names the variable that sets each wait's timeout.

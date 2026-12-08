@@ -93,35 +93,32 @@ That is the reason a captured paused portal replays, and a rebuilt edge comes ba
   waits through PAUSING and SUSPENDING to the settled state: ACCEPTED and ACTIVE for `paused`, which includes the few
   seconds above, and ACCEPTED and INACTIVE for `suspended`. A PENDING portal with either type is accepted and then set in
   the same run, because a spoke cannot propose either.
-- `portal_hub` refuses to pause or suspend an accepted portal that it reads DISCONNECTED. It first waits up to 60
-  seconds under `wait`, because each side reads a portal DISCONNECTED for a few seconds after a change of type settles,
-  and with `wait: false` or in check mode it refuses at once. Without the refusal the portal would stay PAUSING or
+- `portal_hub` refuses to pause or suspend an accepted portal that it reads DISCONNECTED. Under `wait` it first gives the
+  grace that its `type` option describes, because each side reads a portal DISCONNECTED for a few seconds after a
+  change of type settles, and with `wait: false` or in check mode it refuses at once. Without the refusal the portal would stay PAUSING or
   SUSPENDING, draining nothing, until the spoke is back, and a later decommission could not finish its wait on it (the
   next item). A change back to `read_write` or `read_only` on a settled portal is not refused, since that is how a pause
   ends.
 - `portal_hub` also refuses a portal that reads PAUSING or SUSPENDING and DISCONNECTED, as an earlier PATCH or another
   tool leaves it with the link down, instead of waiting `wait_timeout`, an hour by default in a rebuild, for a change
-  that ends only once the link is back. A spoke that is back within 60 seconds is waited for. The `type` option of
-  [portal_hub](../../plugins/modules/portal_hub.py) holds the rule: when the grace starts and ends, which waits apply it,
-  when the refusal has `changed` true, and what happens when the deadline comes first. The same grace applies to a pause
-  that finished during the task and whose spoke was lost afterwards, which reads ACCEPTED, paused and DISCONNECTED, in
-  the wait for it to read ACTIVE, with a refusal of its own.
+  that ends only once the link is back. The `type` option of [portal_hub](../../plugins/modules/portal_hub.py) holds the
+  rule: the grace, when it starts and ends, which waits apply it, when the refusal has `changed` true, and what happens
+  when the deadline comes first. It applies the same grace to a pause that finished during the task and whose spoke was
+  lost afterwards, which reads ACCEPTED, paused and DISCONNECTED, with a refusal of its own.
   - A read of INACTIVE, or of any status but ACTIVE, does not end the grace, since a portal with its link down was seen
     to read INACTIVE once among DISCONNECTED reads.
   - After the task's own accept or change of `spoke_hosts`, the grace starts only once the portal has read ACTIVE. A
     pause or a suspension sent just after the accept read DISCONNECTED or INACTIVE, with no ACTIVE read, for 14 to 20
-    seconds on a 7.11.0 pair while the new link came up, a third of the 60 seconds, so that a slower link would be
-    refused for a change that is not stuck.
+    seconds on a 7.11.0 pair while the new link came up, a third of the grace, so that a slower link would be refused
+    for a change that is not stuck.
   - The decommission of `portal_pair` and the drain of `edge_rebuild` wait for a pause or a suspension under way to
-    settle, through `portal_hub` with no type. A portal that has read DISCONNECTED, and not ACTIVE since, for 60 seconds
-    is refused there whether it read so when the wait started or the link dropped during it, so that it does not wait
-    `wait_timeout` for a change that ends only once the link is back. One whose pause finished during the wait and whose
-    spoke was lost afterwards also ends the wait after 60 seconds, and the decommission and the drain take that failure
-    as a settled pause, as the paragraph on paused and suspended portals below says. A pause that finishes before the
-    module's first read gets no grace, and the wait runs to `portal_pair_wait_timeout`, then ends the same way.
-  - Outside check mode a decommission of such a portal fails with this refusal after 60 seconds, or with a timeout in
-    its place if `portal_pair_wait_timeout` runs out first, unless the run gives `portal_pair_allow_data_loss`, which skips
-    the wait and deletes the portal without a drain, losing the spoke writes the hub has not received.
+    settle, through `portal_hub` with no type, so the grace ends their wait with the refusal rather than at
+    `wait_timeout`, whether the portal read so when the wait started or the link dropped during it. They take the
+    failure of a pause that finished during the wait and whose spoke was lost afterwards as a settled pause, as the
+    paragraph on paused and suspended portals below says.
+  - Outside check mode a decommission of such a portal fails with this refusal, or with a timeout in its place if
+    `portal_pair_wait_timeout` runs out first, unless the run gives `portal_pair_allow_data_loss`, which skips the wait
+    and deletes the portal without a drain, losing the spoke writes the hub has not received.
 - A portal that is QUIESCING, PAUSING or SUSPENDING is a change under way. The hub reads it `read_only` within seconds
   when it was read-write and the link is up, and otherwise its old type, until it settles, and no pair tried a PATCH
   during the transition, so a task that names another type waits for the transition to end, before it reads the portal's
@@ -399,8 +396,8 @@ A portal needs no drain in four cases:
 - **Paused or suspended.** The change to either type drains the spoke first, as the drain here does, so a settled paused
   or suspended portal has no spoke write left to lose, and the role deletes it without a drain of its own. A portal that
   is still PAUSING or SUSPENDING has not finished its drain, so the role first waits for it, through `portal_hub` with
-  no type, and then acts on what it settled as, unless the hub reads it DISCONNECTED, and not ACTIVE since, for 60
-  seconds, which refuses the decommission as below. Settled paused or suspended, it is deleted without a drain. Settled
+  no type, and then acts on what it settled as, unless the hub refuses it after the grace, which refuses the
+  decommission as below. Settled paused or suspended, it is deleted without a drain. Settled
   as anything else, as when someone changes the type back, the spoke writes again, so the role drains it as any
   read-write portal first; deciding from the first read would delete it with no drain and no consent. A wait that fails
   without `drained: true` fails before any delete. A delete without force removes both records of such a portal. This
@@ -411,8 +408,9 @@ A portal needs no drain in four cases:
   Each side reads a pause or a suspension DISCONNECTED for a few seconds as it starts and again as it settles, and a
   delete during the transition is refused by the server. The role does not refuse the portal for that status: it waits
   for one under way to settle, which for a paused portal ends once it reads ACTIVE, after that window. `portal_spoke`
-  and `portal_hub` then wait while a portal that reads paused or suspended also reads DISCONNECTED, for 60 seconds at
-  most before the delete, the grace `portal_hub` already gives a DEGRADED hub portal below 7.10.3, and up to
+  and `portal_hub` then wait while a portal that reads paused or suspended also reads DISCONNECTED, for the grace that
+  the `allow_data_loss` option of `portal_hub` describes before the delete, which it already gives a DEGRADED hub portal
+  below 7.10.3, and up to
   `wait_timeout` for the hub's record after the spoke's delete, which reads DELETING. They refuse it only if it still
   does, saying that the other side may be lost. The wait keys on the type the portal reads. A portal still PAUSING or
   SUSPENDING from read-write reads `read_only` within seconds of the change while the link is up, and `read_write` with
@@ -424,12 +422,12 @@ A portal needs no drain in four cases:
   No pair tried a forced delete of a hub record still PAUSING or SUSPENDING, so the hub's delete may fail; the role's
   task for it then fails with the module's message, after the spoke portal is already deleted. Without it, outside check
   mode, the decommission of a portal that is PAUSING or SUSPENDING and DISCONNECTED waits through `portal_hub` and is
-  refused with the refusal above after 60 seconds, or with a timeout in its place if `portal_pair_wait_timeout` runs out
+  refused with the refusal above after the grace, or with a timeout in its place if `portal_pair_wait_timeout` runs out
   first. A portal that was PAUSING, settles as paused and then reads DISCONNECTED because the spoke was lost, ends the
-  wait after 60 seconds too, unless `portal_pair_wait_timeout` runs out first, and `portal_hub` returns `drained: true`
+  wait the same way, and `portal_hub` returns `drained: true`
   with its refusal, as its `RETURN` says. The role does not fail on that. It takes the portal as settled paused, or
   suspended for a suspension, as it takes one it found paused, and goes on to the deletes without a drain. Without
-  `portal_pair_allow_data_loss`, the spoke portal's delete comes first and refuses after its 60 seconds while the spoke
+  `portal_pair_allow_data_loss`, the spoke portal's delete comes first and refuses after its grace while the spoke
   reads its record DISCONNECTED, saying that the pause drained the spoke, or fails to connect when the spoke does not
   answer; either way nothing is deleted on either side. When the spoke reads itself ACTIVE, its delete goes through, and
   if the hub's record is left, the hub's delete refuses it after its own wait, as for a portal found paused at the

@@ -39,8 +39,17 @@ description:
     system, fails the take at the first path the caller gives. At any other path the take reads the lock there. With no
     lock, it skips the path with a warning that starts
     C(Took no lock at <path>, since this run cannot write <directory>). A live lock refuses as above, and a lock whose
-    run is gone or whose lease has run out fails the take, since taking it over needs the write.
-    A path that cannot be read refuses, naming it.
+    run is gone or whose lease has run out fails the take, since this run cannot remove it without the write. A user who
+    can write the directory can remove the lock, but this user's next run still cannot write the directory, so it takes
+    no lock there; only a run by a user who can write it takes a new one. Making the directory writable lets the next
+    run take that lock over. On a read-only file system no user can write the directory, so the refusal says to make
+    that file system writable, after which a run takes the lock over, or to remove the lock where it can be written.
+    A path that cannot be read refuses, naming it. For lack of permission, when the nearest of the lock and the
+    directories above it whose owner this user can read belongs to another user, the refusal ends with a sentence that
+    names it and says that the directories and locks a run creates are owner-only, and to run every restore and upgrade
+    of a host as one user, or to give each user an inventory in a directory of their own, since a run also locks under
+    C(artifacts) beside its inventory, and their own C(replication_pair_artifact_dir) and C(edge_rebuild_artifact_dir)
+    where those are set.
   - O(paths) takes one lock as several files, such as the edge's lock under each directory two runs may keep their
     files in. Each file is a lock of its own as above. The call resolves each path's directory as the kernel does,
     through symbolic links and then C(..), and takes each file once, in sorted order, with one token, so two runs whose
@@ -77,7 +86,8 @@ options:
       - The token of the lock this run holds, as the take returned it in C(token). Required with O(state=absent).
       - With O(state=present), the take renews the lock that holds it, and fails when the lock no longer does. Without
         it, a take never renews, so a second import of the playbook in the same process takes a lock of its own.
-      - With O(state=absent), the empty string removes nothing, as after a take that failed.
+      - With O(state=absent), the empty string removes nothing, as after a take that failed, and reads no lock, so a lock
+        the removal cannot read fails nothing.
     type: str
   host:
     description:

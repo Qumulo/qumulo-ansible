@@ -184,9 +184,13 @@
     - name: Wait for every relationship's sync together, then cut each over
       when: replication_failover_waiting | length > 0
       block:
-        - name: Note when the waits start
+        # The batch of forks this host waits in, 1 for the first, is taken with the start fact, before any host waits,
+        # as sync_move.yml's comment says.
+        - name: Note when the waits start, and the host's batch of forks
           ansible.builtin.set_fact:
             replication_failover_sync_started: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+            # same on ansible-core 2.16: its readers take it with | int
+            replication_failover_sync_batch: "{{ (ansible_play_batch + [inventory_hostname]).index(inventory_hostname) // ansible_forks | int + 1 }}"
 
         - name: Wait for the waiting relationships' syncs, those on one target host together
           ansible.builtin.include_tasks: sync.yml

@@ -30,6 +30,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.restore_record impo
     LOCK_GUARD,
     LOCK_TEMPORARY,
     Controller,
+    another_users,
     is_lock,
     iso,
     liveness,
@@ -137,7 +138,7 @@ class RestoreLock:
 
     def skip(self, error, reason, now, found):
         """Skips the lock, with a warning, when it is skippable and found, the lock there, is None; else refuses a live
-        lock, refuses one the run would have to write to take over, and raises error when there is none."""
+        lock, refuses one held by no run, which the run cannot remove, and raises error when there is none."""
         if self.skippable and found is None:
             self.skipped = True
             self.warnings.append(
@@ -147,9 +148,15 @@ class RestoreLock:
             return
         if found is not None:
             directory = self.nearest_directory()
+            held = f"Could not take {self.path}: the lock there, {self.left_by(found, now)}, is held by no run, but this run cannot remove it, since"
+            if error.errno == errno.EROFS:
+                # No user can write the directory while its file system is mounted read-only.
+                raise AnsibleActionFail(
+                    f"{held} {directory} is on a read-only file system. Make that file system writable, after which a run takes the lock "
+                    f"over, or remove {self.path} where that file system can be written."
+                )
             raise AnsibleActionFail(
-                f"Could not take {self.path}: it holds a lock {self.left_by(found, now)}, and taking it over needs the write this run lacks on "
-                f"{directory} ({reason}). Make {directory} writable, or have a user who can write it remove the lock."
+                f"{held} it cannot write {directory} ({reason}). A user who can write {directory} must remove {self.path}, or make {directory} writable."
             )
         raise error
 
@@ -231,8 +238,9 @@ class RestoreLock:
         return True
 
     def remove(self):
-        """Removes the lock when this process took it with this run's token, read again under the guard; whether it did."""
-        if not self.mine(self.read()):
+        """Removes the lock when this process took it with this run's token, read again under the guard; whether it did.
+        Without a token, as after a take that failed, it reads nothing, so a lock it cannot read fails nothing."""
+        if not self.token or not self.mine(self.read()):
             return False
         if self.check_mode:
             return True
@@ -299,6 +307,9 @@ class RestoreLock:
                 f"Could not read {self.path}: it is empty or holds no whole JSON document, as a crash of the controller that wrote it can "
                 f"leave it. Confirm that no run on {self.host} is under way, then remove the file by hand."
             ) from None
+        except PermissionError as e:
+            # Not from e: Ansible would add e's message after the advice.
+            raise AnsibleActionFail(f"Could not read {self.path}: {e}{another_users(self.path)}") from None
         except OSError as e:
             raise AnsibleActionFail(f"Could not read {self.path}: {e}") from e
         if not is_lock(found):

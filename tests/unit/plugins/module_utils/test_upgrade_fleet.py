@@ -908,6 +908,142 @@ def test_a_run_holding_any_lock_the_run_takes_is_left_to_the_take():
     assert warned(result, "W1") == []
 
 
+def stopped_w1(host, edge, liveness, path="/inv/artifacts/a/restore/lock", records="/srv/old", copies=None, holder="a restore"):
+    left = "which started at 2026-11-04T09:00:00.000Z and is gone" if liveness == "gone" else "whose lease ran out at 2026-11-05T09:00:00.000Z"
+    copies = copies or [path]
+    if len(copies) == 1:
+        remove = f"{copies[0]} by hand if it is still there"
+    else:
+        remove = f"by hand each lock that names {records} and is still there, {', '.join(copies[:-1])} and {copies[-1]}"
+    return (
+        f"{host}: a restore lock, {path}, left by ansible-playbook process 41872 on ctl01, {left}, shows that {holder} of {edge} stopped. "
+        f"That run keeps its records under {records}, which this run does not scan. The upgrade goes on, and restarts {host} between two "
+        f"of the restore's steps. Afterwards, on ctl01, the controller that ran it, run ansible-playbook qumulo.cluster.replication_restore "
+        f"-i <inventory> -l {edge} -e replication_pair_artifact_dir={records}, which finishes the restore and removes the record. Once it has "
+        f"finished, remove {remove}, since that restore removes only the locks under its own directories."
+    )
+
+
+A_LOCKS = ["/inv/pair/a/restore/lock", "/inv/artifacts/a/restore/lock"]
+
+
+@pytest.mark.parametrize("liveness", ["gone", "expired"])
+def test_w1_for_a_lock_whose_run_is_gone_and_whose_records_are_outside_every_scanned_directory(liveness):
+    """The lock marks a restore that stopped, and the scan reads none of its records; the run takes the lock over, so
+    the plan names the restore to finish, for the edge and for a target of the edge that the run moves."""
+    lock = scanned_lock("a", liveness, artifact_dir="/srv/old", path="/inv/artifacts/a/restore/lock")
+
+    result = fleet(
+        fleet_host("a", relationships=replicates("dr"), restore_locks=A_LOCKS),
+        fleet_host("dr", restore_locks=["/inv/artifacts/dr/restore/lock"]),
+        restore_files={"records": [], "locks": [lock]},
+    )
+
+    assert "a" in result["lock_hosts"]
+    assert result["lock_elsewhere"] == {}
+    assert warned(result, "W1") == [stopped_w1("a", "a", liveness), stopped_w1("dr", "a", liveness)]
+
+
+def test_w1_for_a_gone_lock_of_a_host_outside_the_run_whose_target_it_moves():
+    lock = scanned_lock("out", "gone", artifact_dir="/srv/old")
+
+    result = fleet(
+        fleet_host("a", restore_locks=A_LOCKS),
+        fleet_host("out", "7.11.0", relationships=replicates("a"), restore_locks=["/inv/artifacts/out/restore/lock"]),
+        limit=["a"],
+        restore_files={"records": [], "locks": [lock]},
+    )
+
+    assert warned(result, "W1") == [stopped_w1("a", "out", "gone", path=f"{RESTORE_DIR.format('out')}/lock")]
+
+
+def test_one_stopped_restore_s_locks_under_several_directories_give_one_w1():
+    copies = copies_of(scanned_lock("a", "gone", artifact_dir="/srv/old"), "/inv/artifacts", "/inv/pair")
+
+    result = fleet(fleet_host("a", restore_locks=A_LOCKS), restore_files={"records": [], "locks": copies})
+
+    assert warned(result, "W1") == [stopped_w1("a", "a", "gone", copies=["/inv/artifacts/a/restore/lock", "/inv/pair/a/restore/lock"])]
+
+
+def test_two_stopped_runs_that_share_a_records_directory_give_one_w1_true_of_each_lock():
+    """One resume finishes the records of both, so one W1 names the first lock's run, and the locks to remove by the
+    directory they name rather than as copies of that lock."""
+    first = scanned_lock("a", "gone", artifact_dir="/srv/old", path="/inv/artifacts/a/restore/lock")
+    second = {**scanned_lock("a", "expired", artifact_dir="/srv/old", pid=51234, controller="ctl02"), "path": "/inv/pair/a/restore/lock"}
+
+    result = fleet(fleet_host("a", restore_locks=A_LOCKS), restore_files={"records": [], "locks": [first, second]})
+
+    assert warned(result, "W1") == [stopped_w1("a", "a", "gone", copies=["/inv/artifacts/a/restore/lock", "/inv/pair/a/restore/lock"])]
+
+
+def test_the_w1_for_a_stopped_run_names_its_holder():
+    """A lock another holder took with an artifact_dir, as replication_restore_lock lets a playbook do, is named by it."""
+    lock = scanned_lock("out", "gone", holder="nightly-restore", artifact_dir="/srv/old")
+
+    result = fleet(
+        fleet_host("a", restore_locks=A_LOCKS),
+        fleet_host("out", "7.11.0", relationships=replicates("a"), restore_locks=["/inv/artifacts/out/restore/lock"]),
+        limit=["a"],
+        restore_files={"records": [], "locks": [lock]},
+    )
+
+    assert warned(result, "W1") == [stopped_w1("a", "out", "gone", path=f"{RESTORE_DIR.format('out')}/lock", holder="a nightly-restore")]
+
+
+def test_the_w1_for_a_stopped_restore_of_a_host_given_no_restore_locks_names_its_records_directory():
+    """A restore reads its records under the first of its host's directories, so the command names the stopped
+    restore's directory even when the plan knows none of the host's."""
+    lock = {**scanned_lock("out", "gone", artifact_dir="/srv/old"), "path": "/inv/artifacts/out/restore/lock"}
+
+    result = fleet(
+        fleet_host("a", restore_locks=A_LOCKS),
+        fleet_host("out", "7.11.0", relationships=replicates("a")),
+        limit=["a"],
+        restore_files={"records": [], "locks": [lock]},
+    )
+
+    assert warned(result, "W1") == [stopped_w1("a", "out", "gone", path="/inv/artifacts/out/restore/lock")]
+
+
+@pytest.mark.parametrize(
+    "records",
+    ["/inv/pair", "/inv/./pair/", "/inv/rebuild"],
+    ids=["a directory the run takes", "another spelling of it", "another host's directory"],
+)
+def test_no_w1_for_a_gone_lock_whose_records_are_in_a_scanned_directory(records):
+    """The scan reads every host's directories, so a record there has its own W1, and no record there means none is open."""
+    lock = scanned_lock("a", "gone", artifact_dir=records)
+
+    result = fleet(
+        fleet_host("a", restore_locks=A_LOCKS),
+        fleet_host("idle", "7.11.0", restore_locks=["/inv/rebuild/idle/restore/lock"]),
+        limit=["a"],
+        restore_files={"records": [], "locks": [lock]},
+    )
+
+    assert warned(result, "W1") == []
+
+
+def test_no_w1_for_a_gone_lock_whose_records_are_where_the_scan_found_a_file():
+    """A plan given no restore_locks still knows the scan read each directory it found a file under."""
+    lock = scanned_lock("a", "gone", artifact_dir="/inv/elsewhere")
+    other = {**scanned_lock("b", "gone"), "path": "/inv/elsewhere/b/restore/lock"}
+
+    result = fleet(fleet_host("a"), restore_files={"records": [], "locks": [lock, other]})
+
+    assert warned(result, "W1") == []
+
+
+def test_no_w1_for_a_gone_lock_whose_records_are_where_the_scan_found_a_record():
+    """The record there has its own W1, which names the restore to finish."""
+    lock = scanned_lock("a", "gone", artifact_dir="/inv/elsewhere")
+    record = {**scanned_record("a", "dr"), "path": f"/inv/elsewhere/a/restore/{'a' * 64}.yml"}
+
+    result = fleet(fleet_host("a"), restore_files={"records": [record], "locks": [lock]})
+
+    assert warned(result, "W1") == [record_w1("a", "a").replace(RESTORE_DIR.format("a"), "/inv/elsewhere/a/restore")]
+
+
 def test_a_lock_or_record_the_scan_lists_under_two_spellings_is_warned_once():
     """W1 for a lock of a host the run does not lock, and for a record, is given once per file."""
     lock, record = scanned_lock("out"), scanned_record("a", "dr")
@@ -1358,6 +1494,31 @@ def test_one_peer_wait_per_peer_step_however_many_hubs_and_sources():
 
     assert upgrade_fleet.hop_lease(one, TIMEOUTS) - upgrade_fleet.hop_lease(one, without_peers) == 14
     assert upgrade_fleet.hop_lease(many, TIMEOUTS) - upgrade_fleet.hop_lease(many, without_peers) == 14
+
+
+@pytest.mark.parametrize(("forks", "batches"), [(1, 2), (2, 1), (None, 1)])
+def test_the_plans_lease_counts_the_peer_waits_for_each_batch_of_forks_of_the_hosts_that_read_them(forks, batches):
+    """The lease counts each component's spokes in the play, or its hub when it has none, as the hosts that may read its
+    portals, here a1 and b1, and at forks below them a reader waits for a fork, with one peer timeout for each batch up to
+    its own (#655)."""
+    hosts = [fleet_host("hubA"), fleet_host("a1", hub="hubA"), fleet_host("hubB"), fleet_host("b1", hub="hubB")]
+
+    with_peers = hop_of(*hosts, timeouts=TIMEOUTS, forks=forks)["lease"]
+    without_peers = hop_of(*hosts, timeouts={**TIMEOUTS, "peer": 0}, forks=forks)["lease"]
+
+    assert with_peers - without_peers == 2 * 7 * batches
+
+
+@pytest.mark.parametrize(("forks", "batches"), [(1, 2), (2, 1)])
+def test_the_plans_lease_counts_a_hub_s_spokes_as_its_readers_since_they_read_once_the_hub_leaves_the_play(forks, batches):
+    """A hub that fails during the hop leaves the play, and each of its spokes in the play then waits on the portals in
+    its place, so the lease counts the spokes' batches of forks (#655)."""
+    hosts = [fleet_host("hubA"), fleet_host("a1", hub="hubA"), fleet_host("a2", hub="hubA")]
+
+    with_peers = hop_of(*hosts, timeouts=TIMEOUTS, forks=forks)["lease"]
+    without_peers = hop_of(*hosts, timeouts={**TIMEOUTS, "peer": 0}, forks=forks)["lease"]
+
+    assert with_peers - without_peers == 2 * 7 * batches
 
 
 def test_the_plans_lease_uses_the_longer_request_timeout_below_7_10_3():

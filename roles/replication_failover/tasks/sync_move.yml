@@ -11,6 +11,12 @@
 # replication_failover_poll_allowance more since they began: a poll whose connection hangs cannot stretch them past
 # that, and none whose polls take under 10 seconds on average, as an answering cluster's do, ends sooner than its
 # retries would.
+#
+# A linear play hands its hosts the forks in ansible_play_batch's order, and a host past the first batch gets one only
+# when a wait ahead of it ends, while its clock has run since the start fact. So the clock is one clock for each batch
+# of forks up to the host's own, replication_failover_sync_batch, which main.yml takes with the start fact, and the
+# retries count the time since the start fact less the clocks of the batches ahead. The play's other hosts may not wait
+# at all, which only gives this host more time.
 - name: Fix the recovery points this move waits past
   ansible.builtin.set_fact:
     replication_failover_sync_past: "{{ replication_failover_moved_past }}"
@@ -21,16 +27,24 @@
     gather_subset: [source]
     retry_timeout: 0
   register: replication_failover_sync_read
+  # The wait only reads, and its clock counts batches of forks, so it runs as wide as forks under any throttle a
+  # caller's play puts around the role: an explicit 0 outranks an inherited one.
+  throttle: 0
   until: >-
     (replication_failover_sync_read.replication is not defined and replication_failover_sync_read is not qumulo.cluster.polled_past)
     or replication_failover_sync_lagging | length == 0
-    or replication_failover_sync_started | qumulo.cluster.seconds_since
-       >= (replication_failover_sync_timeout | int / 5) | round(0, 'ceil') * (5 + replication_failover_poll_allowance | int)
+    or replication_failover_sync_started | qumulo.cluster.seconds_since >= replication_failover_sync_clock | int * replication_failover_sync_batch | int
   retries: >-
-    {{ [((replication_failover_sync_timeout | int - replication_failover_sync_started | qumulo.cluster.seconds_since) / 5) | round(0, 'ceil') | int, 0]
-       | max }}
+    {{ [((replication_failover_sync_timeout | int
+          - [replication_failover_sync_started | qumulo.cluster.seconds_since
+             - replication_failover_sync_clock | int * (replication_failover_sync_batch | int - 1), 0] | max) / 5)
+        | round(0, 'ceil') | int, 0] | max }}
   delay: 5
   failed_when: false
+  vars:
+    # same on ansible-core 2.16: its readers take it with | int
+    replication_failover_sync_clock: >-
+      {{ (replication_failover_sync_timeout | int / 5) | round(0, 'ceil') | int * (5 + replication_failover_poll_allowance | int) }}
 
 # A read the wait polls past ends it only at its timeout, once its retries or its clock have run out.
 - name: Fail when the recovery points could not be read

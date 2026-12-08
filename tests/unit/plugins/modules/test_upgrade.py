@@ -282,6 +282,22 @@ def test_a_done_commit_whose_file_system_never_answers_in_the_time_left_is_done_
     assert len(requests(fake, ROOT)) > 1
 
 
+def test_a_done_commit_whose_root_read_is_refused_at_once_notes_the_refusal_without_the_time_left(fake, run_module, fake_clock):
+    # Issue #655: a 403 ends the root read at once, so the note neither gives seconds nor blames a reboot.
+    fake.serve(ROOT, {"error_class": "fs_access_denied_error", "description": "access denied"}, status=403)
+    expect_commit_from_prepared(fake)
+    expect_rolling_done(fake)
+
+    result = run_module(upgrade, args(wait_timeout=60))
+
+    assert_ok(result)
+    assert (result["changed"], result["to"]) == (True, {"version": "7.11.0", "build": NEW_BUILD})
+    refused = f"GET {ROOT} failed: HTTP 403 fs_access_denied_error: access denied (the file system's permissions deny the API user this access)"
+    noted = [note for note in result["notes"] if note.startswith(f"{HOST}'s commit is done")]
+    assert noted == [f"{HOST}'s commit is done; its file system could not be read: {refused}"]
+    assert len(requests(fake, ROOT)) == 1
+
+
 def test_each_phase_starts_a_deadline_of_its_own(fake, run_module, fake_clock):
     expect_reads(fake)
     expect_prepare(fake)
@@ -878,7 +894,7 @@ def test_f32_without_commit_record_says_none_was_written(fake, run_module):
 
     result = run_module(upgrade, args(wait_timeout=10))
 
-    unanswered = f"https://{HOST}:8000 unreachable at the end of its retry limit (0s): [Errno 111] Connection refused"
+    unanswered = f"https://{HOST}:8000 unreachable: [Errno 111] Connection refused"
     assert result["msg"] == f32_unread(f"not answering ({unanswered})")
 
 
@@ -951,8 +967,7 @@ def test_a_reboot_wait_that_outlasts_reboot_timeout_on_a_failed_read_quotes_the_
     result = run_module(upgrade, args(reboot_timeout=60))
 
     assert result["msg"].startswith(
-        f"{HOST} still reads REBOOTING after 60 seconds, with 2 of 4 nodes rebooted, and its last read failed: not answering "
-        f"(https://{HOST}:8000 unreachable at the end of its retry limit (0s): "
+        f"{HOST} still reads REBOOTING after 60 seconds, with 2 of 4 nodes rebooted, and its last read failed: not answering (https://{HOST}:8000 unreachable: "
     )
     assert result["msg"].endswith("). Wait for the reboot to finish, then run the upgrade again, or raise reboot_timeout.")
     assert "cluster_unanswered" not in result, "the wait ran out; it is not the read's own failure"
@@ -1087,6 +1102,183 @@ def test_a_lost_prepare_answer_after_a_failed_last_read_quotes_the_failure(fake,
     result = run_module(upgrade, args(state="prepared"))
 
     assert result["msg"] == f28().replace("still reads IDLE,", f"still reads IDLE{last_read_failed(STATUS)},")
+
+
+# Issue #655: a wait none of whose polls answered names what was read before it began and says that nothing has been
+# read since, as F32 does, where it said the host "still reads" that state.
+NONE_ANSWERED = f", and its last read failed: not answering (https://{HOST}:8000 unreachable: [Errno 111] Connection refused)"
+
+
+def refuse_polls(fake, *paths, passes=1):
+    for _pass in range(passes):
+        for path in paths:
+            fake.expect("GET", path, raises=UNANSWERED)
+
+
+def test_a_reboot_wait_none_of_whose_polls_answered_names_the_state_read_before_it(fake, run_module):
+    expect_reads(fake, status("REBOOTING", target="7.10.3"), reboots=reboot("REBOOT_IN_PROGRESS", 1, 4))
+    refuse_polls(fake, STATUS, REBOOT, passes=2)
+
+    result = run_module(upgrade, args(reboot_timeout=60))
+
+    assert result["msg"] == (
+        f"{HOST} read REBOOTING, with 1 of 4 nodes rebooted, when the wait began, and after 60 seconds nothing has been read from "
+        f"it since{NONE_ANSWERED}. Wait for the reboot to finish, then run the upgrade again, or raise reboot_timeout."
+    )
+
+
+def test_a_reboot_wait_none_of_whose_polls_answered_names_the_upgrade_status_it_read_beside_the_reboot(fake, run_module):
+    """At the target, a reboot under way with the upgrade status IDLE: the message names IDLE, the state read, beside the
+    reboot status's counts."""
+    on(fake, "7.11.0", NEW_BUILD)
+    expect_reads(fake, status("IDLE"), reboots=reboot("REBOOT_IN_PROGRESS", 1, 4))
+    refuse_polls(fake, STATUS, REBOOT, passes=2)
+
+    result = run_module(upgrade, args(reboot_timeout=60))
+
+    assert result["msg"] == (
+        f"{HOST} read IDLE, with 1 of 4 nodes rebooted, when the wait began, and after 60 seconds nothing has been read from "
+        f"it since{NONE_ANSWERED}. Wait for the reboot to finish, then run the upgrade again, or raise reboot_timeout."
+    )
+
+
+def test_a_reboot_wait_after_a_prepare_409_still_rebooting_none_of_whose_polls_answered_names_the_409(fake, run_module):
+    """The 409 says the cluster is still rebooting; nothing was read as REBOOTING, and the reboot status read before the
+    prepare is not the reboot's, so the message names the 409 and no counts."""
+    expect_reads(fake)
+    expect_prepare(fake, status_code=409, response=STILL_REBOOTING)
+    refuse_polls(fake, STATUS, REBOOT, passes=2)
+
+    result = run_module(upgrade, args(state="prepared", reboot_timeout=60))
+
+    assert result["msg"] == (
+        f"{HOST} answered the prepare that it is still rebooting from the previous upgrade, and after 60 seconds nothing has "
+        f"been read from it since{NONE_ANSWERED}. Wait for the reboot to finish, then run the upgrade again, or raise reboot_timeout."
+    )
+
+
+def test_a_reboot_wait_of_0_seconds_names_the_status_it_began_on_and_no_failure(fake, run_module):
+    """A reboot_timeout of 0 makes no poll: the message names the status read before the wait, and no last read."""
+    expect_reads(fake, status("REBOOTING", target="7.10.3"), reboots=reboot("REBOOT_IN_PROGRESS", 1, 4))
+
+    result = run_module(upgrade, args(reboot_timeout=0))
+
+    assert result["msg"] == (
+        f"{HOST} read REBOOTING, with 1 of 4 nodes rebooted, when the wait began, and after 0 seconds nothing has been read "
+        "from it since. Wait for the reboot to finish, then run the upgrade again, or raise reboot_timeout."
+    )
+
+
+def test_a_reboot_wait_of_0_seconds_after_a_prepare_409_still_rebooting_names_the_409(fake, run_module):
+    expect_reads(fake)
+    expect_prepare(fake, status_code=409, response=STILL_REBOOTING)
+
+    result = run_module(upgrade, args(state="prepared", reboot_timeout=0))
+
+    assert result["msg"] == (
+        f"{HOST} answered the prepare that it is still rebooting from the previous upgrade, and after 0 seconds nothing has "
+        "been read from it since. Wait for the reboot to finish, then run the upgrade again, or raise reboot_timeout."
+    )
+
+
+def test_a_preflight_wait_none_of_whose_polls_answered_names_the_reason_read_before_it(fake, run_module):
+    work = {"is_blocked": True, "cluster_degraded": False, "blocked_reason": "Background work is running."}
+    expect_reads(fake, blocked=work)
+    refuse_polls(fake, BLOCKED, passes=2)
+
+    result = run_module(upgrade, args(wait_timeout=10))
+
+    assert result["msg"] == (
+        f"{HOST} read blocked when the wait began: Background work is running. After 10 seconds nothing has been read from it "
+        f"since{NONE_ANSWERED}. On a large file system the background work can take longer; run the upgrade again, which picks up "
+        "where it stopped, or raise wait_timeout."
+    )
+
+
+def test_a_protection_wait_none_of_whose_polls_answered_names_the_tolerance_read_before_it(fake, run_module):
+    expect_reads(fake, status("PREPARED", rolling=False), protect=protection(2, 1))
+    fake.expect("GET", BLOCKED, response=NOT_BLOCKED)
+    fake.expect("GET", PROTECTION, response=protection(2, 1))
+    refuse_polls(fake, PROTECTION, passes=2)
+
+    result = run_module(upgrade, ready_args(reboot="all"))
+
+    assert result["msg"] == (
+        f"{HOST}: its current node fault tolerance read 1 of its configured 2 when the wait began. After 10 seconds nothing has "
+        f"been read from it since{NONE_ANSWERED}. An all-at-once reboot waits for a full reprotect with every node armed. Nothing "
+        "was committed. Run the upgrade again once the cluster has finished reprotecting, or raise wait_timeout."
+    )
+
+
+def test_a_wait_for_a_preparing_started_elsewhere_none_of_whose_polls_answered_names_the_state_read_before_it(fake, run_module):
+    expect_reads(fake, status("PREPARING"))
+    refuse_polls(fake, STATUS, passes=2)
+
+    result = run_module(upgrade, args(state="prepared", wait_timeout=10))
+
+    assert result["msg"] == (
+        f"{HOST} read PREPARING with {IMAGE} when the wait began: another prepare of this image was under way. After 10 seconds "
+        f"nothing has been read from it since{NONE_ANSWERED}. Wait for the prepare to finish, then run the upgrade again."
+    )
+
+
+def test_a_prepare_wait_none_of_whose_polls_answered_says_none_was_read_since_the_prepare_was_accepted(fake, run_module):
+    expect_reads(fake)
+    expect_prepare(fake)
+    refuse_polls(fake, STATUS, passes=3)
+
+    result = run_module(upgrade, args(state="prepared", wait_timeout=10))
+
+    assert result["changed"] is True
+    assert result["msg"] == (
+        f"{HOST} accepted the prepare of {IMAGE}, and after 10 seconds nothing has been read from it since{NONE_ANSWERED}. Run the "
+        "upgrade again, which reads the status before it prepares."
+    )
+
+
+def test_a_prepare_wait_none_of_whose_polls_answered_after_the_lost_answer_was_found_preparing_names_that_read(fake, run_module):
+    expect_reads(fake)
+    expect_prepare(fake, raises=LOST)
+    fake.expect("GET", STATUS, response=status("PREPARING"))
+    refuse_polls(fake, STATUS, passes=2)
+
+    result = run_module(upgrade, args(state="prepared", wait_timeout=10))
+
+    assert (result["changed"], result["prepared"]) == (True, True)
+    assert result["msg"] == (
+        f"{HOST} read PREPARING with {IMAGE}, and after 10 seconds nothing has been read from it since{NONE_ANSWERED}. Run the "
+        "upgrade again, which reads the status before it prepares."
+    )
+
+
+def test_a_prepare_409_wait_none_of_whose_polls_answered_says_none_was_read_since_the_409(fake, run_module):
+    expect_reads(fake)
+    expect_prepare(
+        fake, status_code=409, response={"error_class": "upgrade_already_in_progress_error", "description": "A previous upgrade is already preparing."}
+    )
+    refuse_polls(fake, STATUS, passes=541)
+
+    result = run_module(upgrade, args(state="prepared"))
+
+    assert result["msg"] == (
+        f"{HOST} answered that another prepare is under way, and after 2700 seconds nothing has been read from it since{NONE_ANSWERED}. "
+        "Wait for it to finish, then run the upgrade again."
+    )
+
+
+def test_a_lost_prepare_answer_none_of_whose_polls_answered_names_no_status(fake, run_module):
+    expect_reads(fake)
+    expect_prepare(fake, raises=LOST)
+    refuse_polls(fake, STATUS, passes=541)
+
+    result = run_module(upgrade, args(state="prepared"))
+
+    assert (result["changed"], result["maybe_applied"]) == (True, True)
+    assert result["msg"] == (
+        f"{HOST}: the prepare's answer was lost, and after 2700 seconds nothing has been read from it since{NONE_ANSWERED}, so the "
+        f"prepare may or may not have been applied. Every node of {HOST} must reach {IMAGE} from its own network. Run the upgrade "
+        "again, which reads the status before it prepares."
+    )
 
 
 @pytest.mark.parametrize(

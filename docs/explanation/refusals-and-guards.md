@@ -152,7 +152,8 @@ loss. A consent is an option of the module that refused, so its name says what i
   run. It does not lift the refusals that the cluster itself would make, the cloud refusal, the second tenant while a
   tenant holds a backend network, the delete of a tenant that holds a network, share or export, or a write that would
   leave no tenant. A rebuild's preflight does not let a cut through on an edge that forms host-managed again ([Step 2 on
-  the edge the pass leaves](rebuilds.md#step-2-on-the-edge-the-pass-leaves)).
+  the edge the pass leaves](rebuilds.md#step-2-on-the-edge-the-pass-leaves)), or, on managed networking where the edge's network document has managed interfaces, one on a write
+  that leaves one tenant ([Step 2 on managed networking](rebuilds.md#step-2-on-managed-networking)).
 - `allow_admin_password_change` accepts a change to the password of `admin`. The server also applies it to the operating
   system's console and SSH password of every node (G-ADMIN-OS), which is a larger change than one cluster user's
   password. [`playbooks/admin_password_rotate.yml`](../../playbooks/admin_password_rotate.yml) sets it for the run that
@@ -165,15 +166,13 @@ loss. A consent is an option of the module that refused, so its name says what i
   DISCONNECTED status and reads a spoke it cannot reach DEGRADED, as it reads a reachable spoke in trouble, so there
   whether the spoke is lost is not known. A Qumulo Core 7.10.0.3 hub also reads a record DEGRADED for a few seconds
   after a forced delete of a reachable spoke's portal, so below 7.10.3 `portal_hub`, without `allow_data_loss` and with
-  `wait`, first waits while the record reads DEGRADED: 60 seconds at most (`wait_timeout` if that is shorter) for a
-  record that is not DELETING, and `wait_timeout` for a DELETING one, counting only polls that read the record. If
-  it still reads DEGRADED, the module refuses it the same way and says that whether the spoke is lost is not known.
+  `wait`, first waits while the record reads DEGRADED, as the `allow_data_loss` option of `portal_hub` describes. If it
+  still reads DEGRADED, the module refuses it the same way and says that whether the spoke is lost is not known.
   Without `wait`, or in check mode, it refuses at once.
   A paused or suspended portal loses nothing to the forced delete, since the pause or the suspension drained the spoke
   into the hub. Each side reads such a portal DISCONNECTED for a few seconds as the pause starts and as it settles, so
   both modules, without `allow_data_loss` and with `wait`, first wait for a portal that reads paused or suspended to
-  stop reading DISCONNECTED, up to 60 seconds of polls that read the record (`wait_timeout` if that is shorter), and up to
-  `wait_timeout` for a record that is DELETING, as the hub's record reads after the spoke's delete. If it still reads
+  stop reading DISCONNECTED, for the wait that the `allow_data_loss` option of each module describes. If it still reads
   DISCONNECTED, they refuse it, saying that the other side may be lost and that a forced delete loses no spoke writes.
   Without `wait`, or in check mode, they refuse at once. The wait keys on the type the portal reads: a portal still
   PAUSING or SUSPENDING from read-write reads `read_only` within seconds of the change while the link is up, and

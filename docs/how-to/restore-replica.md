@@ -244,8 +244,9 @@ renamed.
 
 ## Find and clear restore records and locks
 
-An upgrade warns of a restore record, or of a live lock of a host it does not lock, when either names a host it moves
-(W1); it fails a host it locks that has a live lock (F22); and a restore stops on a file it cannot read.
+An upgrade warns of a restore record, of a live lock of a host it does not lock, or of a `gone` or `expired` lock that
+names a records directory it did not scan, when any of them names a host it moves (W1); it fails a host it locks that
+has a live lock (F22); and a restore stops on a file it cannot read.
 To see every restore record, lock and unreadable file on the controller before any of these, list them with
 [replication_restore_info](../../plugins/modules/replication_restore_info.py).
 It reads the files and nothing else: it sends no request to a cluster and changes nothing.
@@ -301,6 +302,18 @@ It reads the files and nothing else: it sends no request to a cluster and change
    A lock outside the host's own directory, as under a directory a variable named earlier, is never taken over by a run
    under the present settings.
    Remove it by hand once it is `gone`, or `expired` and its run has ended.
+
+   A `gone` or `expired` lock whose `artifact_dir` the upgrade does not scan, such as a directory a variable named
+   earlier, belongs to a run that stopped with its records there, and an upgrade that moves or reboots its host or
+   one of the host's targets warns of it (W1) when a copy of the lock lies under a directory the upgrade scans: the
+   directories set now, or `artifacts` beside the inventory.
+   It never warns of a copy found only under an old directory you listed in step 1, which it never reads
+   ([Restore locks](../reference/upgrade.md#restore-locks) gives the scan's limits).
+   Finish that restore before you remove the lock, from the controller in `controller`:
+
+   ```sh
+   ansible-playbook qumulo.cluster.replication_restore -i inventory -l edge01 -e replication_pair_artifact_dir=<artifact_dir>
+   ```
 
 4. Read each unreadable file.
    `unreadable` lists a file named like a record that is not a restore record this collection reads, and a `lock` that

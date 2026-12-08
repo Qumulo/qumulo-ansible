@@ -591,7 +591,9 @@ class QumuloClient:
                         f"{method} {path}: the connection was lost after the request was sent; the change may or may not have been applied"
                     ) from None
                 if self.clock() >= deadline:
-                    raise QumuloUnreachable(f"{self.base} unreachable at the end of its retry limit ({limit.seconds:.0f}s): {reason}") from None
+                    # A wait's poll is sent with retry_timeout 0, and "(0s)" would read as a retry_timeout to raise.
+                    named = f" at the end of its retry limit ({limit.seconds:.0f}s)" if round(limit.seconds) > 0 else ""
+                    raise QumuloUnreachable(f"{self.base} unreachable{named}: {reason}") from None
             else:
                 if not replayable and status in FORWARDING_STATUS:
                     raise QumuloMaybeApplied(f"{method} {path}: HTTP {status} from a gateway; the change may or may not have been applied")

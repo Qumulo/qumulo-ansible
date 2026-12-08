@@ -102,7 +102,11 @@ now holds the password the cluster accepts.
 - A refusal that names `allow_admin_password_change` or `allow_management_disruption` comes from your own task, not
   from this playbook.
   [Respond to a refusal](respond-to-a-refusal.md#change-the-password-of-admin) says how to give the flag.
-- Any other failure of `Log in as admin with the new password...` is a connection problem;
+- Any failure of `Log in as admin with the new password...` other than the login's own
+  `POST /v1/session/login failed: HTTP 401 ...`, which the playbook takes for the new password being refused, is a
+  connection problem, and the password is not changed. A 401 that a proxy in front of the cluster gives the read of the
+  node state or of the cluster's identity, before the login, is one: the task fails with `cluster_guard`'s message for
+  it, not with the login's.
   [Troubleshooting](../reference/troubleshooting.md#connecting) lists those messages.
 - A decryption error at the start of the run means `qumulo_api_password_after` was encrypted with a different vault
   password than the one the run was given.

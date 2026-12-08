@@ -340,7 +340,7 @@ The `portal_hub` task has written nothing when it fails, except when the refusal
    Run the task with `wait: true`, the default, which waits until the portal is ACCEPTED and then sends the change, or
    run it again once the portal is ACCEPTED.
 3. A message that says the portal is `still PAUSING after <N>s` (or `still QUIESCING`, `still SUSPENDING`) means the task waited `wait_timeout` seconds for the
-   change to end.
+   change to end; when its last poll read nothing, the message says `is not answering (...) after <N>s; its type changes once it is ACCEPTED`, or `is not ready (...)` in place of `is not answering (...)`, instead.
    Read the portal on the hub with `portal_info`, find why it does not settle, and run again; raise `wait_timeout` if
    the drain is only slow.
 4. A message that says the portal `is gone; the spoke deleted it while its type was changing` means the
@@ -354,16 +354,16 @@ The `portal_hub` task has written nothing when it fails, except when the refusal
    Restore the link and run again once both sides read the portal ACTIVE.
    If the edge is gone for good, delete the portal instead, with `portal_hub` `state: absent` and `allow_data_loss: true`, or the `edge_rebuild` role.
    A change back to `read_write` or `read_only` on a settled portal is not refused.
-   When `wait_timeout` (`portal_pair_wait_timeout` in the role) runs out within the 60 seconds, as one of 60 or less does, the wait ends with a timeout instead, which says `wait_timeout ran out within the 60s grace`: a pair that reaches the spoke reads DISCONNECTED for a few seconds too.
+   When `wait_timeout` (`portal_pair_wait_timeout` in the role) runs out within the grace that the `type` option of [portal_hub](../../plugins/modules/portal_hub.py) describes, the wait ends with a timeout instead, which says `wait_timeout ran out within the 60s grace`.
    The task, or the role's hub step, wrote nothing; run again with a `wait_timeout` well above 60, such as the default 600.
-6. A message that says the portal `is PAUSING and still DISCONNECTED after <N>s` (`SUSPENDING` and `the suspension` for a suspension; `is PAUSING and DISCONNECTED` in a check run or with `wait: false`), and that the pause it took is pending, means an earlier change left the portal PAUSING or SUSPENDING with the link down, and a task that waits would have waited `wait_timeout` for it. In a check run or with `wait: false` it can also mean a pause or a suspension only seconds old, or about to settle.
-   A task with `state: present` that names a type, or names none and waits outside check mode, gets it, from `portal_hub`, the role or the baseline's step 16, and so does a task whose link drops while it waits for the portal, once the portal has read DISCONNECTED, and not ACTIVE since, for 60 seconds.
+6. A message that says the portal `is PAUSING and still DISCONNECTED after <N>s` (`SUSPENDING` and `the suspension` for a suspension; `is PAUSING and DISCONNECTED` in a check run or with `wait: false`), and that the pause it took is pending, means an earlier change, or another client's that the task read while it waited, left the portal PAUSING or SUSPENDING with the link down, and a task that waits would have waited `wait_timeout` for it. In a check run or with `wait: false` it can also mean a pause or a suspension only seconds old, or about to settle.
+   A task with `state: present` that names a type, or names none and waits outside check mode, gets it, from `portal_hub`, the role or the baseline's step 16, and so does a task whose link drops while it waits for the portal, once the grace has run.
    The change completes once the link is back.
    Restore the link and run again once the change has completed, or delete the portal if the edge is gone for good.
-   When `wait_timeout` (`portal_pair_wait_timeout` in the role) runs out within the 60 seconds, as one of 60 or less does, a task that finds the change under way before any write fails with a timeout instead, which says `wait_timeout ran out within the 60s grace`, with nothing written; run again with a `wait_timeout` well above 60, such as the default 600.
-   Outside check mode, the role's decommission of such a portal gets the same message after 60 seconds, or a timeout in its place if `portal_pair_wait_timeout` runs out first, unless the run gives `portal_pair_allow_data_loss`, which deletes the portal without a drain and loses the spoke writes the hub has not received.
+   When `wait_timeout` (`portal_pair_wait_timeout` in the role) runs out within the grace, a task that finds the change under way before any write fails with a timeout instead, which says `wait_timeout ran out within the 60s grace`, with nothing written; run again with a `wait_timeout` well above 60, such as the default 600.
+   Outside check mode, the role's decommission of such a portal gets the same message after the grace, or a timeout in its place if `portal_pair_wait_timeout` runs out first, unless the run gives `portal_pair_allow_data_loss`, which deletes the portal without a drain and loses the spoke writes the hub has not received.
 7. A message that says the portal `is ACCEPTED, paused and still DISCONNECTED after <N>s, so the hub cannot reach the spoke` (`ACCEPTED, paused and INACTIVE, and not ACTIVE since it read DISCONNECTED <N>s ago` when the last read is not DISCONNECTED, such as INACTIVE), and that the pause has drained the spoke into the hub, comes from a task that waits for a paused portal to read ACTIVE after a pause that finished during the task, from `portal_hub`, the role or the baseline's step 16; the `type` option of [portal_hub](../../plugins/modules/portal_hub.py) says which pauses those are.
-   The pause finished, and the spoke was lost afterwards: the hub has read the portal DISCONNECTED, and not ACTIVE since, for 60 seconds.
+   The pause finished, and the spoke was lost afterwards: the hub still reads the portal DISCONNECTED when the grace ends.
    Restore the link and run again once both sides read the portal ACTIVE.
    If the spoke is gone for good, delete the portal, with `portal_hub` `state: absent` and `allow_data_loss: true`, or the `edge_rebuild` role; a forced delete of a paused portal loses no spoke writes.
    The failure has `drained: true`.

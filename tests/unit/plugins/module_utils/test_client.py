@@ -685,10 +685,24 @@ def test_retry_timeout_override_bounds_one_request(fake_api, fake_clock):
 def test_unreachable_has_its_own_error_class(fake_api, fake_clock):
     fake_api().expect("GET", "/v1/thing", raises=REFUSED)
 
-    with pytest.raises(client.QumuloUnreachable, match=r"unreachable at the end of its retry limit \(0s\)") as caught:
+    with pytest.raises(client.QumuloUnreachable) as caught:
         QumuloClient(client_params(api_token="t")).get(THING, retry_timeout=0)
 
     assert caught.value.details == {"cluster_unanswered": True}
+
+
+# Issue #655: a request with less than half a second to retry in, such as a wait's poll, names no retry limit: "(0s)"
+# would lead a reader to raise retry_timeout, which no wait's poll uses.
+@pytest.mark.parametrize(("retry_timeout", "sends"), [(0, 1), (0.4, 2)], ids=["none", "under half a second"])
+def test_a_request_with_no_retry_limit_to_name_says_unreachable_alone(fake_api, fake_clock, retry_timeout, sends):
+    fake = fake_api()
+    for _attempt in range(sends):
+        fake.expect("GET", "/v1/thing", raises=REFUSED)
+
+    with pytest.raises(client.QumuloUnreachable) as caught:
+        QumuloClient(client_params(api_token="t")).get(THING, retry_timeout=retry_timeout)
+
+    assert str(caught.value) == "https://qumulo.example.com:8000 unreachable: [Errno 111] Connection refused"
 
 
 @pytest.mark.parametrize(("method", "path"), [("GET", "/v1/node/state"), ("POST", "/v1/session/login")])
@@ -1081,7 +1095,7 @@ def test_a_401_then_an_unanswered_identity_read_is_unanswered_so_a_wait_keeps_po
 
     with pytest.raises(
         client.QumuloUnreachable,
-        match=r"^identity guard: https://qumulo\.example\.com:8000 unreachable at the end of its retry limit \(0s\): .*; the password was not sent again$",
+        match=r"^identity guard: https://qumulo\.example\.com:8000 unreachable: .*; the password was not sent again$",
     ) as caught:
         QumuloClient(client_params(api_password="secret", expected_cluster_uuid=CLUSTER_ID)).get(THING, retry_timeout=0)
 

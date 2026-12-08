@@ -178,8 +178,8 @@ def test_wait_against_a_dead_api_ends_at_wait_timeout(fake_api, run_module, fake
 
     assert result["failed"] is True
     # The last poll's failure names the address and says unreachable, so the message says each once (#636).
-    assert result["msg"].startswith("https://qumulo.example.com:8000 unreachable at the end of its retry limit (")
-    assert result["msg"].endswith("): [Errno 111] Connection refused, not ACTIVE after 30s")
+    # The last poll is sent at the deadline, with no time left to retry in, so it names no retry limit (#655).
+    assert result["msg"] == "https://qumulo.example.com:8000 unreachable: [Errno 111] Connection refused, not ACTIVE after 30s"
     assert (result["msg"].count("qumulo.example.com"), result["msg"].count("unreachable")) == (1, 1)
     assert fake_clock.now == pytest.approx(30)
     assert set(requests(fake)) == {"GET /v1/node/state"}

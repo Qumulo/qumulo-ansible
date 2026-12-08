@@ -556,7 +556,7 @@ Three outcomes follow.
   Those modules are every `*_settings` module, and also `dns_lookup_overrides`, `ssl_ciphers`, `authoritative_dns` and `nexus_connection`.
   `directory`, `file_acl`, `role`, `local_user`, `tenant`, `smb_share`, `nfs_export`, `snapshot_policy`, [s3_bucket](../../plugins/modules/s3_bucket.py), `local_group`, `security_key`, `audit_destination` and `portal_spoke` compare that read the same way.
   `role_member` reads the role's members and succeeds when they show every assignment and removal the task made.
-  `local_group`, `role_member`, `security_key`, `filesystem_settings` and `s3_bucket` also read after a lost write that the task has writes after, to learn whether that write took.
+  `local_group`, `role_member`, `security_key`, `filesystem_settings`, `s3_bucket` and `portal_hub`, for its accept and its root authorizations, also read after a lost write that the task has writes after, to learn whether that write took.
   When the read shows it did, the module notes `write reconciled after a lost connection` once and sends the writes after it.
   Those were never sent, so this is no resend, and a later lost write is handled the same way.
   The task then succeeds with `changed: true` and no `maybe_applied`, after the usual read-back.
@@ -569,6 +569,12 @@ Three outcomes follow.
   `s3_bucket` lists the buckets after a lost create POST that a PATCH is to follow, and carries on when the bucket is listed with the path and the object lock the create sent; a bucket of that name at another path, or with another lock, is not taken as the create's.
   It builds the PATCH on that listing, so the PATCH leaves out what another client already set, and is not sent at all when nothing is left, as when another client already set the versioning.
   `security_key` reads the key after a lost create of a key with `enabled: false`, or a lost replace with `comment` or `enabled` also to set, and carries on when the key holds the public key the task sent.
+  `portal_hub` reads the portal after a lost accept or a lost root authorization that has writes after it, once, repeated until `retry_timeout` through no answer, a 5xx and an answer not from Qumulo Core, as it does with `wait: false`.
+  It carries on when that read shows the write took and the portal in the state the task planned the later writes for.
+  After an accept, the read must show the portal ACCEPTED with each root the accept authorized among its authorized roots and the accept's `spoke_hosts`, since another client's accept reads ACCEPTED too.
+  After a root authorization, it must show the root among the authorized roots and the portal in the state the task read before its writes, and not ACCEPTED, DISCONNECTED and of another type for a task that names `paused` or `suspended`, which `portal_hub` refuses before any write.
+  A portal that another client has set moving since, or that reads DELETING or is gone, does not carry on.
+  The PATCH after a carry-on leaves out each of `type` and `spoke_hosts` that the read already shows, and is not sent when none is left.
   A lost write that is the task's last needs no such read, and is read back as above.
   With `purge: false`, `local_group` checks only that the group includes every member the task names, compared in any letter case, so another client's change to any other member, or to the letter case of one the task names, does not fail the task; with `purge: true` it compares the whole member list, the task's members and the users whose primary group it is.
   A role, a user, a tenant, a group, a security key or an S3 bucket the task created is compared on every field, since its create sends them all, and so is a snapshot policy, apart from a `snapshot_name_template` the task leaves unset.
@@ -576,18 +582,19 @@ Three outcomes follow.
   A group's members are the exception: with `purge: false`, a group the task created need only include every member the task names, as an existing one does.
   An audit destination the task created is compared on every option its create sent, `enabled` included, which a create sends as true when the task leaves it unset.
   `portal_spoke` compares `hub_cluster_uuid`, `hub_hosts` when the task sets it, and the roots the task lists, and checks only that the read holds each of those roots, so another client's proposal of another root does not fail the task.
+  It never sends the proposals after a lost write, since a root proposal cannot be retried safely (G-PORTAL-ONESHOT), so a read that does not show them fails the task and names the proposals not sent.
   On an existing portal it does not compare `type`, since the hub decides it.
   A spoke portal the task created is also compared on `type`, which its create sends as `read_write` when the task leaves it unset.
   `portal_hub` with `wait: false` makes one read of the portal after its write, repeated until `retry_timeout` through no answer, a 5xx and an answer not from Qumulo Core, and after a lost write succeeds only when that read shows what the task declared: a state other than PENDING or DELETING, each root in `authorized_roots` authorized, `spoke_hosts` when the task sets it, and `type` when the task sets it.
   A portal QUIESCING, PAUSING or SUSPENDING is judged by the type it is moving to, not the type it reads, which is its old one, or `read_only` on the way from `read_write` to `paused` or `suspended`.
   So one moving to the declared type shows it, and one moving to another type does not, whatever type it reads.
   A write whose answer arrived is not compared, and with `wait: true` the wait for the portal to be ACCEPTED and settled is the read-back.
-  With `wait: true`, `portal_hub` compares the first answered read the same way when its lost write stopped writes planned after it, since waiting cannot bring a change that was never sent; [Troubleshooting](../reference/troubleshooting.md#a-change-that-may-or-may-not-have-been-applied) names those writes.
+  With `wait: true`, `portal_hub` compares the first answered read the same way when a lost accept or root authorization did not carry on as above, since waiting cannot bring a change that was never sent; [Troubleshooting](../reference/troubleshooting.md#a-change-that-may-or-may-not-have-been-applied) names those writes.
   A read that shows all of it, because another client made the unsent change, is waited on as after any write, and so is a lost write with nothing after it.
 - **The read shows the old state.**
   The task fails with `maybe_applied: true` and a message that says `the change may or may not have been applied`.
   The read could not confirm the change.
-  In `portal_hub`, a lost write stops the writes the task had yet to send after it, so the read cannot show the whole change, and the message names them; [Troubleshooting](../reference/troubleshooting.md#a-change-that-may-or-may-not-have-been-applied) says what to do.
+  In `portal_hub`, a lost accept or root authorization that the read does not show took, or after which the portal is not as the later writes were planned for, as above says, stops the writes after it, so the read cannot show the whole change, and the message names them; [Troubleshooting](../reference/troubleshooting.md#a-change-that-may-or-may-not-have-been-applied) says what to do.
   In `local_group`, `role_member`, `security_key`, `filesystem_settings` and `s3_bucket`, the read of a lost write that has writes after it can show that it did not take.
   The writes after it are then not sent either, and the message names them, after the usual read-back in all but `role_member`, and from that read in `role_member`, which leaves out a write that the read shows another client already made.
   A module that returns `expected` and `observed` when its read-back after a write differs returns them here too, when the read shows the object with other values: the values the read had to show and the values it showed, for the options that differ.
@@ -599,12 +606,13 @@ Three outcomes follow.
 - **The module cannot tell.**
   When the read itself fails, it shows no state at all.
   Most modules then fail with `maybe_applied: true` too, with the read's error in the message.
-  When that read is the one `local_group`, `role_member`, `security_key`, `filesystem_settings` or `s3_bucket` makes after a lost write with writes still to send, the message names those writes too, and the task has `changed: true`.
+  When that read is the one `local_group`, `role_member`, `security_key`, `filesystem_settings`, `s3_bucket` or `portal_hub` makes after a lost write with writes still to send, the message names those writes too, and the task has `changed: true`.
   When the cluster answered the read with an error, the result also has that error's `status` and `error_class`; when it did not answer before the retry deadline, the result has `cluster_unanswered: true`; when it answered as a cluster that is not ready, `cluster_not_ready: true`.
   `replication_reverse` fails the same way when the read of the record that checks a lost verb fails, and so does `ad_domain` with `wait` when the read of the AD monitor, or of the membership after it, fails after a lost join, change or leave.
   A wait that runs out after such a request also fails with `maybe_applied: true`, in `ad_domain` and in `ssl_certificate` after a lost PUT of the certificate.
   In `ad_domain` and `replication_reverse`, and the other modules that [Troubleshooting](../reference/troubleshooting.md#a-failure-after-a-write-that-took-effect) lists, when the request was answered, a failed read after it fails with `changed: true` and no `maybe_applied`, and the message names what the task had already done, except that, for the read-back of `local_group`, `s3_bucket` and `filesystem_settings`, the message does not name them.
   A check that waits, such as `portal_hub`'s for the portal to be ACCEPTED and ACTIVE, takes an unanswered read, a cluster that is not ready or a 5xx status as one more poll, so a check that runs out carries none of `status`, `error_class`, `cluster_unanswered` or `cluster_not_ready`.
+  So does `portal_hub`'s read after a lost accept or root authorization, and its one read with `wait: false`: each that reads nothing until `retry_timeout`, through no answer, a 5xx or an answer not from Qumulo Core, fails with `changed` and, after a lost write, `maybe_applied`, and none of those keys.
   `ad_domain`'s wait does not: it fails on the first monitor read that fails, after the client's own retries.
   `upgrade` fails with the status read's own error, without `maybe_applied`, when that read after a lost prepare or commit is refused with a 4xx.
   A value that cannot be read back, such as a password, leaves nothing to compare, and the module says so and fails with `maybe_applied: true`.

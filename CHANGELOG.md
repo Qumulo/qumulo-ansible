@@ -2,39 +2,100 @@
 
 **Topics**
 
-- <a href="#v0-2-1">v0\.2\.1</a>
+- <a href="#v0-2-2">v0\.2\.2</a>
     - <a href="#release-summary">Release Summary</a>
-    - <a href="#known-issues">Known Issues</a>
-- <a href="#v0-2-0">v0\.2\.0</a>
-    - <a href="#release-summary-1">Release Summary</a>
     - <a href="#minor-changes">Minor Changes</a>
+    - <a href="#bugfixes">Bugfixes</a>
+    - <a href="#known-issues">Known Issues</a>
+- <a href="#v0-2-1">v0\.2\.1</a>
+    - <a href="#release-summary-1">Release Summary</a>
+    - <a href="#known-issues-1">Known Issues</a>
+- <a href="#v0-2-0">v0\.2\.0</a>
+    - <a href="#release-summary-2">Release Summary</a>
+    - <a href="#minor-changes-1">Minor Changes</a>
     - <a href="#breaking-changes--porting-guide">Breaking Changes / Porting Guide</a>
     - <a href="#security-fixes">Security Fixes</a>
-    - <a href="#bugfixes">Bugfixes</a>
-    - <a href="#known-issues-1">Known Issues</a>
+    - <a href="#bugfixes-1">Bugfixes</a>
+    - <a href="#known-issues-2">Known Issues</a>
     - <a href="#new-plugins">New Plugins</a>
         - <a href="#filter">Filter</a>
         - <a href="#test">Test</a>
 - <a href="#v0-1-0">v0\.1\.0</a>
-    - <a href="#release-summary-2">Release Summary</a>
-    - <a href="#minor-changes-1">Minor Changes</a>
+    - <a href="#release-summary-3">Release Summary</a>
+    - <a href="#minor-changes-2">Minor Changes</a>
     - <a href="#deprecated-features">Deprecated Features</a>
-    - <a href="#known-issues-2">Known Issues</a>
+    - <a href="#known-issues-3">Known Issues</a>
     - <a href="#new-plugins-1">New Plugins</a>
         - <a href="#filter-1">Filter</a>
         - <a href="#inventory">Inventory</a>
     - <a href="#new-modules">New Modules</a>
     - <a href="#new-roles">New Roles</a>
 
-<a id="v0-2-1"></a>
-## v0\.2\.1
+<a id="v0-2-2"></a>
+## v0\.2\.2
 
 <a id="release-summary"></a>
 ### Release Summary
 
-0\.2\.1 changes no code\. It rewrites the changelog for readers\, condensing the entries of 0\.2\.0 and 0\.1\.0 and grouping them by area\, and each release now lists its known issues\; what those releases hold is otherwise unchanged\. 0\.2\.1 holds the same code as 0\.2\.0\, tested on Qumulo Core 7\.10\.0\.3 to 7\.11\.1\, and is still a pre\-release that is not supported for production use\.
+0\.2\.2 is a bug\-fix release\. It fixes clones that name a removed tenant\, the network and connection checks of the rebuild preflight\, the messages of restore locks\, <code>portal\_hub</code>\'s writes after a lost connection\, and the messages and timeouts of waits\, and so closes several of 0\.2\.1\'s known issues\. It was tested on Qumulo Core 7\.10\.0\.3 to 7\.11\.1 and is still a pre\-release that is not supported for production use\.
+
+<a id="minor-changes"></a>
+### Minor Changes
+
+* Documentation \- The troubleshooting reference no longer says a rerun clears <code>reads its type as null\, so the collection cannot judge it</code>\. To get a run through\, force\-delete the named portal by hand on both sides\, losing spoke writes the hub has not received\.
+
+<a id="bugfixes"></a>
+### Bugfixes
+
+* Capture and clone \- <code>clone\_edge\.yml</code> no longer lists a tenant the inventory removes and the target lacks in a shared share\'s or export\'s <code>tenants</code>\, so the inventory no longer needs that tenant\'s <code>state\: absent</code> entry\. The written file\'s note on such a tenant also counts its shared copies\.
+* Edge rebuild \- On managed networking\, a rebuild to one tenant that would cut the play\'s REST connection is now stopped before the drain\, with or without <code>qumulo\_allow\_management\_disruption</code>\, rather than after the old edge is destroyed\.
+* Edge rebuild \- The capture written before the drain now also holds what <code>network\_info</code>\, <code>tenant\_info</code>\, <code>s3\_info</code> and <code>ftp\_info</code> read\, so the addresses of a network the rebuild drops are kept\.
+* Edge rebuild \- The preflight now reports a VLAN\'s lost <code>mtu</code>\, refuses a HOST network listed for an edge on managed networking\, and no longer reports a VLAN as lost when only its other network is dropped\.
+* Forks \- With fewer forks than hosts\, a queued host no longer times out early in the restore\'s and the failover\'s polls\, the failback\'s sync wait or the upgrade\'s portal wait\. Each host now gets its whole timeout once its turn comes\, and the upgrade\'s lock lease allows for it\.
+* Networks and tenants \- Before any write\, the baseline now refuses a STATIC network with no <code>ip\_ranges</code>\, a HOST network with a netmask and no floating range\, and\, with two or more tenants\, a tenant\'s network on no frontend interface\. Each message says how to change the listing\.
+* Passwords \- In <code>admin\_password\_rotate\.yml</code>\, a proxy\'s 401 to a read before the login no longer counts as the new password being refused\. The login task now fails with the <code>cluster\_guard</code> message\, and nothing is changed\.
+* Portals \- A <code>portal\_hub</code> or <code>portal\_spoke</code> wait whose last poll at <code>wait\_timeout</code> read nothing now fails as <code>is not answering</code> or <code>is not ready</code>\, rather than naming the state of an earlier read\.
+* Portals \- A hub that restarts during <code>portal\_hub</code>\'s wait after a write no longer fails the task\, or holds it past its poll interval\, while the module reads the path of a root another client proposed\.
+* Portals \- After a lost accept or root authorization that the next read shows took\, with the portal as planned\, <code>portal\_hub</code> now sends the writes after it instead of failing\. Otherwise the task fails as before\, naming the writes not sent\.
+* Portals \- After a lost write\, <code>portal\_spoke</code>\'s failure now names the root proposals it did not send\. Run the task again to send them\.
+* Portals \- When <code>portal\_pair</code>\'s wait for the spoke runs out\, the failure now names <code>portal\_pair\_wait\_timeout</code> and what the spoke last showed\, or why its last read failed\. In an <code>edge\_rebuild</code> drain it names <code>edge\_rebuild\_drain\_timeout</code>\, unless <code>\-e</code> gave <code>portal\_pair\_wait\_timeout</code>\.
+* Portals \- <code>portal\_hub</code> no longer sends a pause or a suspension of a DISCONNECTED portal while another client\'s change is under way\. It waits for that change to end\, or refuses after the grace\.
+* Replication restore \- A permission error on a restore directory or lock that another user owns now says so\. Run every restore and upgrade of a host as one user\, or give each user their own inventory and artifact directories\.
+* Replication restore \- A restore whose lock could not be taken now reports only that failure\, not a second <code>Could not read</code>\.
+* Replication restore \- The refusal of a lock that no run holds\, in a directory this run cannot write\, now says so and who must act\. Have a user who can write the directory remove the lock\, or make the directory writable\.
+* Replication restore \- The warning that the controller holds no rebuild report now names each directory it searched once\, not one directory twice\.
+* Upgrades \- After a commit\, a read of the file system\'s root that is refused at once is now noted as <code>its file system could not be read\: \<error\></code>\, not as a timeout during a reboot\.
+* Upgrades \- An upgrade wait in which no poll was answered\, or a reboot wait that made no poll\, no longer says the host still reads a state\. It says what was read when the wait began\, or what began it\, and that nothing has been read since\.
+* Upgrades \- The plan now warns of a stopped restore whose lock names a records directory the upgrade does not scan\, and gives the command that finishes it\. Run that command after the upgrade\, then remove the locks the warning names\.
+* Waits \- A wait whose polls get no answer now quotes <code>\<address\> unreachable\: \<reason\></code>\, not a retry limit of 0s\, which pointed at <code>retry\_timeout</code>\, a setting no wait uses\.
 
 <a id="known-issues"></a>
+### Known Issues
+
+* Forks \- with fewer forks than hosts\, a queued host\'s wait for its spoke in <code>portal\_pair</code>\, which the baseline runs\, can time out early\. Set <code>\-f</code> to the host count or more\.
+* New portal pauses \- a pause soon after another task\'s <code>wait\: false</code> accept\, or after an interrupted accept and pause\, is refused if the link takes over a minute to come up\. Run again once ACTIVE\.
+* Rebuild connection \- a replay run alone\, or a rebuild on managed networking to two or more tenants or of an edge with no managed interfaces\, checks that it keeps its connection only after the destroy\. Keep <code>qumulo\_allow\_management\_disruption</code> off so the replay stops before cutting itself off\.
+* Restored owners \- local users\' and groups\' files replicate by NFS id\, so a restored file finds its owner only by id\. Give users a <code>uid</code> and groups a <code>gid</code>\, and turn on <code>map\_local\_ids\_to\_nfs\_ids</code>\.
+* Role wait timeouts \- when <code>replication\_pair\_wait\_timeout</code> runs out on the wait for the source\'s record\, the task fails with no message that names the timeout\. Raise the timeout and run again\.
+* S3 key rotation \- <code>s3\_access\_key</code> removes a key before it makes the new one\, so clients lose access until they hold the new secret\. Make a second key by hand and move clients to it first\.
+* Second clone \- recloning a target 0\.1\.0 cloned is usually refused with <code>holds other host\_vars than this clone writes</code>\, and so can one 0\.2\.0 or 0\.2\.1 cloned beside an inventory that removes a tenant the target lacks\. Remove the file and rerun with <code>\-e clone\_edge\_allow\_configured\_target\=true</code>\.
+* Second tenant \- creating a second tenant\, or deleting down to one\, rebinds every listener and ends every NFS and replication connection on the cluster\. Make such a change in a maintenance window\.
+* Shared controllers \- a host\'s restore directory is owner\-only\, so once one user makes it\, other users\' restores and upgrades of that host fail\. Run them all as one user\, or give each user their own inventory and artifact directories\.
+* Spoke root proposals after a lost write \- after a write whose answer is lost\, <code>portal\_spoke</code> sends none of the root proposals after it\, even when the write landed\. Run the task again\.
+* Static routes \- creating a tenant\, or binding a network to a tenant\, removes the static routes of every node\, which the collection does not manage\. Add the routes again afterwards\.
+* Unlicensed edges \- Qumulo Core does not upgrade an edge whose license expired\, or with none 30 days after forming\. First run <code>edge\_license\_complete\.yml</code> with its <code>qumulo\_capacity\.license\_document</code>\.
+* Unreachable spokes \- a read\-only drain\, an unpause and some decommissions of a paused portal wait out the whole timeout\. Restore the link\, or lower <code>wait\_timeout</code> or <code>portal\_pair\_wait\_timeout</code>\.
+* Wait messages \- when <code>replication\_target</code>\'s wait for ESTABLISHED runs out after the target stopped answering\, it says the record is still PENDING\, as last read\. Check that the target answers before raising <code>wait\_timeout</code>\.
+
+<a id="v0-2-1"></a>
+## v0\.2\.1
+
+<a id="release-summary-1"></a>
+### Release Summary
+
+0\.2\.1 changes no code\. It rewrites the changelog for readers\, condensing the entries of 0\.2\.0 and 0\.1\.0 and grouping them by area\, and each release now lists its known issues\; what those releases hold is otherwise unchanged\. 0\.2\.1 holds the same code as 0\.2\.0\, tested on Qumulo Core 7\.10\.0\.3 to 7\.11\.1\, and is still a pre\-release that is not supported for production use\.
+
+<a id="known-issues-1"></a>
 ### Known Issues
 
 * Clone tenant lists \- a cloned share or export\'s <code>tenants</code> list keeps a tenant the inventory declares absent\, even one the target lacks\. Keep that absent entry\, or the baseline refuses the share\.
@@ -61,12 +122,12 @@
 <a id="v0-2-0"></a>
 ## v0\.2\.0
 
-<a id="release-summary-1"></a>
+<a id="release-summary-2"></a>
 ### Release Summary
 
 0\.2\.0 runs on more controllers and clusters\, needing ansible\-core 2\.16 or later and Qumulo Core 7\.10\.0\.3 or later\, and changes how the collection connects to a cluster\. Every module now takes <code>cluster</code>\, the name of an inventory host whose <code>qumulo\_\*</code> variables give the connection\, and the roles name the clusters they reach by inventory host\. Anyone who passes connection options through <code>module\_defaults</code> or <code>QUMULO\_\*</code> environment variables\, keeps consents such as <code>qumulo\_allow\_management\_disruption</code> in the inventory\, or sets <code>reboot\_set\_size</code> should read Breaking Changes / Porting Guide first\. Portals can be paused or suspended on Qumulo Core 7\.11\.0 and later\, and most of the release is fixes for node restarts\, lost or raced writes\, null variables and edge rebuilds\, with three security fixes\. It was tested on Qumulo Core 7\.10\.0\.3 to 7\.11\.1 and is still a pre\-release that is not supported for production use\.
 
-<a id="minor-changes"></a>
+<a id="minor-changes-1"></a>
 ### Minor Changes
 
 * Capture and clone \- When the written <code>host\_vars</code> file holds a value for a variable the inventory sets to null\, the file\'s header and the run\'s output name it\.
@@ -156,7 +217,7 @@
 * With <code>expected\_cluster\_uuid</code> set\, <code>network\_config</code> and the baseline\'s network step check the cluster at <code>api\_host\_after</code> before sending it a token\.
 * With <code>expected\_cluster\_uuid</code> set\, a module checks the cluster\'s identity before each repeat login\, so it never sends the password again to a cluster that is not the expected one\.
 
-<a id="bugfixes"></a>
+<a id="bugfixes-1"></a>
 ### Bugfixes
 
 * Active Directory \- A join or settings change cut short by a lost node now fails\, and a leave cut short that way warns that the computer account may remain\.
@@ -237,7 +298,7 @@
 * Waits \- Waits for a reboot\, upgrade checks and restore records now stop at once on a read that cannot succeed\, such as a certificate failure\, a 401 or a different cluster\.
 * Waits \- Waits now end close to their timeout\, where retries inside each poll could stretch a wait to hours or days past it\.
 
-<a id="known-issues-1"></a>
+<a id="known-issues-2"></a>
 ### Known Issues
 
 * Clone tenant lists \- a cloned share or export\'s <code>tenants</code> list keeps a tenant the inventory declares absent\, even one the target lacks\. Keep that absent entry\, or the baseline refuses the share\.
@@ -281,12 +342,12 @@
 <a id="v0-1-0"></a>
 ## v0\.1\.0
 
-<a id="release-summary-2"></a>
+<a id="release-summary-3"></a>
 ### Release Summary
 
 0\.1\.0 is the first release of qumulo\.cluster\, an Ansible collection for day\-2 configuration of Qumulo Core clusters\, where you declare shares\, exports\, identity\, portals\, quotas\, snapshot policies\, licensing and monitoring in an inventory and the collection applies them through the REST API\. Its roles also rebuild an unprotected edge\, upgrade a fleet hop by hop\, and pair\, fail over and fail back replication\, and every module supports check mode and\, where it changes a cluster\, diff mode\. It needs Qumulo Core 7\.10\.3 or later and ansible\-core 2\.20 or later\, and was tested on Qumulo Core 7\.10\.3 on single\-node containers\, a single\-node Cloud Native Qumulo cluster in AWS and a four\-node cluster on lab hardware\. It is a pre\-release\, so interfaces may change before 1\.0\.0\, and it is not supported for production use yet\.
 
-<a id="minor-changes-1"></a>
+<a id="minor-changes-2"></a>
 ### Minor Changes
 
 * Baseline \- Capture and the baseline read the tenant list\, so the connecting user needs <code>PRIVILEGE\_TENANT\_READ</code> and read access to the network\, shares and exports\.
@@ -385,7 +446,7 @@
 * network\_config \- the <code>tenant\_id</code> suboption of <code>frontend\_networks</code> is deprecated for removal in 0\.3\.0\. Name the tenant with <code>tenant</code>\.
 * smb\_share\, nfs\_export \- the <code>tenant\_id</code> option and result field\, also in <code>smb\_info</code> and <code>nfs\_info</code>\, are deprecated for removal in 0\.3\.0\. Name the tenant with <code>tenant</code>\, or <code>tenants</code> for several\.
 
-<a id="known-issues-2"></a>
+<a id="known-issues-3"></a>
 ### Known Issues
 
 * Certificates \- a null\, empty or misspelt <code>qumulo\_validate\_certs</code> turns certificate verification off for portal\, replication and rebuild connections\. Upgrade to 0\.2\.0\.

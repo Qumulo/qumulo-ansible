@@ -56,6 +56,18 @@
   run_once: true
   when: not upgrade_stop
 
+# The batch of forks the host's wait runs in, 1 for the first, among the hosts that read portals, taken before any host
+# waits: a linear play hands its hosts the forks in ansible_play_batch's order, and a reading host past the first batch
+# gets one only when a wait ahead of it ends, while the clock has run since the start above. So its wait ends at one
+# cluster_upgrade_peer_timeout for each batch up to its own, as the hop's lease counts it.
+- name: Note the batch of forks the host's portal wait runs in
+  ansible.builtin.set_fact:
+    # same on ansible-core 2.16: its reader takes it with | int
+    cluster_upgrade_peer_batch: >-
+      {{ (ansible_play_batch | select('in', cluster_upgrade_portal_reads | map(attribute='host') | list) | list + [inventory_hostname])
+         .index(inventory_hostname) // ansible_forks | int + 1 }}
+  when: not upgrade_stop
+
 - name: Wait for the portals to read ACTIVE
   qumulo.cluster.portal_info:
     gather_subset: ["{{ cluster_upgrade_portal_side }}"]
@@ -70,12 +82,16 @@
   register: cluster_upgrade_portal_read
   # A read that gets no answer, a cluster that is not ready and a server error are waited through, as while a node
   # restarts; any other failed read ends the wait at once. Each read is sent once, with retry_timeout 0, and the wait
-  # ends once cluster_upgrade_peer_timeout has passed since the reading started, within one delay and one poll past
-  # it.
+  # ends once cluster_upgrade_peer_timeout for each batch of forks up to the host's has passed since the reading
+  # started, within one delay and one poll past it.
+  # The wait only reads, and its clock counts batches of forks, so it runs as wide as forks under any throttle a
+  # caller's play puts around the role: an explicit 0 outranks an inherited one.
+  throttle: 0
   until: >-
     cluster_upgrade_portal_active | bool
     or (cluster_upgrade_portal_read.portals is not defined and cluster_upgrade_portal_read is not qumulo.cluster.polled_past)
-    or cluster_upgrade_peer_started | qumulo.cluster.seconds_since('%Y-%m-%dT%H:%M:%S') >= cluster_upgrade_peer_timeout | int
+    or cluster_upgrade_peer_started | qumulo.cluster.seconds_since('%Y-%m-%dT%H:%M:%S')
+       >= cluster_upgrade_peer_timeout | int * cluster_upgrade_peer_batch | int
   retries: "{{ (cluster_upgrade_peer_timeout | int / [cluster_upgrade_poll_delay | int, 1] | max) | round(0, 'ceil') | int }}"
   delay: "{{ cluster_upgrade_poll_delay | int }}"
   failed_when: cluster_upgrade_portal_read.failed | default(false) or not cluster_upgrade_portal_active | bool

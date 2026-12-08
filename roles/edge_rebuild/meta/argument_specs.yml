@@ -26,9 +26,9 @@ argument_specs:
         inventory host in C(qumulo_hubs) whose C(qumulo_cluster_uuid) is its hub's, declared or not, and deletes it on
         both sides (a paused or suspended portal needs no drain of its own once the change settled, since it drained the
         edge before it settled, and one still PAUSING or SUSPENDING is waited for until it settles; the spoke and the
-        hub modules wait up to 60 seconds before deleting one that reads DISCONNECTED, and the hub's record that reads
-        DELETING after the spoke delete up to O(edge_rebuild_drain_timeout); a change that has read
-        DISCONNECTED, and not ACTIVE since, for 60 seconds is pending and has not finished draining the edge, so the
+        hub modules wait before deleting one that reads DISCONNECTED, as O(qumulo.cluster.portal_hub#module:allow_data_loss)
+        says, and the hub's record that reads DELETING after the spoke delete up to O(edge_rebuild_drain_timeout); a
+        change still pending when the grace of O(qumulo.cluster.portal_hub#module:type) ends has not finished draining the edge, so the
         phase stops, or with O(edge_rebuild_allow_data_loss) forces the delete on both sides (the record says if the
         hub's is left) without a drain and records it as not drained and forced; a pause that finished and whose edge
         was lost afterwards is taken as drained, so a run that gives O(edge_rebuild_allow_data_loss) records it drained

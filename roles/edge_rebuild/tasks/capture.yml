@@ -1,9 +1,14 @@
 ---
 # Copyright (c) 2026 Qumulo, Inc.
 # SPDX-License-Identifier: MIT
-# Every subset of every info module but SMB's sessions, which name the
-# clients and users connected at the time; none of them returns a secret. The
-# capture is a record of the edge as it was, for people: nothing replays it.
+# Every subset of every info module that reads the cluster as it is, but SMB's
+# sessions, which name the clients and users connected at the time; none of
+# them returns a secret. capture_info and replication_restore_info are left
+# out: the first writes inventory variables, not what the edge holds, and the
+# second reads a restore that has been asked for. The capture is a record of
+# the edge as it was, for people: nothing replays it. It is where the
+# addresses of a network the rebuilt edge lacks, which the preflight reports
+# by name, are written before the drain.
 - name: Read the cluster
   qumulo.cluster.cluster_info:
     gather_subset: [all]
@@ -38,6 +43,22 @@
   qumulo.cluster.snapshot_info:
   register: edge_rebuild_capture_snapshots
 
+- name: Read the network document, its status and DNS
+  qumulo.cluster.network_info:
+  register: edge_rebuild_capture_network
+
+- name: Read the tenants
+  qumulo.cluster.tenant_info:
+  register: edge_rebuild_capture_tenants
+
+- name: Read S3
+  qumulo.cluster.s3_info:
+  register: edge_rebuild_capture_s3
+
+- name: Read FTP
+  qumulo.cluster.ftp_info:
+  register: edge_rebuild_capture_ftp
+
 # Data, not inventory: an entry's target names an inventory host, which the
 # capture does not know.
 - name: Read the replication relationships
@@ -71,3 +92,7 @@
       nfs: "{{ edge_rebuild_capture_nfs.nfs | default({}) }}"
       snapshots: "{{ edge_rebuild_capture_snapshots.snapshots | default({}) }}"
       replication: "{{ edge_rebuild_capture_replication.replication | default({}) }}"
+      network: "{{ edge_rebuild_capture_network.network | default({}) }}"
+      tenants: "{{ edge_rebuild_capture_tenants.tenants | default([], true) }}"
+      s3: "{{ edge_rebuild_capture_s3.s3 | default({}) }}"
+      ftp: "{{ edge_rebuild_capture_ftp.ftp | default({}) }}"

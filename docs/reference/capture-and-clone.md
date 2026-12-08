@@ -224,13 +224,20 @@ The target is fresh, so the clone reads the cluster's tenants from the target's 
   One the inventory declares the same way is left out with the usual comment.
 - A shared entry of the flat lists names its tenants in `tenants`, and the clone writes them as the target's tenants,
   under their names after the inventory's renames.
-  A tenant the inventory declares `state: absent` stays in the list, which the baseline reads as its claim of the
-  copy for removal.
-  The list that replaces a `tenants: all` names such a tenant only when the target holds it
+  A tenant the inventory declares `state: absent` stays in the list when the target holds it, which the baseline reads
+  as its claim of the copy for removal, and is left out when the target lacks it, since a new target holds no copy of
+  it.
+  The rule is the same for an explicit list and for the list that replaces a `tenants: all`
   ([when the inventory defines `qumulo_tenants`](#when-the-inventory-defines-qumulo_tenants)).
+  An entry with an explicit list that names only tenants the inventory removes and the target lacks is left out of the
+  file, with the comment "every tenant its tenants list names is one the inventory removes, which the target does not
+  hold"; an entry with `tenants: all` that is left out gets the comment quoted in that section.
 - A tenant the inventory declares `state: absent` gets a comment, as in adoption, and nothing of it is written.
-  When the target does not hold the tenant, the comment says the target does not get it, and counts the shares and
-  exports that are not written.
+  When the target does not hold the tenant, the comment says the target does not get it, and counts what is not
+  written: the shares and exports nested under the tenant, and its copies in the flat lists the clone copies from the
+  source, which are each entry whose `tenants` list names it and each entry with `tenants: all`.
+  A flat list that the target's inventory defines is left out of the file, so its copies are not counted.
+  The comment leaves out the flat part when no flat entry holds a copy of the tenant.
 - When the inventory's entry names a source tenant otherwise on the target, as `{name: Default}` beside a source whose
   tenant 1 is `Corp`, the entry applies to the target's tenant, the shares are written under the entry's name, and a
   comment says that the source's name is not kept.

@@ -972,6 +972,17 @@ def under(tmp_path, *directories):
     return [tmp_path / directory / "edge01" / "restore" / "lock" for directory in directories]
 
 
+def another_user(path):
+    """The sentence a read or list failure ends with when path, the nearest path whose owner the run can read, is
+    another user's."""
+    return f". {path} belongs to another user. " + (
+        "The directories and locks a restore or an upgrade creates are owner-only, so another user's run, or a run under sudo, "
+        "leaves some this user cannot read. Run every restore and upgrade of a host as one user, or give each user an inventory in a "
+        "directory of their own, since a run also locks under artifacts beside its inventory, and their own replication_pair_artifact_dir "
+        "and edge_rebuild_artifact_dir where those are set."
+    )
+
+
 def take_all(paths, lease=HOUR, token=None, artifact_dir=None, **kwargs):
     args = {"paths": [str(path) for path in paths], "lease": lease, **({"token": token} if token else {})}
     return run({**args, **({"artifact_dir": str(artifact_dir)} if artifact_dir else {})}, **kwargs)
@@ -1263,8 +1274,8 @@ def test_the_first_directory_is_never_skipped(controller, tmp_path, check_mode):
 @pytest.mark.parametrize("check_mode", [False, True], ids=["take", "check"])
 @pytest.mark.parametrize("liveness", ["live", "gone", "expired"])
 def test_a_later_directory_the_run_cannot_write_that_holds_a_lock_is_judged(controller, tmp_path, check_mode, liveness):
-    """A live lock there refuses the run; one whose run is gone or expired needs a takeover, which needs the write, and
-    the failure says so, the same in check mode."""
+    """A live lock there refuses the run; one whose run is gone or expired is held by no run, but only a user who can
+    write the directory can remove it, and the failure says so, the same in check mode."""
     inventory, pair = under(tmp_path, "inventory", "pair")
     if liveness == "live":
         controller.processes[1717] = OTHER_TICKS
@@ -1281,9 +1292,9 @@ def test_a_later_directory_the_run_cannot_write_that_holds_a_lock_is_judged(cont
         assert result["msg"] == refusal(inventory, lock)
     else:
         assert result["msg"] == (
-            f"Could not take {inventory}: it holds a lock left by ansible-playbook process 1717 on {lock['controller']}, {left[liveness]}, and "
-            f"taking it over needs the write this run lacks on {inventory.parent} (Permission denied). Make {inventory.parent} writable, or have "
-            "a user who can write it remove the lock."
+            f"Could not take {inventory}: the lock there, left by ansible-playbook process 1717 on {lock['controller']}, {left[liveness]}, is "
+            f"held by no run, but this run cannot remove it, since it cannot write {inventory.parent} (Permission denied). A user who can write "
+            f"{inventory.parent} must remove {inventory}, or make {inventory.parent} writable."
         )
     assert held(inventory) == lock
     assert not pair.exists()
@@ -1314,7 +1325,104 @@ def test_a_later_directory_that_cannot_be_read_refuses(controller, tmp_path, che
 
     assert result["failed"] is True
     assert result["msg"].startswith(f"Could not read {inventory}: [Errno 13] Permission denied")
+    assert "belongs to another user" not in result["msg"]
     assert not pair.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_a_directory_another_user_owns_that_cannot_be_read_says_how_to_share_the_host(controller, tmp_path, monkeypatch):
+    """As another user's run, or one under sudo, leaves the host's directory, mode 0700: the refusal names the directory
+    whose owner this run can read, and the two ways on."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    real = os.geteuid()
+    monkeypatch.setattr(restore_record.os, "geteuid", lambda: real + 1)
+    with read_only(inventory.parent.parent, 0o000):
+        result = take_all([pair, inventory])
+
+    assert result["failed"] is True
+    assert result["msg"].startswith(f"Could not read {inventory}: [Errno 13] Permission denied")
+    assert result["msg"].endswith(another_user(inventory.parent.parent))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_lock_another_user_owns_that_cannot_be_read_is_named(controller, tmp_path, monkeypatch):
+    """A lock written 0600 by another user's run, in a directory this user can search: the lock is the nearest path
+    whose owner this user can read."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    other_lock(inventory)
+    inventory.chmod(0o000)
+    real = os.geteuid()
+    monkeypatch.setattr(restore_record.os, "geteuid", lambda: real + 1)
+    try:
+        result = take_all([pair, inventory])
+    finally:
+        inventory.chmod(0o600)
+
+    assert result["failed"] is True
+    assert result["msg"].endswith(f": [Errno 13] Permission denied: '{inventory}'{another_user(inventory)}")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_a_directory_no_run_made_that_another_user_owns_is_named_without_blaming_a_run(controller, tmp_path, monkeypatch):
+    """As an artifact directory under another user's home: the sentence says whose the directory is, and only what a run
+    leaves owner-only."""
+    home = tmp_path / "home" / "alice"
+    (lock,) = under(home, "art")
+    (pair,) = under(tmp_path, "pair")
+    real = os.geteuid()
+    monkeypatch.setattr(restore_record.os, "geteuid", lambda: real + 1)
+    with read_only(home, 0o000):
+        result = take_all([pair, lock])
+
+    assert result["failed"] is True
+    assert result["msg"].endswith(another_user(home))
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["take", "check"])
+def test_a_gone_lock_on_a_read_only_file_system_refuses_naming_the_file_system(controller, tmp_path, monkeypatch, check_mode):
+    """No user can write a read-only file system, so the refusal says to make it writable, or to remove the lock where it
+    can be written."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    lock = other_lock(inventory)
+    blocked = inventory.parent
+    real_open, real_access, real_statvfs = os.open, os.access, os.statvfs
+
+    def opening(path, flags, *args):
+        if str(path).startswith(str(blocked)) and flags & os.O_CREAT:
+            raise OSError(errno.EROFS, os.strerror(errno.EROFS), str(path))
+        return real_open(path, flags, *args)
+
+    def statvfs(path):
+        found = real_statvfs(path)
+        return MagicMock(f_flag=found.f_flag | os.ST_RDONLY) if str(path) == str(blocked) else found
+
+    monkeypatch.setattr(replication_restore_lock.os, "open", opening)
+    monkeypatch.setattr(replication_restore_lock.os, "access", lambda path, mode: str(path) != str(blocked) and real_access(path, mode))
+    monkeypatch.setattr(replication_restore_lock.os, "statvfs", statvfs)
+
+    result = take_all([pair, inventory], check_mode=check_mode)
+
+    assert result == {
+        "failed": True,
+        "msg": (
+            f"Could not take {inventory}: the lock there, left by ansible-playbook process 1717 on {HOST}, which started at "
+            f"{lock['start_time']} and is gone, is held by no run, but this run cannot remove it, since {blocked} is on a read-only "
+            f"file system. Make that file system writable, after which a run takes the lock over, or remove {inventory} where that "
+            "file system can be written."
+        ),
+    }
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_a_removal_without_a_token_reads_no_lock(controller, tmp_path):
+    """As the restore's release after a take that failed, which holds no token: the release has nothing to remove, so a
+    directory it cannot read adds no failure to the take's."""
+    inventory, pair = under(tmp_path, "inventory", "pair")
+    with read_only(inventory.parent.parent, 0o000):
+        result = remove_all([pair, inventory], "")
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["removed"] is False
 
 
 @pytest.mark.parametrize(

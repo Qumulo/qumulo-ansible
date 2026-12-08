@@ -54,8 +54,8 @@ description:
     The drift reason ends with a hint that opens "The inventory lists no network, so the replay keeps" and says where to
     list each network, network 1 among them on managed networking, and closes with a sentence to list with them every
     other network the edge is to keep. On a run that owns interfaces, a network this edge carries on a frontend VLAN gets
-    a sentence of its own in the hint, to list it under the tenant that is to hold it in O(tenants) with its C(vlan_id), so
-    the replay derives the VLAN. With V(network) in O(terraform_owned_areas), the hint adds the remedy that option
+    a sentence of its own in the hint, to list it under the tenant that is to hold it in O(tenants) with its C(vlan_id), and
+    its C(mtu) where this edge's VLAN has one, so the replay derives the VLAN. With V(network) in O(terraform_owned_areas), the hint adds the remedy that option
     describes. Once any network is listed, the replay keeps
     only the listed networks and removes the rest, so each network the edge holds must be listed, and once a present
     tenant declares C(networks), every present tenant must, V([]) for none. For each tenant the replay builds again,
@@ -77,8 +77,11 @@ description:
     O(network), and any other under the tenant that is to hold it, in O(tenants) or in C(frontend_networks) with
     C(tenant) set to that tenant. On a run that owns interfaces, a network this edge carries on a
     frontend VLAN is given instead as a sentence of its own, to list it under the tenant that is to hold it in O(tenants)
-    with its C(vlan_id), so the replay derives the VLAN, and so is such a network that the rebuilt edge lacks, in a
-    V(tenant_networks) entry or held by a tenant left out. Without V(interfaces) owned the general sentence stays.
+    with its C(vlan_id), and its C(mtu) where this edge's VLAN has one, so the replay derives the VLAN, and so is such a
+    network that the rebuilt edge lacks, in a V(tenant_networks) entry or held by a tenant left out. Without
+    V(interfaces) owned the general sentence stays. The drift reason and its hints write a network's name escaped, as
+    the details of the V(network) area of B(Unreplayable state.) do, while each entry of RV(drift) keeps the name as the
+    edge gives it.
   - On an edge whose network document has no managed interfaces and only HOST networks, which forms again with no
     frontend network, fails when the replay creates a tenant but the inventory lists no network for a tenant that
     stays. The replay's tenant 1 pass writes tenant 1's own networks, or every listed network that stays when tenant 1
@@ -150,13 +153,32 @@ description:
   - B(Step 2 on managed networking.) On an edge that forms on managed networking and whose network document has
     C(managed_interfaces), fails when the stages of step 2 up to step 3's network document would refuse after the
     destroy, which are the interface and network rules, such as a VLAN that C(frontend_vlans) declares and a tenant
-    network gives as its C(vlan_id), and the NFSv4.1 refusal of nested exports. The module runs them on a model of the
-    newly formed edge, which holds network 1 on DHCP in tenant 1, alone on the frontend bond, with no VLAN, and this
-    edge's bond settings, and leaves the backend bond empty. The message starts "the replay's baseline would refuse at
-    its step 2 after the destroy. Judged on the newly formed edge, which holds network 1 on DHCP alone, step 2 says",
-    comes after drift, and O(ignore_drift) does not waive it. The continuity verdicts that follow those stages need the
-    new edge's addresses, so the replay gives them. Where this edge has no C(managed_interfaces), the module runs none of this, and the replay gives every
-    refusal. C(docs/explanation/rebuilds.md) says why, and C(docs/reference/troubleshooting.md) has step 2's messages.
+    network gives as its C(vlan_id), and the NFSv4.1 refusal of nested exports. They include a refusal that the
+    baseline's step 2 makes outside a rebuild too, where step 3 changes the network document and the run has two or
+    more tenants at step 3, a network that step 3's document binds to a tenant but puts on no frontend bond, frontend
+    VLAN or HOST network, such as a network of an acknowledged lost VLAN that the inventory lists flat with its
+    tenant, since the newly formed edge has no VLAN to keep it on. Step 2's message starts "Step 3's network document
+    puts network" and ends with the way out, to list the network under its tenant in O(tenants) with the C(vlan_id) of
+    the VLAN that is to carry it, or to declare that VLAN carrying it in the C(frontend_vlans) of the
+    C(managed_interfaces) of O(network); without V(interfaces) in O(owned_parts) it says instead to add V(interfaces)
+    and list the network with a C(vlan_id). Where the frontend bond carries no other tenant's network, it also offers
+    listing the network under its tenant with no C(vlan_id), which puts it on the frontend bond. Step 2 also refuses,
+    before any write, a listed network that step 3 would send as V(STATIC) with no C(ip_ranges), or as V(HOST) with a
+    C(netmask) and no C(floating_ip_ranges), the two shapes the cluster refuses at step 3's network write, after step
+    3a has created the tenants. In a rebuild the module's own refusals of those shapes, which a later bullet gives,
+    come first. The module runs those stages on a model of the newly formed edge, which holds network 1 on DHCP in
+    tenant 1, alone on the frontend bond, with no VLAN, and this edge's bond settings, and leaves the backend bond
+    empty. The message starts "the replay's baseline would refuse at its step 2 after the destroy. Judged on the newly
+    formed edge, which holds network 1 on DHCP alone, step 2 says", comes after drift, and O(ignore_drift) does not
+    waive it. Of the continuity verdicts that follow those stages, the module judges those on writes that leave one
+    tenant, which ask only that tenant's switches whatever address the play is on, such as the only tenant turning
+    C(rest_api_enabled) off, or C(web_ui_enabled) off on port 443 with no O(cluster_port), or deleting the tenant that
+    leaves a created tenant alone, which has REST off unless its entry turns it on. It judges them with
+    O(allow_management_disruption) off, as the same message says, and with it set it does not take the flag at its
+    word for them, as O(allow_management_disruption) says. The verdicts on writes that leave two or more tenants need
+    the new edge's addresses, so the replay gives them, and the flag still waives them there. Where this edge has no
+    C(managed_interfaces), the module runs none of this, and the replay gives every refusal.
+    C(docs/explanation/rebuilds.md) says why, and C(docs/reference/troubleshooting.md) has step 2's messages.
   - Each run reads its tenants and networks as the argument spec of M(qumulo.cluster.tenancy_plan) reads them, so a
     switch given as the string V(false) or as V(0) is off. Any other value that spec refuses fails the module before it
     reads the edge (C(docs/reference/troubleshooting.md) has the message). The pass's run takes the pass's own tenant 1
@@ -208,7 +230,7 @@ description:
     C(tenant) in C(frontend_networks) (G-TENANT-BACKEND; O(owned_parts) says when). Tenant 1 declared V(absent) while
     no network is listed is refused too, since it holds the newly formed edge's networks, which the run keeps, and so
     is a network listed with no tenant while tenant 1 is declared V(absent), apart from one on the backend bond of the
-    C(managed_interfaces) of O(network), with V(interfaces) owned, which takes no tenant. The continuity checks
+    C(managed_interfaces) of O(network), with V(interfaces) owned, which takes no tenant. Most continuity checks
     need the new edge's addresses. On an edge that forms host-managed again, the module makes the other checks of step
     2, on the newly formed edge and, where the tenant 1 pass runs, on the edge the pass leaves, by running step 2, as
     the bullet that begins "Step 2 of the replay" says, and on one that forms on managed networking it runs part of
@@ -249,9 +271,14 @@ description:
     network". Whether the cluster takes the other shapes is not known, so the module refuses them too, and the message
     opens "the preflight refuses the inventory's networks, since it cannot tell how the rebuilt edge applies them".
     They are a STATIC network with no C(netmask), unless this edge holds that network so, floating ranges listed without
-    the C(netmask) this edge gives the network, and a DHCP network with a C(netmask) and no floating range where
-    O(owned_parts) holds V(floating_ips) and this edge gives the network floating ranges. Neither O(ignore_drift) nor
-    O(acknowledge) waives any of them. C(docs/reference/troubleshooting.md) has each message with its fix.
+    the C(netmask) this edge gives the network, a DHCP network with a C(netmask) and no floating range where
+    O(owned_parts) holds V(floating_ips) and this edge gives the network floating ranges, and, until it is measured how
+    the cluster takes one, a V(HOST) network listed for an edge that forms on managed networking, unless this edge
+    already holds that network as V(HOST); the message says to give the network type V(DHCP) or V(STATIC). Neither
+    O(ignore_drift) nor O(acknowledge) waives any of them. A message that names a network's address ranges names the
+    first ten and counts the rest, as C([10.0.0.1, 10.0.0.3, 10.0.0.5, 10.0.0.7, 10.0.0.9, 10.0.0.11, 10.0.0.13,
+    10.0.0.15, 10.0.0.17, 10.0.0.19 and 90 more, which qumulo.cluster.network_info lists]).
+    C(docs/reference/troubleshooting.md) has each message with its fix.
   - B(Unreplayable state.) Fails when the edge has state that the replay cannot create again, unless O(acknowledge)
     lists its area. V(network) is what the rebuilt edge keeps but forms differently. It keeps the networks the inventory
     lists, by id, and with none listed the networks the newly formed edge holds, which are network 1 on managed
@@ -259,7 +286,9 @@ description:
     takes the newly formed edge's value, which for network 1 on managed networking is DHCP, named C(Default), with no
     ranges, and for any other network is nothing. The detail names each field this edge sets that is lost that way,
     with its value, as C(network 1 'corp' loses its name, netmask 255.255.255.0 and floating_ip_ranges [10.0.0.20-29]),
-    in the order name, type, netmask, default_gateway, ip_ranges, floating_ip_ranges. The name and type are compared
+    in the order name, type, netmask, default_gateway, ip_ranges, floating_ip_ranges, naming the first ten address
+    ranges of a field and counting the rest. A name is escaped, a quote or a backslash with a backslash, and a
+    character that does not print, such as a newline, as C(\n). The name and type are compared
     where no network is listed, a STATIC network's netmask, default_gateway and ip_ranges where it stays STATIC or no
     network is listed, and the floating_ip_ranges, with a DHCP or HOST network's netmask beside floating ranges this
     edge gives, only where O(owned_parts) holds V(floating_ips). A part Terraform owns is not compared. Where
@@ -273,13 +302,21 @@ description:
     the rebuilt edge takes it off the backend bond, onto the frontend bond when it is listed under a tenant with no
     C(vlan_id) on a run that owns interfaces or when the inventory's C(frontend_bond_config) lists it, otherwise onto
     no interface. Its detail reads C(network 5 'backend' on the backend bond). V(network) is also a frontend VLAN of
-    this edge that the replay does not create again and that carries a kept network or none. Its detail reads
+    this edge that the replay does not create again and that carries a kept network or none; a VLAN is judged on the
+    networks the rebuilt edge keeps, so a network of it that the rebuilt edge lacks, which the inventory leaves out, is
+    drift only and the VLAN comes back from the network that stays. Its detail reads
     C(VLAN 42 (network_id 3 'tagged', mtu 1500\)), with C(secondary_network_id 4 'name') after the first network where
     the VLAN has one, no mtu where it has none, and C(VLAN 42 (no network, mtu 1500\)) for a VLAN that carries none. A
     VLAN that carries only networks the rebuilt edge lacks is drift, not this. A VLAN is left
-    out when step 3 derives it, that is, each network it carries is listed under a tenant with that VLAN's C(vlan_id)
-    and O(owned_parts) holds V(interfaces), or when the C(frontend_vlans) of the C(managed_interfaces) of O(network)
-    declares a VLAN of that id that carries each network the old VLAN carries, with V(interfaces) owned. V(kmip) is a
+    out when step 3 derives it, that is, each network it carries that the rebuilt edge keeps is listed under a tenant
+    with that VLAN's C(vlan_id) and O(owned_parts) holds V(interfaces), or when the C(frontend_vlans) of the
+    C(managed_interfaces) of O(network) declares a VLAN of that id that carries each such network, with V(interfaces)
+    owned. V(network) is also a VLAN that step 3 derives from listings that give no C(mtu), where this edge's VLAN has
+    one, since a tenant network's C(mtu) is its VLAN's and the newly formed edge has no VLAN to keep it from. Its detail
+    reads C(VLAN 42 loses mtu 9000), and the remedy is to give network 3 (tagged) that C(mtu) in the inventory's
+    listing, naming the first listing of the VLAN. A VLAN that the inventory declares keeps what it declares. Where a
+    VLAN has an C(mtu), the remedies and drift hints that list its networks with its C(vlan_id) give the C(mtu) too, as
+    C(vlan_id 42 and mtu 1500). V(kmip) is a
     key store other than the local one (G-KMS). V(replication) is a source or target relationship that
     O(replication_declared) does not declare, and any object relationship, each listed by its id, its peer's UUID and
     both paths (G-REPL-PEER). V(s3_keys) is any S3 access key and V(access_tokens) any access token (G-S3-KEY,
@@ -439,8 +476,15 @@ options:
         M(qumulo.cluster.tenancy_plan) as O(qumulo.cluster.tenancy_plan#module:allow_management_disruption). When true,
         the baseline's step 2 skips the continuity rule's verdicts, and the replay then goes on past a write that cuts
         its connection.
-      - Only on an edge that forms host-managed again, in the predestroy phase, the module does not take the flag at its
-        word. It runs step 2 with the flag as given for step 2's refusals other than the continuity verdicts, such as
+      - On an edge that forms on managed networking and whose network document has C(managed_interfaces), in the
+        predestroy phase, the module does not take the flag at its word for the continuity verdicts on writes that
+        leave one tenant. It judges each with the flag off, on the newly formed edge, and refuses one that would or
+        could cut the replay off after the destroy, since such a verdict holds on every address the play could connect
+        on, so connecting again to O(api_host_after) does not keep the connection. For a write that leaves two or more
+        tenants there, which needs the new edge's addresses, on an edge with no C(managed_interfaces), and in a replay
+        run on its own, the flag skips the verdicts as in the baseline.
+      - On an edge that forms host-managed again, in the predestroy phase, the module does not take the flag at its
+        word either. It runs step 2 with the flag as given for step 2's refusals other than the continuity verdicts, such as
         step 3's check that the network document keeps the address of C(qumulo_api_host), which with the flag asks only
         for O(api_host_after) where C(qumulo_api_host) is an IP address and, for a name, refuses a document that drops
         one of its addresses while O(api_host_after) is unset, with the flag or without it. It also judges each
@@ -828,7 +872,7 @@ drift:
       the network in no tenant and the rebuilt edge would put it in that tenant, whether the inventory lists it or lists
       no network. A tenant that the inventory's C(previous_name) renames, and its shares and exports, are named by the
       new name. An entry of the V(portal_type) area has the type the edge's portal has in C(name), such as V(paused),
-      and C(declared_absent) V(false).
+      and C(declared_absent) V(false). A name is as the edge gives it, unescaped, where the failure message escapes it.
   returned: success, and when the module fails on drift, unacknowledged unreplayable state, the tenant 1 pass, the management network or the replay's step 2
   type: list
   elements: dict

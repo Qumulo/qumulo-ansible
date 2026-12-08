@@ -465,8 +465,8 @@ error_class:
   returned: on such a failure
   type: str
 notes:
-  description: What the module noticed, such as the last attempt's settings an IDLE status still shows, or the earlier
-    image a new prepare replaced.
+  description: What the module noticed, such as the last attempt's settings an IDLE status still shows, the earlier
+    image a new prepare replaced, or that the file system's root could not be read once the commit was done.
   returned: when there is something to note
   type: list
   elements: str

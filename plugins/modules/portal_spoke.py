@@ -58,6 +58,13 @@ options:
     description:
       - Root directories to propose. A proposed root gives the spoke access to the hub root once the hub authorizes it.
       - The module proposes the roots that the spoke portal lacks. Roots not listed are left as they are.
+      - >-
+        The module sends the spoke create, or the change of O(hub_hosts), then one proposal for each new root, in spoke
+        root path order. A write whose answer is lost stops the ones after it, and the module never sends them after a
+        lost write, since a proposal cannot be retried safely (G-PORTAL-ONESHOT). A read-back that does not confirm the
+        change fails the task with C(changed) true and RV(maybe_applied), and a message that ends "reading back did not
+        confirm it: <why>; not sent after the lost write: propose spoke root <path>[, propose spoke root <path>...];
+        run the task again", naming each proposal not sent.
       - A listed spoke root that the spoke reports mapped to another hub root fails before any write, since a root cannot
         be changed in place. The spoke reports a root's hub path only once the hub has, and never on Qumulo Core
         7.10.0.3. Until then the module takes the listed C(hub_root) as matching and changes nothing for that root.
@@ -100,24 +107,29 @@ options:
         without force.
       - Each side reads a pause or a suspension DISCONNECTED for a few seconds as it starts and as it settles. Without
         O(allow_data_loss), with O(wait) and not in check mode, the module waits while a portal that is paused or
-        suspended reads DISCONNECTED, for 60 seconds at most (O(wait_timeout) if that is shorter, and up to
-        O(wait_timeout) for a record that is DELETING), and deletes it without force if it stops. If it still reads
-        DISCONNECTED, the module fails before any change, saying that the hub may be lost and how many seconds it
-        waited, and that the pause or the suspension drained the spoke into the hub, so a forced delete loses no spoke
-        writes. Without O(wait), or in check mode, it fails at once. The wait keys on the type the portal reads. A
-        portal still PAUSING or SUSPENDING from read-write reads V(read_only) within seconds of the change while the
-        link is up, so one that reads DISCONNECTED is refused at once, as any DISCONNECTED portal is.
-      - In that wait only polls that read the portal count toward the 60 seconds. A poll that reads nothing, because the
-        cluster did not answer, or answered with a 5xx or not as Qumulo Core does, ends the grace, and the next read
-        that is still DISCONNECTED starts it again; O(wait_timeout) still bounds the wait. A wait whose last poll read
-        nothing when it ran out fails with "the spoke portal to hub <uuid> is not answering (<last failure>) after
-        <N>s", or "is not ready (<last failure>) after <N>s" when that poll was answered, with a 5xx or not by Qumulo
-        Core, with C(changed) false. C(docs/reference/troubleshooting.md) says what the parentheses hold.
+        suspended reads DISCONNECTED, for the grace that O(qumulo.cluster.portal_hub#module:allow_data_loss) describes
+        (O(wait_timeout) if that is shorter, and up to O(wait_timeout) for a record that is DELETING), and deletes it
+        without force if it stops. If it still reads DISCONNECTED, the module fails before any change, saying that the
+        hub may be lost and how many seconds it waited, and that the pause or the suspension drained the spoke into the
+        hub, so a forced delete loses no spoke writes. Without O(wait), or in check mode, it fails at once. The wait
+        keys on the type the portal reads. A portal still PAUSING or SUSPENDING from read-write reads V(read_only)
+        within seconds of the change while the link is up, so one that reads DISCONNECTED is refused at once, as any
+        DISCONNECTED portal is.
+      - In that wait only polls that read the portal count toward the grace, as
+        O(qumulo.cluster.portal_hub#module:allow_data_loss) says. A wait whose last poll read nothing when it ran out
+        fails with "the spoke portal to hub <uuid> is not answering (<last failure>) after <N>s", or "is not ready (<last
+        failure>) after <N>s" when that poll was answered, with a 5xx or not by Qumulo Core, with C(changed) false.
+        C(docs/reference/troubleshooting.md) says what the parentheses hold.
     type: bool
     default: false
   wait:
     description:
-      - With O(state=absent), wait until the spoke portal is gone.
+      - With O(state=absent), wait until the spoke portal is gone. A wait whose last poll at O(wait_timeout) read
+        nothing, because the cluster did not answer, or answered with a 5xx or not as Qumulo Core does, fails as "the
+        spoke portal to hub <uuid> is not answering (<last failure>) after <N>s", or "is not ready (<last failure>)
+        after <N>s" when that poll was answered, with a 5xx or not by Qumulo Core, with C(changed) true, since the
+        delete was sent, and not on the state of an earlier read. C(docs/reference/troubleshooting.md) says what the
+        parentheses hold.
     type: bool
     default: true
   wait_timeout:

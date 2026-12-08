@@ -116,7 +116,7 @@ ansible-playbook qumulo.cluster.edge_predestroy -i inventory -l edge01 --check
   - An `unbound_networks` entry, such as `unbound_networks '3 (spare)'`, a network the old edge holds in no tenant whose id the inventory does not list: list it under the tenant that is to hold it, in that tenant's `networks` in `qumulo_tenants`, or in `qumulo_network.frontend_networks` with `tenant` set to that tenant.
     A network on the old edge's backend bond takes no tenant, so it goes in `qumulo_network.frontend_networks` with no `tenant`, and the bond in `qumulo_network.managed_interfaces`; a network on that bond listed under a tenant is refused before the edge is read.
     Match the edge's id: a network listed under another id is a different network.
-    A network the old edge carries on a frontend VLAN goes under its tenant in `qumulo_tenants` with that `vlan_id`, so the replay derives the VLAN; the message gives the `vlan_id`.
+    A network the old edge carries on a frontend VLAN goes under its tenant in `qumulo_tenants` with that `vlan_id`, and its `mtu` where the VLAN has one, so the replay derives the VLAN as this edge has it; the message gives both.
     On an edge of two or more tenants, a network no tenant holds serves no client, and once listed under a tenant it serves that tenant's clients.
   - Networks with none listed: list every network the edge is to keep, network 1 included on managed networking ([A network sent with no tenant](../explanation/rebuilds.md#a-network-sent-with-no-tenant) says why).
     On a host-managed edge that holds HOST networks, list each under its tenant, or, where the replay creates no tenant, pass `-e edge_rebuild_ignore_drift=true` to rebuild without them.
@@ -171,7 +171,10 @@ ansible-playbook qumulo.cluster.edge_predestroy -i inventory -l edge01 --check
   `qumulo_allow_management_disruption` does not lift this by itself; [Troubleshooting](../reference/troubleshooting.md#rebuilds) has the message and its remedy.
 - On managed networking, where the edge's network document has managed interfaces, the preflight also gives, before the drain, what step 2 would refuse of the interfaces and networks the replay writes, and its NFSv4.1 refusal of nested exports, judged on the newly formed edge, which holds network 1 alone.
   `edge_rebuild_ignore_drift` does not waive it.
+  That includes a network that step 3 binds to a tenant and puts on no interface once there are two tenants, such as a network of a lost VLAN that the inventory lists flat with its tenant: list it under its tenant with the `vlan_id` of the VLAN that is to carry it, or declare that VLAN carrying it, or, where the frontend bond carries no other tenant's network, list it with no `vlan_id`, which puts it on the frontend bond.
   Change the VLANs and networks as the message says; [Troubleshooting](../reference/troubleshooting.md#rebuilds) has the opening, and [The inventory's tenants](../reference/troubleshooting.md#the-inventorys-tenants) has step 2's messages with their fixes.
+  It gives the continuity verdicts on a write that leaves one tenant too, such as the only tenant turning `rest_api_enabled` off, and does not take `qumulo_allow_management_disruption` at its word for them: `-e qumulo_allow_management_disruption=true` does not lift them, so change the inventory as the message says.
+  A write that leaves two or more tenants is judged only by the replay, and the flag still skips it there; [What the preflight does not cover](#what-the-preflight-does-not-cover) says what to check by hand.
 - On host-managed networking, the preflight also gives, before the drain, what else step 2 would refuse.
   `edge_rebuild_ignore_drift` does not waive it.
   When the replay creates a tenant it judges the newly formed edge and the edge the pass leaves, and with no tenant to create, the newly formed edge alone.
@@ -181,7 +184,7 @@ ansible-playbook qumulo.cluster.edge_predestroy -i inventory -l edge01 --check
   Remove `vlan_id`, or give the network `type: HOST`, as the message says.
   [Troubleshooting](../reference/troubleshooting.md#rebuilds) has the message.
 - State the replay cannot create again, by area:
-  - `network`: a field of a network the rebuilt edge keeps that the inventory's listing leaves unset, with the old value, such as `network 1 'corp' loses its name, netmask 255.255.255.0 and floating_ip_ranges [10.0.0.20-29]`, a frontend VLAN the replay does not create again that carries a kept network or none, and a kept network the old edge holds on its backend bond and the inventory's `qumulo_network.managed_interfaces.backend_bond_config` does not carry. Bring each back as the message says, such as by giving the fields in the listing, or acknowledge the area. [What cannot be replayed](../explanation/rebuilds.md#what-cannot-be-replayed) says which fields and networks it covers. A network the rebuilt edge lacks is drift, not this area, and before drift the preflight refuses a listing that the replay would fail on after the destroy or that it cannot judge, which [Troubleshooting](../reference/troubleshooting.md#rebuilds) gives with each fix.
+  - `network`: a field of a network the rebuilt edge keeps that the inventory's listing leaves unset, with the old value, such as `network 1 'corp' loses its name, netmask 255.255.255.0 and floating_ip_ranges [10.0.0.20-29]`, a frontend VLAN the replay does not create again that carries a kept network or none, a VLAN that step 3 derives again without the `mtu` this edge's VLAN has, as `VLAN 42 loses mtu 9000`, and a kept network the old edge holds on its backend bond and the inventory's `qumulo_network.managed_interfaces.backend_bond_config` does not carry. Bring each back as the message says, such as by giving the fields in the listing, or acknowledge the area. [What cannot be replayed](../explanation/rebuilds.md#what-cannot-be-replayed) says which fields and networks it covers. A network the rebuilt edge lacks is drift, not this area, and before drift the preflight refuses a listing that the replay would fail on after the destroy or that it cannot judge, a HOST network on an edge that forms on managed networking among them unless this edge holds it as HOST, which [Troubleshooting](../reference/troubleshooting.md#rebuilds) gives with each fix.
   - `kmip`: a KMIP key store.
   - `replication`: replication relationships the inventory does not declare.
   - `s3_keys` and `access_tokens`: S3 keys and access tokens, whose secrets the replay cannot recover.
@@ -247,6 +250,19 @@ Settle each line, or judge it and accept it, before the run without `--check`.
 A run without `--check` that goes on to the drain does not stop for a warning.
 The predestroy record keeps each line that remains as `unconfirmed`, and the rebuild report repeats the record's list as the predestroy phase found it, so a replay that is cut off after the destroy leaves the likely cause in its report.
 
+### What the preflight does not cover
+
+In two cases only the replay's own step 2 judges whether the replay keeps its connection, after the destroy, and there `qumulo_allow_management_disruption` skips the check as it does in the baseline, so a replay given the flag can cut off its own connection to the new edge.
+[Regain REST access](tenants.md#regain-rest-access) says how to recover from that.
+
+- A replay run on its own, as `ansible-playbook qumulo.cluster.edge_rebuild` runs it without `-e edge_rebuild_phase=all`, runs no preflight.
+  Run the predestroy phase before it, since that phase runs the preflight, and make every inventory change before that phase: the replay does not judge again an inventory changed after it.
+  Do not give `-e qumulo_allow_management_disruption=true` to a replay on its own unless you intend a cut.
+- On managed networking, the preflight judges the continuity of a write only where it leaves one tenant, and only where the edge's network document has managed interfaces.
+  A write that leaves two or more tenants needs the new edge's addresses, so only the replay judges it.
+  Before a rebuild whose inventory declares two or more tenants, or of an edge whose network document has no managed interfaces, check the inventory by hand: after each tenant create, delete or REST switch change, and after step 3's network write, the network the play connects on must belong to a tenant, and that tenant must have REST on.
+  REST on is `rest_api_enabled`, or `web_ui_enabled` where `qumulo_cluster_port` is 443, and both where the play connects on port 443 with `qumulo_cluster_port` unset; a switch a created tenant's entry leaves unset is off.
+
 ## Rebuild the edge
 
 1. Drain and retire the old edge.
@@ -257,10 +273,10 @@ The predestroy record keeps each line that remains as `unconfirmed`, and the reb
 
    The phase:
    - makes each portal the edge holds, declared or not, read-only on its hub until the edge's outstanding writes arrive, then deletes both portal records.
-     A paused or suspended portal needs no drain of its own, since that change drained the edge, and one still being paused or suspended is waited for until it settles, unless the hub reads it PAUSING or SUSPENDING and DISCONNECTED, and not ACTIVE since, for 60 seconds, which stops the phase;
+     A paused or suspended portal needs no drain of its own, since that change drained the edge, and one still being paused or suspended is waited for until it settles, unless the hub refuses it after the grace that the `type` option of [portal_hub](../../plugins/modules/portal_hub.py) describes, which stops the phase;
    - leaves the domain (`edge_rebuild_ad_leave`, on when `qumulo_ad` is set and not null);
    - removes the Nexus registration, and with `qumulo_nexus_api_token` retires the UUID in Nexus;
-   - writes `artifacts/edge01/predestroy-<UTC>.yml`, which says whether the edge is safe to destroy, and `captured-<UTC>.yml` beside it, which records what the edge held.
+   - writes `artifacts/edge01/predestroy-<UTC>.yml`, which says whether the edge is safe to destroy, and `captured-<UTC>.yml` beside it, which records what the edge held, its network facts (`network`: every subset of `network_info` the edge returns, such as the document, interfaces, DNS and status), tenants (`tenants`, always a list), S3 (`s3`: its settings, buckets, bucket policies and access keys by id and user, never a secret) and FTP (`ftp`: its settings and each node's server status) among it, so the addresses of a network the rebuilt edge lacks, which the preflight reports only by name as drift, are on record before the drain.
 
    A portal whose hub no inventory host in `qumulo_hubs` names by its `qumulo_cluster_uuid` stops the phase before anything changes.
    Go on only when the phase has finished and the predestroy record says `safe_to_destroy: true`.
@@ -309,6 +325,8 @@ The failure message says whether the spoke delete already ran.
 
 - Before the spoke delete, nothing is deleted.
   Fix the cause, such as an unreachable hub, and run the phase again.
+  When the edge does not show the portal read-only before the wait runs out, the message says to raise `edge_rebuild_drain_timeout` if the drain is still under way, because the rebuild's value set the wait; a `portal_pair_wait_timeout` in the inventory does not apply.
+  A `portal_pair_wait_timeout` given with `-e` outranks it, and the message then names `portal_pair_wait_timeout`, with its seconds, in its place.
   When the message says that the collection drains a portal only on Qumulo Core 7.10.3 or later, upgrade the hub and the edge to 7.10.3 or later and run the phase again.
   Or pass `-e edge_rebuild_allow_data_loss=true`, which deletes the portal without the drain.
   On a hub below 7.10.3 the phase takes a portal the hub reads DEGRADED as a lost spoke, as it takes a DISCONNECTED one on any release, and stops with the `portal_pair` role's refusal, which names the release and says that, if the edge is up, the status may be brief or the hub's `spoke_hosts` wrong.
@@ -319,14 +337,14 @@ The failure message says whether the spoke delete already ran.
   A rerun counts the portal as drained from the record.
 - `-e edge_rebuild_allow_data_loss=true` forces the deletions instead, at once for a DELETING record.
   It loses the edge's writes that the hub has not received, if any.
-- A paused or suspended portal that still reads DISCONNECTED after the modules' wait of 60 seconds at most stops the phase, saying that the other side may be lost and that the pause drained the edge into the hub, and to pass `-e edge_rebuild_allow_data_loss=true` to force the delete, "which loses nothing, since the pause drained the edge" (the suspension, for a suspended portal).
+- A paused or suspended portal that still reads DISCONNECTED after the modules' wait before the delete, which the `allow_data_loss` option of [portal_hub](../../plugins/modules/portal_hub.py) describes, stops the phase, saying that the other side may be lost and that the pause drained the edge into the hub, and to pass `-e edge_rebuild_allow_data_loss=true` to force the delete, "which loses nothing, since the pause drained the edge" (the suspension, for a suspended portal).
   The hub's record reads DELETING after the spoke delete, and `portal_hub` waits for it up to `wait_timeout`, `edge_rebuild_drain_timeout` in a rebuild, 3600 seconds by default.
   The edge's writes are on the hub, so `-e edge_rebuild_allow_data_loss=true` forces that delete and loses none of them.
   Under `--check` the modules do not wait, so a check run in the few seconds a pause or a suspension reads DISCONNECTED is refused at once; run it again.
   When the failure comes after the spoke delete, the message says that the pause or the suspension drained the edge, and the record shows the portal drained.
-- A portal that the hub reads PAUSING or SUSPENDING and DISCONNECTED, and not ACTIVE since, for 60 seconds, whether it read so when the wait started or the link dropped during it, stops the phase with `the drain of the portal to <hub> failed: ... is PAUSING and still DISCONNECTED after <N>s ...`, and nothing on the edge is deleted.
+- A portal that the hub still reads PAUSING or SUSPENDING and DISCONNECTED when the grace that the `type` option of [portal_hub](../../plugins/modules/portal_hub.py) describes ends, whether it read so when the wait started or the link dropped during it, stops the phase with `the drain of the portal to <hub> failed: ... is PAUSING and still DISCONNECTED after <N>s ...`, and nothing on the edge is deleted.
   Restore the link and run the phase again, or pass `-e edge_rebuild_allow_data_loss=true`, which forces the delete on both sides without a drain and loses the edge's writes that the hub has not received.
-- A pause that finishes during `portal_hub`'s wait, with the edge lost afterwards, so that the hub reads the portal ACCEPTED, paused and DISCONNECTED, and not ACTIVE since, for 60 seconds, ends that wait with `... is ACCEPTED, paused and still DISCONNECTED after <N>s ...`. A pause that finished before that wait's first read gets no grace, and the wait runs until `edge_rebuild_drain_timeout` and ends the same way, as the [portal_pair](../../roles/portal_pair/) role says.
+- A pause that finishes during `portal_hub`'s wait, with the edge lost afterwards, so that the hub reads the portal ACCEPTED, paused and DISCONNECTED when that grace ends, ends that wait with `... is ACCEPTED, paused and still DISCONNECTED after <N>s ...`. A pause that finished before that wait's first read gets no grace, and the wait runs until `edge_rebuild_drain_timeout` and ends the same way, as the [portal_pair](../../roles/portal_pair/) role says.
   The run that gives `-e edge_rebuild_allow_data_loss=true` records the portal `drained: true` and `forced: true`.
   Without the flag the phase stops before anything is deleted, saying to pass it to force the delete, "which loses nothing, since the pause drained the edge", and records the portal only if the spoke's delete went through, `drained: true` and `forced: false`.
 - If the hub had already made the portal read-only when the drain failed, the edge's clients can't write through it until a rerun finishes or `playbooks/baseline.yml` sets its type back.

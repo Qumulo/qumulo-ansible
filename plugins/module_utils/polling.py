@@ -33,6 +33,7 @@ class Waits:
         self.timeout = timeout
         self.deadline = self.client.clock() + timeout
         self.last_failed = False  # whether the last poll since the restart returned UNANSWERED
+        self.answered = False  # whether any poll since the restart was answered, for a timeout message that names a state
 
     def pause(self, interval=POLL_INTERVAL):
         """Sleep before the next poll, at most interval; False once the deadline has passed."""
@@ -55,8 +56,12 @@ class Waits:
             if e.status >= 500:
                 return self.missed(e)
             raise
-        self.last_failed = False
+        self.read()
         return None if found is None else found.data
+
+    def read(self):
+        """Record a poll that was answered."""
+        self.last_failed, self.answered = False, True
 
     def missed(self, error):
         """Record error as a poll's failure, one the wait polls past; UNANSWERED."""

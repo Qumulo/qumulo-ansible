@@ -18,7 +18,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.client import (
     Route,
     register_secret,
 )
-from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import NODES, OBJECT_BACKED, PROTECTION, Readiness, node_state
+from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import NODES, OBJECT_BACKED, PROTECTION, FileSystemNotReady, Readiness, node_state
 from ansible_collections.qumulo.cluster.plugins.module_utils.polling import UNANSWERED, Waits
 from ansible_collections.qumulo.cluster.plugins.module_utils.redaction import _parts, join_url, redact_text, redact_url, url_secret
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Action
@@ -122,6 +122,7 @@ REBOOT_PAUSED = "REBOOT_PAUSED"
 REBOOT_PAUSED_DUE_TO_ERROR = "REBOOT_PAUSED_DUE_TO_ERROR"
 REBOOT_POLL = 30.0  # each reboot status read asks every node for its boot identity (FR-025a)
 POLL_SECONDS = 5.0  # the least time the file system's read after the commit is given
+NOTHING_SINCE = "nothing has been read from it since"  # a wait's timeout when none of its polls was answered
 LIMITED_RELEASE_RULE = "allow_upgrade_from_limited_release"
 NAMED_RULE_LIFTS = ("a limited release",)
 BOOLEAN_LIFTS = (
@@ -659,13 +660,19 @@ class Upgrade(Action):
         failed = self.waits.last_failed if failed is None else failed
         return f", and its last read failed: {self.waits.unread_reason()}" if failed else ""
 
+    def _read_nothing(self):
+        """Whether the wait polled and none of its polls was answered, so that a state its timeout names was read before it."""
+        return self.waits.last_failed and not self.waits.answered
+
     def _rebooted_text(self, reboot):
         return f"{(reboot or {}).get('rebooted_node_count')} of {(reboot or {}).get('total_node_count')} nodes rebooted"
 
-    def _wait_reboot(self, phase):
+    def _wait_reboot(self, phase, began=None):
         """Wait while the status reads REBOOTING or the reboot status is not REBOOT_IDLE, up to reboot_timeout; its seconds.
 
         The reboot status is read every 30 seconds, and only while a reboot is under way; offline nodes are the reboot.
+        began names what started the wait when that was not a read, as the prepare's 409 does; a timeout with no answered
+        poll names it in place of the status the wait began on.
         """
         self._start(phase)
         self.waits.restart(self.params["reboot_timeout"])
@@ -674,9 +681,16 @@ class Upgrade(Action):
         while self._rebooting(status, reboot):
             self._refuse_paused(reboot)
             if not self.waits.pause(REBOOT_POLL):
+                seconds, rebooted = self.params["reboot_timeout"], self._rebooted_text(reboot)
+                # No poll answered, or none was made, as with a reboot_timeout of 0.
+                if not self.waits.answered and began:
+                    reads = f"{began}, and after {seconds} seconds {NOTHING_SINCE}"
+                elif not self.waits.answered:
+                    reads = f"read {short_state(status)}, with {rebooted}, when the wait began, and after {seconds} seconds {NOTHING_SINCE}"
+                else:
+                    reads = f"still reads REBOOTING after {seconds} seconds, with {rebooted}"
                 raise QumuloError(
-                    f"{self.host} still reads REBOOTING after {self.params['reboot_timeout']} seconds, with "
-                    f"{self._rebooted_text(reboot)}{self._last_read()}. Wait for the reboot to finish, then run the upgrade again, "
+                    f"{self.host} {reads}{self._last_read()}. Wait for the reboot to finish, then run the upgrade again, "
                     f"or raise {self._setting('reboot_timeout')}."
                 )
             found = self.waits.poll(STATUS)
@@ -711,11 +725,15 @@ class Upgrade(Action):
                 raise self._f8()
             self._refuse_degraded(blocked)
             if not wait or not self.waits.pause():
+                seconds, reason = self.params["wait_timeout"], _sentence(blocked.get("blocked_reason")).removesuffix(".")
+                if self._read_nothing():
+                    reads = f"read blocked when the wait began: {reason}. After {seconds} seconds {NOTHING_SINCE}"
+                else:
+                    reads = f"still reads blocked after {seconds} seconds: {reason}"
                 raise refusal(
                     "F5",
-                    f"{self.host} still reads blocked after {self.params['wait_timeout']} seconds: "
-                    f"{_sentence(blocked.get('blocked_reason')).removesuffix('.')}{self._last_read()}. On a large file system the background work can "
-                    f"take longer; run the upgrade again, which picks up where it stopped, or raise {self._setting('wait_timeout')}.",
+                    f"{self.host} {reads}{self._last_read()}. On a large file system the background work can take longer; run the upgrade "
+                    f"again, which picks up where it stopped, or raise {self._setting('wait_timeout')}.",
                 )
             found = self.waits.poll(BLOCKED)
             if isinstance(found, dict):
@@ -728,12 +746,16 @@ class Upgrade(Action):
     def _f23(self, protection, last_read=""):
         pending = protection.get("pending_configuration")
         changes = f", while its protection changes to {_pending(pending)}" if pending else ""
+        tolerance, seconds = f"{protection.get('remaining_node_failures')} of its configured {self.configured}", self.params["wait_timeout"]
+        if self._read_nothing():
+            reads = f"read {tolerance} when the wait began{changes}. After {seconds} seconds {NOTHING_SINCE}{last_read}. An"
+        else:
+            reads = f"reads {tolerance} after {seconds} seconds{last_read}{changes}, and an"
         return refusal(
             "F23",
-            f"{self.host}: its current node fault tolerance reads {protection.get('remaining_node_failures')} of its configured "
-            f"{self.configured} after {self.params['wait_timeout']} seconds{last_read}{changes}, and an all-at-once reboot waits for a full "
-            "reprotect with every node armed. Nothing was committed. Run the upgrade again once the cluster has finished reprotecting, "
-            f"or raise {self._setting('wait_timeout')}.",
+            f"{self.host}: its current node fault tolerance {reads} all-at-once reboot waits for a full reprotect with every node "
+            f"armed. Nothing was committed. Run the upgrade again once the cluster has finished reprotecting, or raise "
+            f"{self._setting('wait_timeout')}.",
         )
 
     def _wait_protection(self, fits, refuse, wait):
@@ -827,8 +849,14 @@ class Upgrade(Action):
             if self._own(status):
                 self._refuse_other_release(status)
             if not self.waits.pause():
+                seconds = self.params["wait_timeout"]
+                if self._read_nothing():
+                    raise QumuloError(
+                        f"{self.host} read PREPARING with {self.shown} when the wait began: another prepare of this image was under way. "
+                        f"After {seconds} seconds {NOTHING_SINCE}{self._last_read()}. Wait for the prepare to finish, then run the upgrade again."
+                    )
                 raise QumuloError(
-                    f"{self.host} still reads PREPARING with {self.shown} after {self.params['wait_timeout']} seconds{self._last_read()}; another prepare "
+                    f"{self.host} still reads PREPARING with {self.shown} after {seconds} seconds{self._last_read()}; another prepare "
                     "of this image is still under way. Wait for it to finish, then run the upgrade again."
                 )
             found = self.waits.poll(STATUS)
@@ -850,7 +878,7 @@ class Upgrade(Action):
                     # The 409 means nothing was applied, so the prepare goes again once the reboot ends, and once the
                     # preflight has recovered from it.
                     self.status = {**self.status, "state": STATE_PREFIX + "REBOOTING"}
-                    self._wait_reboot("unblock")
+                    self._wait_reboot("unblock", began="answered the prepare that it is still rebooting from the previous upgrade")
                     self._preflight(wait=True)
                     continue
                 if e.status == 409 and e.is_("upgrade_already_in_progress_error"):
@@ -912,6 +940,8 @@ class Upgrade(Action):
             if not self.waits.pause():
                 break
         self.status = status or self.status
+        if self._read_nothing():
+            raise self._prepare_unread(answer, timeout, status)
         if answer == LOST_ANSWER:
             # Only IDLE or the old PREPARED is read here: PREPARING with this image has become ACCEPTED's wait.
             earlier = (
@@ -936,6 +966,23 @@ class Upgrade(Action):
             f"again, which reads the status before it prepares; if it reads the same, check every node's route to {self.shown}.",
             changed=True,
         )
+
+    def _prepare_unread(self, answer, timeout, status):
+        """The timeout of a wait for PREPARED none of whose polls was answered; status is the read that began the wait, after
+        a lost answer, or None."""
+        since = f"after {timeout} seconds {NOTHING_SINCE}{self._last_read()}"
+        if answer == LOST_ANSWER:
+            return QumuloError(
+                f"{self.host}: the prepare's answer was lost, and {since}, so the prepare may or may not have been applied. Every node "
+                f"of {self.host} must reach {self.shown} from its own network. Run the upgrade again, which reads the status before it "
+                "prepares.",
+                changed=True,
+                maybe_applied=True,
+            )
+        if answer == IN_PROGRESS:
+            return QumuloError(f"{self.host} answered that another prepare is under way, and {since}. Wait for it to finish, then run the upgrade again.")
+        began = f"accepted the prepare of {self.shown}" if status is None else f"read {short_state(status)} with {self.shown}"
+        return QumuloError(f"{self.host} {began}, and {since}. Run the upgrade again, which reads the status before it prepares.", changed=True)
 
     # The readiness check and the commit (FR-003, FR-009)
 
@@ -1023,16 +1070,19 @@ class Upgrade(Action):
         """Once the commit is done, read the file system's root within what is left of wait_timeout, unanswered reads polled.
 
         A rolling reboot can take the REST API's own node meanwhile, so a root read the time left does not reach is a
-        note: the commit is done by FR-009's conditions, which the root read is not one of.
+        note: the commit is done by FR-009's conditions, which the root read is not one of. So is a root read refused at
+        once, such as a 403, which no reboot explains.
         """
         left = max(self.waits.deadline - self.client.clock(), POLL_SECONDS)
         try:
             Readiness(self.client, left).root()
-        except QumuloError as e:
+        except FileSystemNotReady as e:
             self._note(
                 f"{self.host}'s commit is done; its file system did not answer in the {left:.0f} seconds left of wait_timeout, as "
                 f"while a reboot has the REST API's own node: {redact_text(str(e), self.full)}"
             )
+        except QumuloError as e:
+            self._note(f"{self.host}'s commit is done; its file system could not be read: {redact_text(str(e), self.full)}")
 
     def _version(self):
         """GET /v1/version with no login, read directly rather than through version.py's cache; UNANSWERED meanwhile."""
@@ -1048,7 +1098,7 @@ class Upgrade(Action):
         found = ClusterVersion.from_revision(revision, data.get("build_id") or "") if isinstance(revision, str) else None
         if found is None:
             return self.waits.missed(QumuloNotReady(f"GET {VERSION.path} answered no release it could read"))
-        self.waits.last_failed = False
+        self.waits.read()
         return found
 
     def _await_commit(self, target, recorded, lost, wrote_record):
@@ -1201,7 +1251,7 @@ class Upgrade(Action):
         elif build is not None:
             read = f"it runs build {build} with no upgrade status read on that build"
         else:
-            read = "nothing has been read from it since the commit"
+            read = f"{NOTHING_SINCE} the commit"
         return QumuloError(
             f"{self.host}'s commit to {target} was sent, and after {self.params['wait_timeout']} seconds {read}"
             f"{self._last_read(failed)}. Nothing more was sent. {clause} Run the upgrade again once {self.host} reads {target}, or raise "

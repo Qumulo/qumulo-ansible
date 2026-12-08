@@ -319,6 +319,29 @@ def test_a_directory_that_cannot_be_listed_fails_naming_it(run_module, controlle
     assert result["msg"] == f"Could not list {denied}: [Errno 13] Permission denied: '{denied}'"
 
 
+def test_a_directory_another_user_owns_that_cannot_be_listed_says_how_to_share_the_host(run_module, controller, artifacts, monkeypatch):
+    write_record(artifacts)
+    denied = os.path.join(str(artifacts), "edge01", restore_record.RESTORE)
+    listdir, real = os.listdir, os.geteuid()
+
+    def refusing(path):
+        if os.fspath(path) == denied:
+            raise PermissionError(13, "Permission denied", denied)
+        return listdir(path)
+
+    monkeypatch.setattr(os, "listdir", refusing)
+    monkeypatch.setattr(os, "geteuid", lambda: real + 1)
+
+    result = scan(run_module, artifacts)
+
+    assert result["msg"] == f"Could not list {denied}: [Errno 13] Permission denied: '{denied}'. {denied} belongs to another user. " + (
+        "The directories and locks a restore or an upgrade creates are owner-only, so another user's run, or a run under sudo, "
+        "leaves some this user cannot read. Run every restore and upgrade of a host as one user, or give each user an inventory in a "
+        "directory of their own, since a run also locks under artifacts beside its inventory, and their own replication_pair_artifact_dir "
+        "and edge_rebuild_artifact_dir where those are set."
+    )
+
+
 def test_a_directory_given_through_a_symbolic_link_lists_each_file_where_the_kernel_resolves_it(run_module, controller, artifacts, tmp_path):
     """As the lock plugin takes each lock at its resolved path, so the plan compares the two alike (#560)."""
     lock = write_lock(artifacts)

@@ -86,6 +86,7 @@ TENANCY_PLAN_READS = ArgumentSpecValidator(
 FORMATION_NETWORK_ID = 1
 FORMATION_NETWORK_NAME = "Default"
 SNAPSHOTS_NAMED = 10  # the local data refusal names this many snapshots, and counts the rest
+RANGES_NAMED = 10  # a network detail or refusal names this many of a field's address ranges, and counts the rest
 READ_WRITE = "read_write"  # qumulo_portal.type's default
 READ_ONLY = "read_only"  # the type portal_pair's drain gives a portal before it deletes it
 PAUSING_OR_SUSPENDING = frozenset({"PAUSING", "SUSPENDING"})  # the portal states judged by the type they move to
@@ -249,6 +250,24 @@ def _cut_reason(verdict, after, shown):
     )
 
 
+def one_tenant_findings(params):
+    """step_2_findings' answer limited to the continuity verdicts on writes that leave one tenant.
+
+    Such a verdict asks only that tenant's switches, whatever network the play reaches the edge on, so it holds on a
+    model of the new edge whose addresses are unknown before the destroy. Every other refusal of step 2 on such a model
+    is left out, since it may come from those unknown addresses.
+    """
+    off = plan({**params, "allow_management_disruption": False}, flag_waives=False)
+    refused = {refusal["message"] for refusal in off["refusals"]}
+    found = {}
+    for verdict in off.get("verdicts", []):
+        if verdict["management_network"] is None and verdict["message"] in refused:
+            found.setdefault(verdict["message"], verdict)
+    if params["allow_management_disruption"]:
+        return [], list(found.values())
+    return list(found), []
+
+
 def step_2_reason(run, judged_on, params, after=None, **judged):
     """Why the replay's run of step 2, the tenant 1 pass's or the baseline's, would stop the replay after the destroy,
     judged on judged_on, the edge it runs on, with params; None otherwise. after is the new edge's status for placing
@@ -256,14 +275,19 @@ def step_2_reason(run, judged_on, params, after=None, **judged):
     step_2_findings takes it.
     """
     after_status, shown = after or (None, "")
-    refusals, cut = step_2_findings(params, after_status, **judged)
+    return findings_reason(run, judged_on, *step_2_findings(params, after_status, **judged), params["api_host_after"], shown)
+
+
+def findings_reason(run, judged_on, refusals, cut, after, shown=""):
+    """step_2_reason's words for step 2's refusals and cut verdicts, as step_2_findings gives them; after is
+    qumulo_api_host_after, and shown is as _cut_reason takes it."""
     reasons = []
     if refusals:
         said = " ".join(refusals)
         said = said.removesuffix(".") if cut else said  # the reasons are joined with a full stop of their own
         reasons.append(f"the replay's {run} would refuse at its step 2 after the destroy. Judged on {judged_on}, step 2 says: {said}")
     if cut:
-        said = "step 2 with qumulo_allow_management_disruption off says: " + ". ".join(_cut_reason(verdict, params["api_host_after"], shown) for verdict in cut)
+        said = "step 2 with qumulo_allow_management_disruption off says: " + ". ".join(_cut_reason(verdict, after, shown) for verdict in cut)
         lost = "would" if any(continuity.CONNECTION_LOST in verdict["message"] for verdict in cut) else "could"
         reasons.append(f"the replay's {run} {lost} lose its connection after the destroy. Judged on {judged_on}, {said}")
     return ". ".join(reasons) or None
@@ -909,8 +933,9 @@ class Preflight:
 
         Those stages make the interface refusals, such as a VLAN two tenants share, which read the edge's interfaces, so
         they are judged only where this edge has managed interfaces, whose layout the newly formed edge's model takes.
-        The continuity verdicts after them need the new edge's addresses, which only the replay has, so they are not
-        judged here.
+        Of the continuity verdicts after them, only those on writes that leave one tenant are judged here, with
+        qumulo_allow_management_disruption off as on host-managed networking; the others need the new edge's addresses,
+        which only the replay has.
         """
         if self._forms_host_managed() or not self.document.get("managed_interfaces"):
             return None
@@ -918,13 +943,12 @@ class Preflight:
         tenants, network_option = self.tenancy_plan_reads
         inventory = {**{key: params[key] for key in BASELINE_INVENTORY}, "tenants": tenants, "network": network_option}
         common = step_2_common(params, self.client.params, self._management_network())
-        refusals = refusals_through_step_3({**common, **inventory, "cluster": formed_cluster(formed=self._formed_document())})
-        if not refusals:
-            return None
-        return (
-            "the replay's baseline would refuse at its step 2 after the destroy. Judged on the newly formed edge, which holds "
-            f"network {FORMATION_NETWORK_ID} on DHCP alone, step 2 says: {' '.join(refusals)}"
-        )
+        baseline = {**common, **inventory, "cluster": formed_cluster(formed=self._formed_document())}
+        judged_on = f"the newly formed edge, which holds network {FORMATION_NETWORK_ID} on DHCP alone"
+        refusals = refusals_through_step_3(baseline)
+        if refusals:
+            return findings_reason("baseline", judged_on, refusals, [], params["api_host_after"])
+        return findings_reason("baseline", judged_on, *one_tenant_findings(baseline), params["api_host_after"])
 
     def _formed_document(self):
         """The model of the canonical network document this edge forms with again on managed networking: network 1 on
@@ -1259,12 +1283,12 @@ class Preflight:
 
     @cached_property
     def _on_vlans(self):
-        """Each frontend network this edge carries on a VLAN, its id to the VLAN's, on a run that owns interfaces, where
+        """Each frontend network this edge carries on a VLAN, its id to the VLAN, on a run that owns interfaces, where
         listing it with that vlan_id under a tenant brings the VLAN back (Replay.derives_vlan); {} on any other run."""
         if not self.replay.plans_interfaces:
             return {}
         vlans = (self.document.get("managed_interfaces") or {}).get("frontend_vlans") or []
-        return {network_id: vlan["vlan_id"] for vlan in vlans for network_id in self.replay.carried(vlan)}
+        return {network_id: vlan for vlan in vlans for network_id in self.replay.carried(vlan)}
 
     def _vlan_hints(self, network_ids):
         """The drift hint's sentence for each network of network_ids the rebuilt edge lacks that this edge carries on a VLAN."""
@@ -1327,11 +1351,12 @@ class Preflight:
                 if not replayed:
                     named = named_network(network_id, self._titles)
                     drift.append({"area": "tenant_networks", "tenant": name, "name": named, "declared_absent": False})
+                    titled = _titled(network_id, self._titles)
                     if bound is not None:
                         self._vlan_hints([network_id])
                     if bound is not None and network_id in self.replay.backend:
                         self.hints.append(
-                            f"Network {named} is on the backend bond of qumulo_network.managed_interfaces, where it takes no tenant: "
+                            f"Network {titled} is on the backend bond of qumulo_network.managed_interfaces, where it takes no tenant: "
                             f"take it off backend_bond_config to keep it in tenant {name}, or set ignore_drift to rebuild with it on the bond"
                         )
         return drift
@@ -1388,10 +1413,11 @@ class Preflight:
         netmask and no floating range (specs/014-multi-tenancy/research.md, P5). Whether it takes a STATIC network with
         no netmask, floating ranges with no netmask, or a DHCP network with a netmask and no floating range is not
         measured (#630, M1), unless this edge holds the network so; where the run owns floating ranges this edge gives
-        that network, those last two lose them either way.
+        that network, those last two lose them either way. Nor is how the cluster takes a HOST network on managed
+        networking, unless this edge holds that network as HOST.
         """
         held = self._edge_networks.get(planned["id"]) or dict.fromkeys(LOST_KEYS)
-        named, netmask, floating = f"network {planned['id']} ({planned['name']})", planned["netmask"], "floating_ips" in self.params["owned_parts"]
+        named, netmask, floating = f"network {planned['id']} ({_escaped(planned['name'])})", planned["netmask"], "floating_ips" in self.params["owned_parts"]
         if planned["type"] == "STATIC":
             no_netmask = netmask is None and not (held["type"] == "STATIC" and held["netmask"] is None)
             # The fields the remedy names: those it needs, and each the network area would report next as lost.
@@ -1410,6 +1436,12 @@ class Preflight:
                     f"{_fields({*needed, *lost})} in the inventory's listing"
                 )
             return None
+        if planned["type"] == "HOST" and held["type"] != "HOST" and not self._forms_host_managed():
+            return (
+                f"{CANNOT_TELL_NETWORKS}step 3 would send {named} as HOST to the newly formed edge, which like this edge is on managed "
+                f"networking, where how the cluster takes a HOST network is not measured. Give {named} type DHCP or STATIC in the "
+                "inventory's listing"
+            )
         if planned["floating_ip_ranges"] and netmask is None and held["netmask"]:
             return (
                 f"{CANNOT_TELL_NETWORKS}step 3 would send {named} with floating_ip_ranges and no netmask, where this edge gives it netmask "
@@ -1457,26 +1489,42 @@ class Preflight:
                 losses.append((self._edge_networks[network_id], lost))
         return losses
 
+    def _lost_mtus(self):
+        """Each frontend VLAN of this edge with an mtu that step 3 derives again from listings that give none, as (the
+        VLAN, the first of those listings). The newly formed edge has no VLAN whose mtu step 3 could keep, and a VLAN the
+        inventory declares keeps what it declares."""
+        declared = {given.get("vlan_id") for given in self.replay.declared_vlans}
+        lost = []
+        for vlan in (self.document.get("managed_interfaces") or {}).get("frontend_vlans") or []:
+            if vlan.get("mtu") is None or vlan["vlan_id"] in declared or not self.replay.derives_vlan(vlan, self._kept_networks):
+                continue
+            on = [listing for listing in self.replay.listings if listing.flat is None and listing.vlan_id == vlan["vlan_id"]]
+            if all(listing.item.get("mtu") is None for listing in on):
+                lost.append((vlan, on[0]))
+        return lost
+
     def _unreplayable(self):
         # The network area holds what the rebuilt edge keeps but forms differently. A network it lacks, and a VLAN that
         # carries only such networks, is the drift's. A VLAN comes back only as step 3 derives or declares it.
         kept = self._kept_networks
         losses = self._losses()
-        vlans = [vlan for vlan in _lost_vlans(self.document, self.replay) if not self.replay.carried(vlan) or self.replay.carried(vlan) & kept]
+        vlans = [vlan for vlan in _lost_vlans(self.document, self.replay, kept) if not self.replay.carried(vlan) or self.replay.carried(vlan) & kept]
         # A network the rebuilt edge keeps goes on its backend bond only as the inventory's owned interfaces put it there.
         off_bond = [
             network
             for network in self.document.get("frontend_networks") or []
             if network["id"] in self._backend and network["id"] in kept and network["id"] not in self.replay.backend
         ]
+        mtus = self._lost_mtus()
         details = [
             *(_loss_detail(held, lost) for held, lost in losses),
-            *(f"network {network['id']} '{network['name']}' on the backend bond" for network in off_bond),
+            *(f"network {network['id']} {_quoted(network['name'])} on the backend bond" for network in off_bond),
             *(_vlan_detail(vlan, self._titles) for vlan in vlans),
+            *(f"VLAN {vlan['vlan_id']} loses mtu {vlan['mtu']}" for vlan, _listing in mtus),
         ]
         found = [{"area": "network", "detail": detail} for detail in details]
         terraform = "network" in self.params["terraform_owned_areas"]
-        self.network_remedy = _network_remedy(losses, off_bond, vlans, self.replay, self._backend, terraform)
+        self.network_remedy = _network_remedy(losses, off_bond, vlans, self.replay, self._backend, kept, terraform, mtus)
         key_store = self.client.get(KEY_STORE_STATUS).data.get("type")
         if key_store != LOCAL_KEY_STORE:
             found.append({"area": "kmip", "detail": f"the key store is {key_store}, not {LOCAL_KEY_STORE}"})
@@ -1746,9 +1794,20 @@ def _snapshots_named(snapshots):
 
 
 def _quoted(text):
-    """text in single quotes, for a one-line message: a quote or a backslash escaped with a backslash, and a character
-    that does not print, such as a newline, as Python writes it in a string literal."""
-    return "'" + "".join("\\" + char if char in "'\\" else char if char.isprintable() else repr(char)[1:-1] for char in text) + "'"
+    """text in single quotes, for a one-line message, escaped as _escaped escapes it."""
+    return f"'{_escaped(text)}'"
+
+
+def _escaped(text):
+    """text for a one-line message: a quote or a backslash escaped with a backslash, and a character that does not
+    print, such as a newline, as Python writes it in a string literal. A name step 3 leaves unset is written None."""
+    return "".join("\\" + char if char in "'\\" else char if char.isprintable() else repr(char)[1:-1] for char in str(text))
+
+
+def _titled(network_id, titles):
+    """A network for a one-line message, its id with its escaped name from titles, an id to name map, where it has one:
+    3 (tagged)."""
+    return f"{network_id} ({_escaped(titles[network_id])})" if network_id in titles else str(network_id)
 
 
 def _owned_only_by(snapshot, relationship_ids):
@@ -1813,8 +1872,13 @@ def _lost_keys(held, planned, listing, floating, terraform):
 
 
 def _ranges(ranges):
-    """Address ranges for a message, as the server writes them: [10.0.0.20-29, 10.0.0.40]."""
-    return f"[{', '.join(canonical_ranges(ranges, concise=True))}]"
+    """Address ranges for a message, as the server writes them: [10.0.0.20-29, 10.0.0.40]. Past RANGES_NAMED it names
+    the first ones and counts the rest, without the "; " that joins the network area's details."""
+    written = canonical_ranges(ranges, concise=True)
+    rest = len(written) - RANGES_NAMED
+    if rest <= 0:
+        return f"[{', '.join(written)}]"
+    return f"[{', '.join(written[:RANGES_NAMED])} and {rest} more, which qumulo.cluster.network_info lists]"
 
 
 def _fields(keys):
@@ -1840,10 +1904,11 @@ def _vlan_detail(vlan, titles):
     return f"VLAN {vlan['vlan_id']} ({', '.join(parts)})"
 
 
-def _lost_vlans(document, replayed):
-    """The frontend VLANs of document the replay does not create again."""
+def _lost_vlans(document, replayed, kept):
+    """The frontend VLANs of document the replay does not create again; kept is the ids of the networks the rebuilt edge
+    keeps."""
     vlans = ((document.get("managed_interfaces") or {}).get("frontend_vlans")) or []
-    return [vlan for vlan in vlans if not replayed.keeps_vlan(vlan)]
+    return [vlan for vlan in vlans if not replayed.keeps_vlan(vlan, kept)]
 
 
 # Where the inventory lists a network on the edge's backend bond, which takes no tenant: a listing under a tenant would
@@ -1862,32 +1927,34 @@ def _loss_remedy(held, lost, none_listed, on_bond):
     none_listed a listing of the network with its name and type, which every listing needs, and of every other network
     the edge is to keep, since a listing keeps only the networks it lists; one of this edge's backend bond, which
     on_bond says, with no tenant beside the bond."""
-    named = f"network {held['id']} ({held['name']})"
+    named = f"network {held['id']} ({_escaped(held['name'])})"
     if not none_listed:
         return f"give {named} its {listed(lost)} in the inventory's listing"
     where = f", {_BOND_LISTING}," if on_bond else f" {_tenant_listing(1)},"
     return f"list {named} with its {_fields({'name', 'type', *lost})}{where} and with it every other network the edge is to keep"
 
 
-def _network_remedy(losses, off_bond, vlans, replayed, backend, terraform=False):
+def _network_remedy(losses, off_bond, vlans, replayed, backend, kept, terraform=False, mtus=()):
     """What in the inventory brings back each network of losses, as (this edge's network, the keys it loses), each
-    network of off_bond, which replayed, the Replay, keeps off the backend bond the edge holds it on, and each VLAN of
-    vlans, the frontend VLANs it does not keep, for the network area's reason: "" when nothing does, as for any VLAN or
-    backend bond on a run that does not own interfaces. backend is the ids of the networks on the edge's backend bond.
-    With terraform, Terraform owns network, whose ownership check refuses each of those listings."""
+    network of off_bond, which replayed, the Replay, keeps off the backend bond the edge holds it on, each VLAN of
+    vlans, the frontend VLANs it does not keep, and the mtu of each VLAN of mtus, as Preflight._lost_mtus gives them,
+    for the network area's reason: "" when nothing does, as for any VLAN or backend bond on a run that does not own
+    interfaces. backend is the ids of the networks on the edge's backend bond, and kept those of the networks the
+    rebuilt edge keeps. With terraform, Terraform owns network, whose ownership check refuses each of those listings."""
     remedies = [_loss_remedy(held, lost, replayed.bindings is None, held["id"] in backend) for held, lost in losses]
-    on_bond = [f"network {network['id']} ({network['name']})" for network in off_bond] if replayed.plans_interfaces else []
+    on_bond = [f"network {network['id']} ({_escaped(network['name'])})" for network in off_bond] if replayed.plans_interfaces else []
     if on_bond:
         remedies.append(f"list {listed(on_bond)}, {_BOND_LISTING}")
     declared = {given.get("vlan_id") for given in replayed.declared_vlans}
     for vlan in vlans if replayed.plans_interfaces else ():
-        carried = sorted(replayed.carried(vlan))
+        # A network the rebuilt edge lacks is the drift's, so the remedy leaves it out (Replay.derives_vlan).
+        carried = sorted(replayed.carried(vlan) & kept)
         if not carried:
             # No tenant network derives it, but a declared entry of its id keeps it (Replay.keeps_vlan).
             remedies.append(f"declare VLAN {vlan['vlan_id']} in qumulo_network.managed_interfaces.frontend_vlans")
             continue
         vlan_id, networks = vlan["vlan_id"], _networks(carried)
-        on_tenant = f"{'' if len(carried) == 1 else 'each '}under its tenant in qumulo_tenants with vlan_id {vlan_id}, so the replay derives the VLAN"
+        on_tenant = f"{'' if len(carried) == 1 else 'each '}under its tenant in qumulo_tenants with {_vlan_keys(vlan)}, so the replay derives the VLAN"
         if vlan_id in declared:
             # Step 3 keeps a declared entry as given, and refuses a tenant network whose vlan_id it also declares.
             remedies.append(
@@ -1896,6 +1963,10 @@ def _network_remedy(losses, off_bond, vlans, replayed, backend, terraform=False)
             )
         else:
             remedies.append(f"list {networks}, which VLAN {vlan_id} carries, {on_tenant}")
+    # A tenant network's mtu is its VLAN's (tenancy_plan._tenant_vlan).
+    remedies.extend(
+        f"give network {listing.item['id']} ({_escaped(listing.item['name'])}) mtu {vlan['mtu']} in the inventory's listing" for vlan, listing in mtus
+    )
     if remedies and terraform:
         remedies.append(
             "Terraform owns network by qumulo_terraform_owned_areas, whose ownership check refuses qumulo_network and a networks "
@@ -1972,7 +2043,7 @@ def _gained_networks_reason(gained, listed_networks):
     """The reason the rebuilt edge would put networks this edge holds in no tenant in tenant 1; listed_networks is
     whether the inventory lists any network."""
     first = gained[0]["tenant"]
-    networks = listed(f"network {entry['name']}" for entry in gained)
+    networks = listed(f"network {_escaped(entry['name'])}" for entry in gained)
     them, its = ("it", "its") if len(gained) == 1 else ("them", "each one's")
     opening = f"the rebuilt edge would put {networks}, which this edge holds in no tenant, in tenant {first}: "
     if not listed_networks:
@@ -1989,12 +2060,18 @@ def _gained_networks_reason(gained, listed_networks):
 
 def _vlan_listing(network_id, on_vlans, titles):
     """Where the inventory lists network_id, which this edge carries on the VLAN on_vlans gives it, so the replay keeps
-    the network and derives the VLAN."""
-    vlan_id = on_vlans[network_id]
+    the network and derives the VLAN, with its mtu."""
+    vlan = on_vlans[network_id]
     return (
-        f"List network {named_network(network_id, titles)}, which this edge carries on VLAN {vlan_id}, under the tenant that is to "
-        f"hold it in qumulo_tenants with vlan_id {vlan_id}, so the replay derives the VLAN"
+        f"List network {_titled(network_id, titles)}, which this edge carries on VLAN {vlan['vlan_id']}, under the tenant that is to "
+        f"hold it in qumulo_tenants with {_vlan_keys(vlan)}, so the replay derives the VLAN"
     )
+
+
+def _vlan_keys(vlan):
+    """The keys a tenant network's listing gives so that step 3 derives vlan, a frontend VLAN of this edge, as it is:
+    vlan_id 42, or vlan_id 42 and mtu 9000 where the VLAN has an mtu."""
+    return f"vlan_id {vlan['vlan_id']}" + ("" if vlan.get("mtu") is None else f" and mtu {vlan['mtu']}")
 
 
 def _unlisted_hint(lost, backend, titles, on_vlans):
@@ -2007,8 +2084,8 @@ def _unlisted_hint(lost, backend, titles, on_vlans):
             "qumulo_network.frontend_networks, the replay keeps only the networks it lists"
         )
     ]
-    frontend = [f"network {named_network(network_id, titles)}" for network_id in lost if network_id not in backend and network_id not in on_vlans]
-    on_bond = [f"network {named_network(network_id, titles)}" for network_id in lost if network_id in backend]
+    frontend = [f"network {_titled(network_id, titles)}" for network_id in lost if network_id not in backend and network_id not in on_vlans]
+    on_bond = [f"network {_titled(network_id, titles)}" for network_id in lost if network_id in backend]
     if frontend:
         hint.append(
             f"List {listed(frontend)}, which this edge holds in no tenant, {_tenant_listing(len(frontend))}, since the replay "
@@ -2032,8 +2109,8 @@ def _none_listed_hint(lost, backend, titles, on_vlans, host_managed, terraform):
     else:
         hint = [f"The inventory lists no network, so the replay keeps only network {FORMATION_NETWORK_ID}, which the newly formed edge holds"]
         among = f", network {FORMATION_NETWORK_ID} among them"
-    frontend = [f"network {named_network(network_id, titles)}" for network_id in lost if network_id not in backend and network_id not in on_vlans]
-    on_bond = [f"network {named_network(network_id, titles)}" for network_id in lost if network_id in backend]
+    frontend = [f"network {_titled(network_id, titles)}" for network_id in lost if network_id not in backend and network_id not in on_vlans]
+    on_bond = [f"network {_titled(network_id, titles)}" for network_id in lost if network_id in backend]
     if frontend:
         hint.append(f"List {listed(frontend)} {_tenant_listing(len(frontend))}")
     hint.extend(_vlan_listing(network_id, on_vlans, titles) for network_id in lost if network_id not in backend and network_id in on_vlans)
@@ -2056,7 +2133,7 @@ def _listed(entries):
     areas = {}
     for entry in entries:
         tenant = f" in tenant {entry['tenant']}" if "tenant" in entry else ""
-        areas.setdefault(entry["area"], []).append(f"'{entry['name']}'{tenant}")
+        areas.setdefault(entry["area"], []).append(f"{_quoted(entry['name'])}{tenant}")
     return "; ".join(f"{area} {', '.join(names)}" for area, names in areas.items())
 
 

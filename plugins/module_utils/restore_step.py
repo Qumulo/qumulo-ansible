@@ -178,6 +178,11 @@ class Restore:
         self.stamp_path = stamp_path(self.directory, self.key) if artifact_dir else ""
         claims = params["report_claims"] or {}
         self.report = claims.get("report")
+        self.searched = claims.get("searched")
+        if self.searched is None:
+            # A claim that does not say where it was read: where the role reads the report, edge_rebuild_artifact_dir's
+            # directory for the edge first, then host_dir.
+            self.searched = [f"<edge_rebuild_artifact_dir>/{self.edge}", *([self.host_dir] if self.host_dir else [])]
         claimed = [normalized_key(key) for key in claims.get("claimed") or []]
         self.claimed = any(_same_key(key, self.key) for key in claimed)
         self.warnings = []
@@ -306,10 +311,9 @@ class Restore:
 
     def _no_report_warning(self):
         if self.report is None and self.record is None:
-            # The role reads the report under edge_rebuild_artifact_dir's host directory first, then under host_dir.
-            under = f"<edge_rebuild_artifact_dir>/{self.edge}{' or ' + self.host_dir if self.host_dir else ''}"
+            under = f", under {' or '.join(self.searched)}" if self.searched else ""
             self.warnings.append(
-                f"{self.edge}: no rebuild report on this controller, under {under}, so this run cannot tell a stranded restore from a failover by hand."
+                f"{self.edge}: no rebuild report on this controller{under}, so this run cannot tell a stranded restore from a failover by hand."
             )
 
     def _sort(self):

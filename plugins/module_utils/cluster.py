@@ -197,6 +197,10 @@ FACTORY_SHARE, FACTORY_EXPORT = "Files", "/"  # what a newly formed cluster serv
 POLL_INTERVAL = 5.0
 
 
+class FileSystemNotReady(QumuloError):
+    """Readiness.root's own timeout, which a caller can tell from a failure that ended the wait at once."""
+
+
 class Readiness:
     """Waits, against one deadline of timeout seconds, until a cluster is ACTIVE and its file system serves requests.
 
@@ -255,7 +259,7 @@ class Readiness:
                     raise
                 error = e
             if not self.pause():
-                raise QumuloError(f"{self.host} is ACTIVE but its file system is not ready after {self.timeout}s: {error}")
+                raise FileSystemNotReady(f"{self.host} is ACTIVE but its file system is not ready after {self.timeout}s: {error}")
 
     def budget(self, cap=None):
         """Seconds left before the deadline, at most cap."""

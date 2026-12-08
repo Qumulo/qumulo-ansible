@@ -114,6 +114,11 @@ The collection does not read them from the cluster's network status, and it does
    `portal_spoke`, accepts it and authorizes the roots on the hub with `portal_hub`, which also sets the declared
    `type`, and waits until the edge shows the portal ACCEPTED with that type and ACTIVE (INACTIVE for `suspended`) with
    its roots authorized.
+   If the edge does not show it within `portal_pair_wait_timeout`, the run fails saying what the edge last showed, and
+   to raise `portal_pair_wait_timeout` only when that last read answered and the portal is still settling.
+   If the last read failed and the wait polled past it, the run says instead that the portals could not be read within
+   `portal_pair_wait_timeout`, and quotes the failure.
+   [Troubleshooting](../reference/troubleshooting.md#the-inventory-and-the-cluster-disagree) lists the messages.
    The check run predicts each side's change and waits for nothing.
    Accepting the portal makes both clusters unavailable briefly, and the run waits until they serve requests again.
 
@@ -202,26 +207,26 @@ Below it, the baseline run fails at step 16 before the `portal_pair` role writes
    is ACCEPTED and ACTIVE as `paused`, or ACCEPTED and INACTIVE as `suspended`.
    For a paused portal that includes the few seconds that each side reads it INACTIVE or DISCONNECTED as the pause
    settles.
-   If the edge is lost once the pause has finished, the run fails after 60 seconds, unless `portal_pair_wait_timeout` runs out first, with `is ACCEPTED, paused and still DISCONNECTED after <N>s`; [Respond to a refusal](respond-to-a-refusal.md#a-portal-that-cannot-take-its-type-yet) says what to do.
+   If the edge is lost once the pause has finished, the run fails after the grace that the `type` option of [portal_hub](../../plugins/modules/portal_hub.py) describes, unless `portal_pair_wait_timeout` runs out first, with `is ACCEPTED, paused and still DISCONNECTED after <N>s`; [Respond to a refusal](respond-to-a-refusal.md#a-portal-that-cannot-take-its-type-yet) says what to do.
 
 3. To resume, set `type` back to `read_write` or `read_only` and run step 2 again.
    The change takes effect at once.
    A change back is not refused when the hub reads a settled portal DISCONNECTED, but with the link down the run waits for the portal to read ACTIVE and fails at `portal_pair_wait_timeout` until the link is back.
    A portal that still reads PAUSING or SUSPENDING and DISCONNECTED is refused as the next paragraphs say, whatever type the run names.
 
-If the hub reads the accepted portal DISCONNECTED, because the hub cannot reach the edge, as when the link between them is down, step 16 fails before it sends the change, after it has waited up to 60 seconds for the status to clear:
+If the hub reads the accepted portal DISCONNECTED, because the hub cannot reach the edge, as when the link between them is down, step 16 fails before it sends the change, after it has waited the grace for the status to clear:
 `the hub portal for spoke <uuid> is still DISCONNECTED after <N>s, so the hub cannot reach the spoke: the hub takes a pause then, but the portal stays PAUSING and drains nothing until the spoke is back; restore the link and run again once both sides read the portal ACTIVE; if the spoke is gone for good, delete the portal instead (state=absent with allow_data_loss=true, or the edge_rebuild role)`.
 A `--check` run fails at once with `is DISCONNECTED` in place of `is still DISCONNECTED after <N>s`.
 For a suspension the message says `a suspension` and `SUSPENDING`.
-A `portal_pair_wait_timeout` of 60 seconds or less always ends the wait with a timeout in place of this refusal, as the `type` option of [portal_hub](../../plugins/modules/portal_hub.py) says.
+A `portal_pair_wait_timeout` that runs out within the grace ends the wait with a timeout in place of this refusal, as the `type` option of [portal_hub](../../plugins/modules/portal_hub.py) says.
 With the link down, Qumulo Core 7.11.0 takes the pause or the suspension, but the hub's record stays PAUSING or SUSPENDING and DISCONNECTED and drains nothing until the spoke is back.
 Restore the link and run step 2 again once both sides read the portal ACTIVE.
 If the edge is gone for good, remove its portal with `portal_hub` and `state: absent` and `allow_data_loss: true` ([how](#remove-only-the-hubs-record-of-an-edge-that-no-longer-exists)), or rebuild the edge with the `edge_rebuild` role.
 
-A portal that already reads PAUSING or SUSPENDING and DISCONNECTED, because another tool or the UI sent the change while the link was down, or the link went down while it was under way, fails the same way instead of waiting for `portal_pair_wait_timeout`, after the same 60 seconds, or with a timeout in its place if `portal_pair_wait_timeout` runs out first, or at once in a `--check` run:
+A portal that already reads PAUSING or SUSPENDING and DISCONNECTED, because another tool or the UI sent the change while the link was down, or the link went down while it was under way, fails the same way instead of waiting for `portal_pair_wait_timeout`, after the same grace, or with a timeout in its place if `portal_pair_wait_timeout` runs out first, or at once in a `--check` run:
 `the hub portal for spoke <uuid> is PAUSING and still DISCONNECTED after <N>s, so the hub cannot reach the spoke: the pause it took is pending, drains nothing until the spoke is back, and completes once the link returns; restore the link and run again once the change has completed; if the spoke is gone for good, delete the portal instead (state=absent with allow_data_loss=true, or the edge_rebuild role)`.
 It says `SUSPENDING` and `the suspension` for a suspension.
-Outside a `--check` run, the decommission of such a portal waits for it through the same module and fails the same way after 60 seconds, or with a timeout in its place if `portal_pair_wait_timeout` runs out first, unless the run gives `portal_pair_allow_data_loss`, which skips the wait and deletes the portal without a drain, losing the edge's writes the hub has not received; no pair tried a forced delete of a record still PAUSING or SUSPENDING, so the delete may leave the hub's record ([below](#the-portal-is-paused-or-suspended)).
+Outside a `--check` run, the decommission of such a portal waits for it through the same module and fails the same way after the grace, or with a timeout in its place if `portal_pair_wait_timeout` runs out first, unless the run gives `portal_pair_allow_data_loss`, which skips the wait and deletes the portal without a drain, losing the edge's writes the hub has not received; no pair tried a forced delete of a record still PAUSING or SUSPENDING, so the delete may leave the hub's record ([below](#the-portal-is-paused-or-suspended)).
 
 While the portal is paused or suspended, the spoke refuses every read and write at or under its roots, and the create or any change of an SMB share or an NFS export there.
 The baseline therefore skips, in steps 17 to 19, each `qumulo_directories` and `qumulo_file_acls` entry whose path is a spoke root or lies under one, and each share and export whose `fs_path` is in one.
@@ -299,6 +304,11 @@ Give the play no `module_defaults` for `group/qumulo.cluster.qumulo` that set a 
 `portal_pair_state: absent` drains the portal before it deletes it.
 The role sets the portal read-only on the hub, waits until both sides show it, deletes the edge's portal, and waits
 until the hub's record is gone too.
+If the edge does not show it read-only within `portal_pair_wait_timeout`, the run fails with nothing deleted, saying
+what the edge last showed; run it again with a larger `portal_pair_wait_timeout` only when that last read answered and
+the drain is still under way.
+If the last read failed and the wait polled past it, the run says instead that the portals could not be read within
+`portal_pair_wait_timeout`, and quotes the failure; nothing was deleted then either.
 The drain hands the edge's outstanding writes to the hub first
 ([why](../explanation/edges-and-portals.md#removing-a-portal-drain-then-delete)).
 The collection drains a portal only on a hub that runs Qumulo Core 7.10.3 or later, and the role refuses an accepted read-write portal on a hub below it before any change.
@@ -353,7 +363,7 @@ A paused or suspended portal is not refused at once for reading DISCONNECTED, ex
 
 The role deletes a paused or suspended portal without a drain of its own and without `portal_pair_allow_data_loss`.
 The pause or the suspension drained the edge before it settled, so no edge write is left to lose.
-A portal that is still PAUSING or SUSPENDING has not finished its drain, so the role waits for it, up to `portal_pair_wait_timeout`, and then acts on what it settled as, unless the hub reads it PAUSING or SUSPENDING and DISCONNECTED, and not ACTIVE since, for 60 seconds, when the decommission is refused as [above](#pause-or-suspend-a-portal) says. A pause that finishes during `portal_hub`'s wait, with the edge lost afterwards, so that the hub reads the portal ACCEPTED, paused and DISCONNECTED, ends the wait after the same 60 seconds, unless `portal_pair_wait_timeout` runs out first, and `portal_hub` returns `drained: true` with it.
+A portal that is still PAUSING or SUSPENDING has not finished its drain, so the role waits for it, up to `portal_pair_wait_timeout`, and then acts on what it settled as, unless the hub refuses it after the grace, when the decommission is refused as [above](#pause-or-suspend-a-portal) says. A pause that finishes during `portal_hub`'s wait, with the edge lost afterwards, so that the hub reads the portal ACCEPTED, paused and DISCONNECTED, ends the wait the same way, unless `portal_pair_wait_timeout` runs out first, and `portal_hub` returns `drained: true` with it.
 The role does not fail on that: it takes the portal as paused and goes on to the deletes, as the [portal_pair](../../roles/portal_pair/) role says.
 The wait for a paused portal ends once it reads ACTIVE, after the few seconds each side reads it DISCONNECTED.
 Settled paused or suspended, it is deleted without a drain.
@@ -361,9 +371,9 @@ Settled as anything else, because someone changed the type back, it is drained a
 Any other failure of the wait fails before any delete.
 
 Each side reads a pause or a suspension DISCONNECTED for a few seconds as it starts and as it settles.
-The role does not refuse a paused or suspended portal for reading DISCONNECTED; it waits for one under way to settle, as above, unless the hub reads it PAUSING or SUSPENDING and DISCONNECTED, and not ACTIVE since, for 60 seconds, when the decommission is refused as [above](#pause-or-suspend-a-portal) says.
-`portal_spoke` and `portal_hub` then wait while a portal that reads paused or suspended also reads DISCONNECTED, for 60 seconds at most (`portal_pair_wait_timeout` if that is shorter), before they delete it.
-The hub's record that reads DELETING after the edge's portal is deleted is waited for up to `portal_pair_wait_timeout`, not 60 seconds.
+The role does not refuse a paused or suspended portal for reading DISCONNECTED; it waits for one under way to settle, as above, unless the hub refuses it after the grace, when the decommission is refused as [above](#pause-or-suspend-a-portal) says.
+`portal_spoke` and `portal_hub` then wait while a portal that reads paused or suspended also reads DISCONNECTED, for the grace that the `allow_data_loss` option of [portal_hub](../../plugins/modules/portal_hub.py) describes (`portal_pair_wait_timeout` if that is shorter), before they delete it.
+The hub's record that reads DELETING after the edge's portal is deleted is waited for up to `portal_pair_wait_timeout`, not the grace.
 In check mode they do not wait, so a `--check` run in those few seconds is refused at once, as `is paused and DISCONNECTED` without the wait; run it again.
 If it still does after the wait, the delete is refused with a message like this, where `N` is the seconds the module waited:
 

@@ -1306,11 +1306,11 @@ STRANDED_NOTE = (
     "qumulo.cluster.snapshot_info lists the ownerless snapshots the record named; (3) if the old record was deleted by hand before step 7, "
     f"delete R {R_ID} on both clusters"
 )
-# The role reads the report under edge_rebuild_artifact_dir first, then under the restore's directory.
-NO_REPORT = (
-    f"{EDGE}: no rebuild report on this controller, under <edge_rebuild_artifact_dir>/{EDGE} or {ARTIFACTS}/{EDGE}, so this run cannot tell a "
-    "stranded restore from a failover by hand."
-)
+REBUILD_ARTIFACTS = "/srv/rebuild"
+
+
+def no_report(under):
+    return f"{EDGE}: no rebuild report on this controller{under}, so this run cannot tell a stranded restore from a failover by hand."
 
 
 def stranded(run_module, **extra):
@@ -1348,11 +1348,32 @@ def test_a_stranded_pair_only_warns_from_the_second_pass_once_a_stamp_retired_th
     assert len(result["warnings"]) == 1
 
 
-def test_a_stranded_pair_with_no_rebuild_report_warns_that_the_controller_cannot_tell(run_module):
-    result = stranded(run_module, entry_point="second_pass")
+@pytest.mark.parametrize(
+    "searched, under",
+    [
+        ([f"{REBUILD_ARTIFACTS}/{EDGE}", f"{ARTIFACTS}/{EDGE}"], f", under {REBUILD_ARTIFACTS}/{EDGE} or {ARTIFACTS}/{EDGE}"),
+        ([f"{ARTIFACTS}/{EDGE}"], f", under {ARTIFACTS}/{EDGE}"),
+        ([], ""),
+    ],
+    ids=["two directories", "one directory", "no directory"],
+)
+def test_a_stranded_pair_with_no_rebuild_report_warns_that_the_controller_cannot_tell_naming_each_directory_read_once(run_module, searched, under):
+    """The role reads the report under edge_rebuild_artifact_dir's directory for the edge first, then under the
+    restore's, and reads one directory when both are the same, as when replication_pair_artifact_dir is unset."""
+    claims = {"report": None, "claimed": [], "stamped": [], "searched": searched}
+
+    result = stranded(run_module, entry_point="second_pass", report_claims=claims)
 
     assert result["outcome"] == "not applicable"
-    assert result["warnings"] == [f"{NAME}: {STRANDED_NOTE}.", NO_REPORT]
+    assert result["warnings"] == [f"{NAME}: {STRANDED_NOTE}.", no_report(under)]
+
+
+def test_a_report_claim_that_does_not_say_where_it_was_read_names_where_the_role_reads(run_module):
+    """As a claim built by the restore_report_claims filter, which returns no searched: the warning names the role's
+    order, edge_rebuild_artifact_dir's directory for the edge, then the restore's."""
+    result = stranded(run_module, entry_point="second_pass", report_claims={"report": None, "claimed": [], "stamped": []})
+
+    assert result["warnings"][-1] == no_report(f", under <edge_rebuild_artifact_dir>/{EDGE} or {ARTIFACTS}/{EDGE}")
 
 
 def test_a_stranded_pair_is_refused_with_its_note_when_named(run_module):
@@ -1379,10 +1400,7 @@ def test_a_no_record_pair_s_note_says_the_restore_s_directory_is_empty_when_it_i
     assert "<edge_rebuild_artifact_dir>" not in found.replace(f"<edge_rebuild_artifact_dir>/{EDGE}", "")
     assert "no restore record under the restore's artifact directory, which is empty" in found
     if state == "DISCONNECTED":
-        assert result["warnings"][-1] == (
-            f"{EDGE}: no rebuild report on this controller, under <edge_rebuild_artifact_dir>/{EDGE}, so this run cannot tell a stranded restore "
-            "from a failover by hand."
-        )
+        assert result["warnings"][-1] == no_report(f", under <edge_rebuild_artifact_dir>/{EDGE}")
 
 
 def test_r_deleted_on_the_target_alone_after_the_reverse_is_no_pair_and_goes_to_step_21s_check(run_module):
@@ -1439,9 +1457,11 @@ def test_an_unreachable_target_only_warns_once_a_stamp_retired_the_claim(run_mod
 
 
 def test_an_unreachable_target_with_no_rebuild_report_warns_that_the_controller_cannot_tell(run_module):
-    result = ok(step(run_module, target_error=UNREACHABLE, target_relationships=None, entry_point="second_pass"))
+    claims = {"report": None, "claimed": [], "stamped": [], "searched": [f"{ARTIFACTS}/{EDGE}"]}
 
-    assert result["warnings"] == [WARNING_UNREACHABLE, NO_REPORT]
+    result = ok(step(run_module, target_error=UNREACHABLE, target_relationships=None, entry_point="second_pass", report_claims=claims))
+
+    assert result["warnings"] == [WARNING_UNREACHABLE, no_report(f", under {ARTIFACTS}/{EDGE}")]
 
 
 def test_a_relationship_with_neither_an_unreachable_target_nor_a_stranded_pair_prints_no_report_warning(run_module):

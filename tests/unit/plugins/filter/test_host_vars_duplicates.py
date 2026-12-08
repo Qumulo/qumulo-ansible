@@ -1127,8 +1127,8 @@ def test_the_clone_names_the_target_s_tenants_in_a_shared_entry_s_tenants_list()
     unknown = cloned({"qumulo_tenants": [{"name": "Default"}]}, [corp], variables=written)
 
     assert result["refusals"] == []
-    # A tenant the inventory removes stays listed, which claims its copy for removal (spec 014, "Deleting a tenant").
-    assert result["variables"]["qumulo_smb_shares"] == [{**pub, "tenants": ["Default", "eng", "ops"]}]
+    # The target does not hold ops, which the inventory removes, so it holds no copy for the list to claim for removal.
+    assert result["variables"]["qumulo_smb_shares"] == [{**pub, "tenants": ["Default", "eng"]}]
     assert "tenant ops of the SMB share Pub" not in [entry["what"] for entry in result["left_out"]]
     assert declared["variables"]["qumulo_smb_shares"] == [{**pub, "tenants": ["eng"]}]
     assert "the SMB share Pub of tenant Default" in [entry["what"] for entry in declared["left_out"]]
@@ -1303,3 +1303,87 @@ def test_a_clone_onto_a_target_without_any_tenant_holding_it_leaves_the_entry_ou
         "what": "the SMB share Pub",
         "why": "its tenants: all would mean the tenants the inventory declares, and every tenant that holds it is one the inventory removes",
     } in result["left_out"]
+
+
+# Issue #625: a shared entry's explicit tenants list follows the rule a tenants: all follows, so the clone lists a tenant
+# the inventory removes only when the target holds it.
+SHARED_FLAT = {"qumulo_smb_shares": [{**PUB, "tenants": ["Default", "eng"]}], "qumulo_nfs_exports": [{**PUB_EXPORT, "tenants": ["Default", "eng"]}]}
+REMOVES_ENG = [{"name": "Default"}, {"name": "eng", "state": "absent"}]
+
+
+def test_a_clone_onto_a_target_without_the_removed_tenant_leaves_it_out_of_a_shared_entry_s_tenants_list(run_module):
+    result = cloned({"qumulo_tenants": REMOVES_ENG}, HELD_ENG, variables=SHARED_FLAT, cluster=[{"name": "Default"}])
+    flat = {"smb_shares": result["variables"]["qumulo_smb_shares"], "nfs_exports": result["variables"]["qumulo_nfs_exports"]}
+
+    assert result["refusals"] == []
+    assert flat == {"smb_shares": [{**PUB, "tenants": ["Default"]}], "nfs_exports": [{**PUB_EXPORT, "tenants": ["Default"]}]}
+    # The file does not need the inventory's absent entry for eng.
+    for declared in (REMOVES_ENG, REMOVES_ENG[:1]):
+        assert refusals(plan(run_module, tenants=declared, cluster=reads(), **flat)) == []
+
+
+def test_a_clone_onto_a_target_that_holds_the_removed_tenant_keeps_it_in_a_shared_entry_s_tenants_list():
+    result = cloned({"qumulo_tenants": REMOVES_ENG}, HELD_ENG, variables=SHARED_FLAT, cluster=[{"name": "Default"}, {"name": "eng"}])
+
+    assert result["refusals"] == []
+    assert result["variables"] == SHARED_FLAT
+
+
+def test_a_clone_leaves_out_an_entry_whose_tenants_list_names_only_removed_tenants_the_target_does_not_hold():
+    written = {"qumulo_smb_shares": [{**PUB, "tenants": ["eng"]}], "qumulo_nfs_exports": []}
+
+    result = cloned({"qumulo_tenants": REMOVES_ENG}, HELD_ENG, variables=written, cluster=[{"name": "Default"}])
+
+    assert result["refusals"] == []
+    assert result["variables"]["qumulo_smb_shares"] == []
+    assert {
+        "what": "the SMB share Pub",
+        "why": "every tenant its tenants list names is one the inventory removes, which the target does not hold",
+    } in result["left_out"]
+
+
+def test_a_clone_refuses_an_unknown_tenant_beside_a_removed_one_the_target_does_not_hold_without_the_removed_tenants_note():
+    written = {"qumulo_smb_shares": [{**PUB, "tenants": ["eng", "ghost"]}], "qumulo_nfs_exports": []}
+
+    result = cloned({"qumulo_tenants": REMOVES_ENG}, HELD_ENG, variables=written, cluster=[{"name": "Default"}])
+
+    assert result["refusals"] == ["tenant ghost, which the SMB share Pub names in the source's qumulo_smb_shares[0] and the source's tenants do not include"]
+    assert "the SMB share Pub" not in [entry["what"] for entry in result["left_out"]]
+
+
+@pytest.mark.parametrize(
+    ("variables", "copies"),
+    [
+        pytest.param({**FLAT, "qumulo_smb_shares": [{**PUB, "tenants": ["Default", "eng"]}]}, "its copy of 1 SMB share", id="a-list"),
+        pytest.param(
+            {"qumulo_smb_shares": [{**PUB, "tenants": ["eng"]}, {**A, "tenants": "all"}], "qumulo_nfs_exports": [{**PUB_EXPORT, "tenants": "all"}]},
+            "its copies of 2 SMB shares and 1 NFS export",
+            id="a-list-and-tenants-all",
+        ),
+    ],
+)
+def test_the_clone_s_note_on_a_removed_tenant_the_target_lacks_counts_its_copies_of_the_flat_entries(variables, copies):
+    captured = [SOURCE_DEFAULT, {**SOURCE_ENG, "smb_shares": [CODE, B]}]
+
+    result = cloned({"qumulo_tenants": [{"name": "eng", "state": "absent"}]}, captured, variables=variables)
+
+    assert result["refusals"] == []
+    assert {entry["what"]: entry["why"] for entry in result["left_out"]}["tenant eng"] == (
+        f"the inventory declares it state: absent, so the target does not get it, and its 2 SMB shares and 1 NFS export, and {copies} in the "
+        "flat lists, are not written"
+    )
+
+
+def test_the_clone_s_note_on_a_removed_tenant_the_target_lacks_counts_only_the_flat_lists_the_file_holds():
+    """The clone leaves a flat list the inventory defines out of the file before the filter reads it, and its own note
+    names that list's entries. The inventory's own entries that name the tenant are not its copies on the source."""
+    variables = {"qumulo_nfs_exports": [{**PUB_EXPORT, "tenants": ["Default", "eng"]}]}
+    captured = [SOURCE_DEFAULT, {**SOURCE_ENG, "smb_shares": [CODE, B]}]
+    inventory = {"qumulo_tenants": [{"name": "eng", "state": "absent"}], "qumulo_smb_shares": [{**A, "tenants": ["eng"]}, {**PUB, "tenants": "all"}]}
+
+    result = cloned(inventory, captured, variables=variables)
+
+    assert {entry["what"]: entry["why"] for entry in result["left_out"]}["tenant eng"] == (
+        "the inventory declares it state: absent, so the target does not get it, and its 2 SMB shares and 1 NFS export, and its copy of 1 NFS "
+        "export in the flat lists, are not written"
+    )

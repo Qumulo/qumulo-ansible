@@ -337,9 +337,16 @@ argument_specs:
         type: dict
       replication_restore_report_claims:
         description:
-          - The edge's rebuild report claim the second pass read, with C(report), C(claimed) and C(stamped). Without it,
-            the restore reads the edge's newest rebuild report, and the restore stamps that name it, under both
-            O(replication_pair_artifact_dir) and the edge's C(edge_rebuild_artifact_dir).
+          - The edge's rebuild report claim the second pass read, with C(report), C(claimed), C(stamped) and C(searched),
+            the edge's directories the report was looked for in, each once with repeated slashes collapsed, in the order
+            read, which the restore names when it finds no report. Spellings of one directory that differ in more than
+            repeated slashes, such as a symbolic link and its target, or a path with C(.) in it, are two entries, each
+            read and named once. For a claim
+            without C(searched), the restore names the text C(<edge_rebuild_artifact_dir>/) followed by the edge's name,
+            and then C(<directory>/<edge>), where C(<directory>) is the first of the restore's directories; for an empty
+            C(searched), it names no directory.
+            Without the claim, the restore reads the edge's newest rebuild report, and the restore stamps that name it,
+            under both O(replication_pair_artifact_dir) and the edge's C(edge_rebuild_artifact_dir).
         type: dict
       qumulo_replication_restore:
         description:

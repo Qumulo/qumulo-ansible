@@ -99,11 +99,17 @@ DOCUMENTATION:
       tenants that would be one tenant of the cluster are refused. Either the inventory renames the cluster's tenant that
       holds one of them to the other's name, or the captured tenant 1, which is the cluster's tenant 1, is renamed and
       sits beside a captured tenant named as the cluster's tenant 1. A captured tenant that the inventory declares
-      V(absent) and the cluster lacks is noted as one the cluster does not get.
+      V(absent) and the cluster lacks is noted as one the cluster does not get. The note counts what is not written,
+      which is the shares and exports under the tenant, and its copies in the flat C(qumulo_smb_shares) and
+      C(qumulo_nfs_exports) of the variables the file is to hold, which are each entry whose C(tenants) names it and
+      each entry with C(tenants) V(all). A flat list missing from those variables, as one the inventory defines on a
+      clone, is not counted. It leaves out the flat part when no flat entry holds a copy.
     - With O(captured_tenants), the C(tenants) of a flat entry that the file holds is written as the cluster's tenants
       after the inventory's renames, as a captured tenant's own entries are. A tenant the inventory declares V(absent)
-      stays in the list, which the baseline reads as its claim of the copy for removal, and a name that no captured
-      tenant has is refused. A C(tenants) V(all) written as a list names such a tenant only when the cluster holds it.
+      stays in the list only when the cluster holds it, which the baseline reads as its claim of the copy for removal,
+      and a name that no captured tenant has is refused. A C(tenants) V(all) written as a list follows the same rule.
+      With O(cluster_tenants), an entry whose list names only removed tenants the cluster lacks is left out of the file,
+      with a note.
     - With O(captured_tenants), a share or export that the file can hold in neither list, because the inventory defines
       both C(qumulo_tenants) and the flat variable, gets a note and is not refused, since the inventory's list applies.
     - C(docs/reference/capture-and-clone.md) says what is written, what gets a note and what is refused.
@@ -145,7 +151,8 @@ DOCUMENTATION:
           tenants differ from them after its renames and removals. The list names a tenant the inventory declares
           V(absent) too when the cluster holds it, which is every captured tenant on adoption. With O(cluster_tenants),
           a removed tenant the cluster lacks is left out of the list, and an entry whose list would name no tenant is
-          left out of the file, with a note.
+          left out of the file, with a note. The C(tenants) list of a flat entry that the file holds follows the same
+          rule as a C(tenants) V(all) written as a list.
         - Leave it unset when the file holds C(qumulo_tenants), which the filter then judges by its own entries.
       type: list
       elements: dict
@@ -296,8 +303,9 @@ RETURN:
             flat list with C(tenants) V([<tenant>]), and a flat C(tenants) V(all) is written as the captured tenants when
             the inventory's present tenants differ from them after its renames and removals.
           - With O(captured_tenants), the C(tenants) of each flat entry are written as the cluster's tenants after the
-            inventory's renames; a tenant the inventory declares V(absent) stays listed. A flat C(tenants) V(all)
-            written as a list names such a tenant only when the cluster holds it.
+            inventory's renames. A tenant the inventory declares V(absent) stays listed only when the cluster holds it,
+            in an explicit list as in a flat C(tenants) V(all) written as a list, and an entry whose list then names no
+            tenant is left out.
         type: dict
         sample:
           qumulo_tenants:
@@ -314,8 +322,10 @@ RETURN:
             C(qumulo_tenants) and the flat list, and for each flat entry with C(tenants) V(all) written as the captured
             tenants.
           - With O(cluster_tenants), a note for a captured tenant the inventory declares V(absent) and the cluster lacks,
-            which says the cluster does not get it and counts its shares and exports, and for a captured tenant that
-            the inventory's entry names otherwise on the cluster.
+            which says the cluster does not get it and counts its shares and exports and its copies in the flat lists of
+            the given variables, for a captured tenant that the inventory's entry names otherwise on the cluster, and
+            for each flat entry left out because every tenant its list names is one the inventory removes and the
+            cluster lacks.
           - An empty list when nothing is left out.
         type: list
         elements: dict

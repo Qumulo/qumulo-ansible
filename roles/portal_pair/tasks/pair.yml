@@ -74,34 +74,63 @@
 
 # A suspended portal reads INACTIVE while suspended; a paused one settles ACTIVE, as
 # read_write and read_only do, after a few seconds of DISCONNECTED on the spoke.
-- name: Wait until the spoke shows the portal ACCEPTED and settled with the role's roots authorized
-  qumulo.cluster.portal_info:
-    cluster: "{{ portal_pair_spoke }}"
-    gather_subset: [spokes]
-    retry_timeout: 0
-  register: portal_pair_spoke_side
-  # A read that gets no answer, a cluster that is not ready and a server error are waited through, as while a node
-  # restarts; any other failed read ends the wait at once. Each read is sent once, with retry_timeout 0, and the wait
-  # ends once portal_pair_wait_timeout has passed since it started, within one delay and one poll past it. Roots
-  # proposed outside portal_pair_roots are not the role's to wait for.
-  until: >-
-    portal_pair_settled | bool
-    or (portal_pair_spoke_side.portals is not defined and portal_pair_spoke_side is not qumulo.cluster.polled_past)
-    or portal_pair_wait_started | qumulo.cluster.seconds_since >= portal_pair_wait_timeout | int
-  retries: "{{ (portal_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
-  delay: 5
-  failed_when: portal_pair_spoke_side.failed | default(false) or not portal_pair_settled | bool
+- name: Wait for the spoke to show the portal settled, failing with what it last showed
   when: not ansible_check_mode
-  vars:
-    portal_pair_statuses: "{{ ['INACTIVE'] if portal_pair_type == 'suspended' else ['ACTIVE'] }}"
-    portal_pair_settled: >-
-      {{ portal_pair_spoke_side.portals.spokes | default([])
-         | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
-         | selectattr('state', 'equalto', 'ACCEPTED')
-         | selectattr('status', 'in', portal_pair_statuses)
-         | selectattr('type', 'equalto', portal_pair_type)
-         | map(attribute='roots') | map('selectattr', 'spoke_root', 'in', portal_pair_spoke_roots)
-         | map('rejectattr', 'authorized') | map('list') | select('equalto', []) | list | length == 1 }}
+  block:
+    - name: Wait until the spoke shows the portal ACCEPTED and settled with the role's roots authorized
+      qumulo.cluster.portal_info:
+        cluster: "{{ portal_pair_spoke }}"
+        gather_subset: [spokes]
+        retry_timeout: 0
+      register: portal_pair_spoke_side
+      # A read that gets no answer, a cluster that is not ready and a server error are waited through, as while a node
+      # restarts; any other failed read ends the wait at once. Each read is sent once, with retry_timeout 0, and the wait
+      # ends once portal_pair_wait_timeout has passed since it started, within one delay and one poll past it. Roots
+      # proposed outside portal_pair_roots are not the role's to wait for.
+      until: >-
+        portal_pair_settled | bool
+        or (portal_pair_spoke_side.portals is not defined and portal_pair_spoke_side is not qumulo.cluster.polled_past)
+        or portal_pair_wait_started | qumulo.cluster.seconds_since >= portal_pair_wait_timeout | int
+      retries: "{{ (portal_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
+      delay: 5
+      failed_when: portal_pair_spoke_side.failed | default(false) or not portal_pair_settled | bool
+      vars:
+        portal_pair_statuses: "{{ ['INACTIVE'] if portal_pair_type == 'suspended' else ['ACTIVE'] }}"
+        portal_pair_settled: >-
+          {{ portal_pair_spoke_side.portals.spokes | default([])
+             | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
+             | selectattr('state', 'equalto', 'ACCEPTED')
+             | selectattr('status', 'in', portal_pair_statuses)
+             | selectattr('type', 'equalto', portal_pair_type)
+             | map(attribute='roots') | map('selectattr', 'spoke_root', 'in', portal_pair_spoke_roots)
+             | map('rejectattr', 'authorized') | map('list') | select('equalto', []) | list | length == 1 }}
+  rescue:
+    # A failed read that ended the wait at once fails as the module gave it; the clock, or the retries, ended the wait
+    # on any other last read.
+    - name: Fail with what the spoke last showed, naming portal_pair_wait_timeout
+      ansible.builtin.fail:
+        msg: >-
+          {{ portal_pair_read.msg | default('') if portal_pair_read.portals is not defined and portal_pair_read is not qumulo.cluster.polled_past
+             else portal_pair_spoke ~ "'s portals could not be read within portal_pair_wait_timeout (" ~ portal_pair_wait_timeout
+                  ~ ' seconds); its last read failed: ' ~ portal_pair_read.msg | default('') if portal_pair_read.portals is not defined
+             else portal_pair_spoke ~ ' does not show the portal from hub ' ~ portal_pair_hub_uuid ~ ' ACCEPTED, '
+                  ~ ('INACTIVE' if portal_pair_type == 'suspended' else 'ACTIVE') ~ ' and ' ~ portal_pair_type
+                  ~ ", with the role's roots authorized, after portal_pair_wait_timeout (" ~ portal_pair_wait_timeout
+                  ~ ' seconds); its last read shows ' ~ portal_pair_shown
+                  ~ '. Raise portal_pair_wait_timeout if the portal is still settling.' }}
+      vars:
+        portal_pair_read: "{{ portal_pair_spoke_side | default({}) }}"
+        portal_pair_portal: >-
+          {{ (portal_pair_read.portals | default({})).spokes | default([])
+             | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid) | first | default({}) }}
+        portal_pair_unauthorized: >-
+          {{ portal_pair_portal.roots | default([]) | selectattr('spoke_root', 'in', portal_pair_spoke_roots)
+             | rejectattr('authorized') | map(attribute='spoke_root') | join(', ') }}
+        portal_pair_shown: >-
+          {{ 'no portal from that hub' if portal_pair_portal | length == 0
+             else 'it ' ~ portal_pair_portal.state | default('unknown', true) ~ ', ' ~ portal_pair_portal.status | default('unknown', true)
+                  ~ ' and ' ~ portal_pair_portal.type | default('unknown', true)
+                  ~ (', with ' ~ portal_pair_unauthorized ~ ' not authorized' if portal_pair_unauthorized else '') }}
 
 - name: Record the portal as each side reports it
   ansible.builtin.set_fact:

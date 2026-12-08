@@ -184,32 +184,55 @@
     - portal_pair_drained is not skipped
     - not ansible_check_mode
 
-- name: Wait until the spoke shows the portal read-only and ACCEPTED
-  qumulo.cluster.portal_info:
-    cluster: "{{ portal_pair_spoke }}"
-    gather_subset: [spokes]
-    retry_timeout: 0
-  register: portal_pair_spoke_side
-  # As pair.yml's wait for the spoke: no answer, a cluster that is not ready and a server error are waited through,
-  # each read is sent once, and the wait ends once portal_pair_wait_timeout has passed since it started, within one
-  # delay and one poll past it.
-  until: >-
-    portal_pair_drain_shown | bool
-    or (portal_pair_spoke_side.portals is not defined and portal_pair_spoke_side is not qumulo.cluster.polled_past)
-    or portal_pair_wait_started | qumulo.cluster.seconds_since >= portal_pair_wait_timeout | int
-  retries: "{{ (portal_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
-  delay: 5
-  failed_when: portal_pair_spoke_side.failed | default(false) or not portal_pair_drain_shown | bool
+- name: Wait for the spoke to show the drain, failing with what it last showed
   when:
     - portal_pair_drained is not skipped
     - not ansible_check_mode
-  vars:
-    portal_pair_drain_shown: >-
-      {{ portal_pair_spoke_side.portals is defined
-         and portal_pair_spoke_side.portals.spokes | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
-         | rejectattr('state', 'equalto', 'ACCEPTED') | list == []
-         and portal_pair_spoke_side.portals.spokes | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
-         | rejectattr('type', 'equalto', 'read_only') | list == [] }}
+  block:
+    - name: Wait until the spoke shows the portal read-only and ACCEPTED
+      qumulo.cluster.portal_info:
+        cluster: "{{ portal_pair_spoke }}"
+        gather_subset: [spokes]
+        retry_timeout: 0
+      register: portal_pair_spoke_side
+      # As pair.yml's wait for the spoke: no answer, a cluster that is not ready and a server error are waited through,
+      # each read is sent once, and the wait ends once portal_pair_wait_timeout has passed since it started, within one
+      # delay and one poll past it.
+      until: >-
+        portal_pair_drain_shown | bool
+        or (portal_pair_spoke_side.portals is not defined and portal_pair_spoke_side is not qumulo.cluster.polled_past)
+        or portal_pair_wait_started | qumulo.cluster.seconds_since >= portal_pair_wait_timeout | int
+      retries: "{{ (portal_pair_wait_timeout | int / 5) | round(0, 'ceil') | int }}"
+      delay: 5
+      failed_when: portal_pair_spoke_side.failed | default(false) or not portal_pair_drain_shown | bool
+      vars:
+        portal_pair_drain_shown: >-
+          {{ portal_pair_spoke_side.portals is defined
+             and portal_pair_spoke_side.portals.spokes | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
+             | rejectattr('state', 'equalto', 'ACCEPTED') | list == []
+             and portal_pair_spoke_side.portals.spokes | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid)
+             | rejectattr('type', 'equalto', 'read_only') | list == [] }}
+  rescue:
+    # As pair.yml's wait: a failed read that ended the wait at once fails as the module gave it.
+    - name: Fail with what the spoke last showed, naming portal_pair_wait_timeout
+      ansible.builtin.fail:
+        msg: >-
+          {{ portal_pair_read.msg | default('') if portal_pair_read.portals is not defined and portal_pair_read is not qumulo.cluster.polled_past
+             else portal_pair_spoke ~ "'s portals could not be read within portal_pair_wait_timeout (" ~ portal_pair_wait_timeout
+                  ~ ' seconds); its last read failed: ' ~ portal_pair_read.msg | default('') if portal_pair_read.portals is not defined
+             else portal_pair_spoke ~ ' does not show the portal from hub ' ~ portal_pair_hub_uuid
+                  ~ ' ACCEPTED and read_only after portal_pair_wait_timeout (' ~ portal_pair_wait_timeout ~ ' seconds); its last read shows it '
+                  ~ portal_pair_portal.state | default('unknown', true) ~ ', ' ~ portal_pair_portal.status | default('unknown', true) ~ ' and '
+                  ~ portal_pair_portal.type | default('unknown', true)
+                  ~ '. Nothing was deleted. Raise portal_pair_wait_timeout if the drain is still under way.' }}
+      vars:
+        portal_pair_read: "{{ portal_pair_spoke_side | default({}) }}"
+        # A drain that has not shown has a portal from the hub that is not ACCEPTED and read-only; the first such is named.
+        portal_pair_portal: >-
+          {{ ((portal_pair_from_hub | rejectattr('state', 'equalto', 'ACCEPTED') | list)
+              + (portal_pair_from_hub | rejectattr('type', 'equalto', 'read_only') | list)) | first | default({}) }}
+        portal_pair_from_hub: >-
+          {{ (portal_pair_read.portals | default({})).spokes | default([]) | selectattr('hub_cluster_uuid', 'equalto', portal_pair_hub_uuid) | list }}
 
 - name: Delete the spoke portal
   qumulo.cluster.portal_spoke:

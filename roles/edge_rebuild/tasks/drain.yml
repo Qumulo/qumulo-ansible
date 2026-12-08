@@ -141,13 +141,16 @@
       ignore_errors: true
 
     # portal_pair's refusals end by naming its own consent, which a rebuild refuses at its start (consents.yml), and
-    # the modules' by naming their allow_data_loss option: the messages below name the rebuild's consent instead.
+    # the modules' by naming their allow_data_loss option: the messages below name the rebuild's consent instead. Its
+    # spoke waits name portal_pair_wait_timeout, which the include above sets from edge_rebuild_drain_timeout and only -e
+    # outranks; the stop names edge_rebuild_drain_timeout where the wait's seconds are that value's.
     - name: Work out what the failed drain did
       ansible.builtin.set_fact:
         edge_rebuild_drain_failure: >-
           {{ ansible_failed_result.msg | default(ansible_failed_result)
              | regex_replace(' *To delete the portal (and lose|once)[^,]*, pass portal_pair_allow_data_loss.*$', '')
              | regex_replace('; set allow_data_loss=true to force the delete[.]?$', '')
+             | regex_replace('portal_pair_wait_timeout', 'edge_rebuild_drain_timeout' if edge_rebuild_drain_timed | bool else 'portal_pair_wait_timeout')
              | regex_replace('[.]$', '') }}
         edge_rebuild_spoke_gone: >-
           {{ edge_rebuild_spoke_after is succeeded
@@ -161,6 +164,9 @@
         # read-only and the edge never wrote through it.
         edge_rebuild_paired_read_only: >-
           {{ portal_pair_hub_portal.type | default('') == 'read_only' and portal_pair_unreachable_status == 'DEGRADED' }}
+      vars:
+        edge_rebuild_drain_timed: >-
+          {{ ('portal_pair_wait_timeout (' ~ edge_rebuild_drain_timeout ~ ' seconds)') in (ansible_failed_result.msg | default('') | string) }}
 
     # The decommission deletes the spoke portal only after the drain, if any, has settled. A pause or a suspension the
     # decommission saw settle drained the edge whether or not the spoke portal is gone.

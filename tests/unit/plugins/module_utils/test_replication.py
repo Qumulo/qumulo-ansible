@@ -467,7 +467,7 @@ def test_the_wait_fails_at_once_when_the_record_is_gone(fake_api):
     [
         (
             {"raises": URLError(ConnectionRefusedError(111, "Connection refused"))},
-            r"not answering \(https://qumulo\.example\.com:8000 unreachable at the end of its retry limit \(0s\): .*\)",
+            r"not answering \(https://qumulo\.example\.com:8000 unreachable: .*\)",
         ),
         ({"status": 503, "response": {"error_class": "service_unavailable_error"}}, r"not ready \(GET \S+ failed: HTTP 503 service_unavailable_error: \)"),
         ({"status": 404, "response": b"<html>not found</html>"}, r"not ready \(GET \S+ failed: HTTP 404 with no error class \(.*; check api_host\)\)"),

@@ -521,8 +521,64 @@ def test_lost_create_with_a_root_reads_back_the_root_as_not_proposed(fake_api, r
     assert result["failed"] is True
     assert (result["changed"], result["maybe_applied"]) == (True, True)
     assert "reading back did not confirm it: the spoke portal to hub" in result["msg"]
-    assert "did not converge on roots" in result["msg"]
+    assert result["msg"].endswith("did not converge on roots; not sent after the lost write: propose spoke root /hub-data; run the task again")
     assert writes(fake) == ["POST /v2/portal/spokes/"]
+
+
+def test_a_lost_withdrawal_of_a_spoke_portal_to_another_hub_names_no_root_proposal(fake_api, run_module):
+    """The task refuses a spoke whose hub_hosts reach another hub, so it was never going to propose its roots."""
+    fake = fake_api()
+    expect_listed(fake)
+    expect_root_checks(fake)
+    fake.expect("POST", SPOKES, response=spoke(hub=OTHER_UUID))
+    fake.expect("DELETE", "/v2/portal/spokes/1", raises=LOST)
+    expect_listed(fake, spoke(hub=OTHER_UUID))
+
+    result = run_module(portal_spoke, {**CONNECTION, **ARGS})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].startswith("DELETE /v2/portal/spokes/1: the connection was lost after the request was sent; ")
+    assert "not sent after the lost write" not in result["msg"]
+    assert writes(fake) == ["POST /v2/portal/spokes/", "DELETE /v2/portal/spokes/1"]
+
+
+# A root's proposal cannot be retried safely (G-PORTAL-ONESHOT), so a lost write stops the proposals after it, and the
+# failure names them (#617).
+def test_a_lost_hub_hosts_patch_names_the_root_not_proposed_after_it(fake_api, run_module):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+    expect_root_path(fake)
+    expect_root_checks(fake, "/cache/hub-data", "/cache")
+    fake.expect("PATCH", "/v2/portal/spokes/1", body={"hub_hosts": [{"address": "10.0.0.20", "port": 3713}]}, raises=LOST)
+    expect_listed(fake, spoke(**ACCEPTED, roots=[root(authorized=True)]))
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "hub_hosts": [{"address": "10.0.0.20"}], "roots": [NEW_ROOT]})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith("did not converge on hub_hosts, roots; not sent after the lost write: propose spoke root /cache/hub-data; run the task again")
+    assert writes(fake) == ["PATCH /v2/portal/spokes/1"]
+
+
+def test_a_lost_root_proposal_names_the_roots_not_proposed_after_it(fake_api, run_module):
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED))
+    expect_root_checks(fake, "/cache/hub-data", "/cache")
+    expect_root_checks(fake, "/cache/other", "/cache")
+    fake.expect("POST", "/v2/portal/spokes/1/roots/", body={"spoke_root_path": "/cache/hub-data", "hub_root_path": "/data"}, raises=LOST)
+    expect_listed(fake, spoke(**ACCEPTED))
+
+    result = run_module(
+        portal_spoke,
+        {
+            **CONNECTION,
+            "hub_cluster_uuid": HUB_UUID,
+            "roots": [NEW_ROOT, {"spoke_root": "/cache/other", "hub_root": "/archive"}],
+        },
+    )
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith("did not converge on roots; not sent after the lost write: propose spoke root /cache/other; run the task again")
+    assert writes(fake) == ["POST /v2/portal/spokes/1/roots/"]
 
 
 def test_absent_deletes_and_waits_until_gone(fake_api, run_module, fake_clock):
@@ -554,6 +610,22 @@ def test_absent_polls_past_a_gateways_404_and_times_out_quoting_it(fake_api, run
     assert result["msg"].startswith("the spoke portal to hub ")
     assert " is not ready (GET /v2/portal/spokes/1 failed: HTTP 404 with no error class (" in result["msg"]
     assert result["msg"].endswith("; check api_host)) after 10s")
+
+
+def test_absent_whose_cluster_stops_answering_after_the_delete_fails_as_not_answering(fake_api, run_module, fake_clock):
+    """Not on the DELETING read made before the cluster stopped answering."""
+    fake = fake_api()
+    expect_listed(fake, spoke(**ACCEPTED, type_="PORTAL_READ_ONLY"))
+    fake.expect("DELETE", "/v2/portal/spokes/1", status=202)
+    fake.expect("GET", "/v2/portal/spokes/1", response=spoke(state="DELETING", status="ACTIVE", type_="PORTAL_READ_ONLY"))
+    for _poll in range(2):
+        fake.expect("GET", "/v2/portal/spokes/1", raises=LOST)
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "wait_timeout": 10})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result["msg"].startswith(f"the spoke portal to hub {HUB_UUID} is not answering (")
+    assert result["msg"].endswith("Connection reset by peer) after 10s")
 
 
 def test_absent_without_wait_returns_after_the_delete(fake_api, run_module):
@@ -1013,6 +1085,39 @@ def test_absent_on_a_paused_spoke_whose_cluster_stops_answering_fails_as_not_ans
     assert result["msg"].startswith(f"the spoke portal to hub {HUB_UUID} is not answering (")
     assert result["msg"].endswith("Connection reset by peer) after 20s")
     assert writes(fake) == []
+
+
+# A delete's wait that runs to wait_timeout names the whole wait: though the grace restarted at each answer, and when
+# wait_timeout is shorter than the grace.
+def test_absent_on_a_paused_spoke_whose_cluster_answers_every_other_poll_names_the_whole_wait_at_wait_timeout(fake_api, run_module, fake_clock):
+    held = spoke(state="ACCEPTED", status="DISCONNECTED", type_="PORTAL_PAUSED")
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, held)
+    for _attempt in range(12):
+        fake.expect("GET", "/v2/portal/spokes/1", raises=LOST)
+        fake.expect("GET", "/v2/portal/spokes/1", response=held)
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "wait_timeout": 120})
+
+    assert (result["failed"], result.get("changed", False)) == (True, False)
+    assert result["msg"].startswith(f"the spoke portal to hub {HUB_UUID} is paused and still DISCONNECTED after 120s, so the hub may be lost; ")
+    assert writes(fake) == []
+    assert fake_clock.sleeps == [5.0] * 24
+
+
+def test_absent_on_a_paused_spoke_whose_wait_timeout_runs_out_within_the_grace_names_the_whole_wait(fake_api, run_module, fake_clock):
+    held = spoke(state="ACCEPTED", status="DISCONNECTED", type_="PORTAL_PAUSED")
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, held)
+    for _attempt in range(4):
+        fake.expect("GET", "/v2/portal/spokes/1", response=held)
+
+    result = run_module(portal_spoke, {**CONNECTION, "hub_cluster_uuid": HUB_UUID, "state": "absent", "wait_timeout": 20})
+
+    assert (result["failed"], result.get("changed", False)) == (True, False)
+    assert result["msg"].startswith(f"the spoke portal to hub {HUB_UUID} is paused and still DISCONNECTED after 20s, so the hub may be lost; ")
+    assert writes(fake) == []
+    assert fake_clock.sleeps == [5.0] * 4
 
 
 def test_absent_on_a_paused_spoke_that_reads_disconnected_in_check_mode_refuses_at_once(fake_api, run_module, fake_clock):

@@ -232,15 +232,15 @@
       loop_control:
         loop_var: replication_pair_restore_round
   always:
+    # Only a take that succeeded returns a token, so after a take that failed the removal does not run.
     - name: Remove the edge's restore lock, if this run holds it
       qumulo.cluster.replication_restore_lock:
-        paths: "{{ replication_pair_restore_lock_held.paths | default(replication_pair_restore_locks) }}"
+        paths: "{{ replication_pair_restore_lock_held.paths }}"
         state: absent
-        # A take that failed returned no token, so the removal removes nothing.
-        token: "{{ replication_pair_restore_lock_held.token | default('') }}"
+        token: "{{ replication_pair_restore_lock_held.token }}"
       when:
         - not ansible_check_mode
-        - replication_pair_restore_locks | length > 0
+        - replication_pair_restore_lock_held.token | default('') | length > 0
 
     # Here, so that a failure of the edge still keeps the outcomes decided before it: once step 9 removes a restored
     # relationship's record, its outcome is the only place left that holds the snapshot ids the restore left.

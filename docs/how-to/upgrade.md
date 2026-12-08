@@ -70,6 +70,8 @@ How the plan chooses hops and orders portals and replication is in [How upgrades
    all at once.
    The plan, the check run of the next step included, warns of each open record that names a host it moves or
    reboots (W1), and goes on.
+   It warns the same of a `gone` or `expired` restore lock whose `artifact_dir` the scan does not read, such as a
+   directory no variable names any more: that restore stopped, and the warning gives the command that finishes it.
    A live lock of a host the run locks, in any of those directories, fails that host (F22) instead.
 
 4. Check:

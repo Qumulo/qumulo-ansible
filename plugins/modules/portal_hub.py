@@ -80,7 +80,11 @@ options:
         reach", with "before a suspension" for V(suspended), and C(changed) false. O(wait_timeout) counts from the start
         of the task, and the 60 seconds from the first DISCONNECTED read, or from the next read of DISCONNECTED after a
         poll that read nothing, so one of 60 or less always ends this way, or with "is not answering (...)" or "is not
-        ready (...)" when its last poll read nothing.
+        ready (...)" when its last poll read nothing. The wait can also end on a read of another client's change under
+        way, PAUSING, SUSPENDING or QUIESCING. The module then treats that record as it treats one its first read shows:
+        a pause or a suspension under way that reads DISCONNECTED gets the grace below and its refusal, a change to
+        another type than the task names is waited out first, as the last paragraph of O(type) says, and when the
+        portal then reads ACCEPTED and DISCONNECTED again, this wait runs again.
       - >-
         The module also refuses a pause or a suspension under way that the hub cannot finish, rather than wait
         O(wait_timeout) for a change that ends only once the link is back. The grace is 60 seconds, from a read of
@@ -148,7 +152,10 @@ options:
         change and waits for the transition; a root it authorizes or an O(spoke_hosts) change it makes is still sent. A
         task that names another type waits, with O(wait) and before it reads the portal's roots, until the portal is no
         longer QUIESCING, PAUSING or SUSPENDING, then compares and sends its change; if O(wait_timeout) passes first it
-        fails with "the hub portal for spoke <uuid> is still PAUSING after <N>s; its type changes once it is ACCEPTED".
+        fails with "the hub portal for spoke <uuid> is still PAUSING after <N>s; its type changes once it is
+        ACCEPTED", or, when its last poll read nothing, with "is not answering (<last failure>) after <N>s; its type
+        changes once it is ACCEPTED", or "is not ready (<last failure>) ..." when that poll was answered, with a 5xx or
+        not by Qumulo Core.
         With O(wait=false) it is refused before any write, saying to run with O(wait=true), or again once the portal is
         ACCEPTED. In check mode it reports the change without waiting. A PAUSING or SUSPENDING portal that the hub reads
         DISCONNECTED gets the refusal above instead, with O(wait=false) or in check mode.
@@ -227,7 +234,19 @@ options:
         O(spoke_hosts) as declared, it names the goal alone. When the wait is one after a write, or the wait for an
         unchanged portal to settle, and its last read showed the portal ACCEPTED and V(paused) or V(suspended), such as
         a pause that finished before the task's first read and gets no grace, the failure returns RV(drained) true; a
-        last read of PAUSING or SUSPENDING does not, and neither does the wait before a write.
+        last read of PAUSING or SUSPENDING does not, and neither does the wait before a write. A wait whose last poll at
+        O(wait_timeout) read nothing, because the cluster did not answer, or answered with a 5xx or not as Qumulo Core
+        does, fails instead as "the hub portal for spoke <uuid> is not answering (<last failure>) after <N>s; waited
+        for <goal>", or "is not ready (<last failure>) after <N>s; waited for <goal>" when that poll was answered, with
+        a 5xx or not by Qumulo Core. It names the goal alone, not the state of an earlier read, and the wait after a
+        write or for an unchanged portal still returns RV(drained) from its last answered read. The wait after a delete
+        with O(state=absent) fails the same way, with C(changed) true and no "; waited for" ending.
+      - >-
+        In the wait after a write and the wait for an unchanged portal to settle, the path of a root that no read has
+        shown yet, such as one another client proposed during the wait, is read as the wait reads the portal: once, with
+        no client retry. A read that is not answered, is answered with a 5xx, or is answered not as Qumulo Core does,
+        makes that whole poll one that read nothing: it ends the grace of the waits above, the path is read again at the
+        next poll, and a wait that runs out so fails as not answering.
       - Before it pauses or suspends an accepted portal that reads DISCONNECTED, the module waits while it does, for 60
         seconds at most, and refuses if it still does; an O(wait_timeout) that runs out first, as one of 60 or less does
         while the grace is running, ends the wait with a timeout instead, as O(type) says. See O(type) for the refusal
@@ -243,18 +262,34 @@ options:
         C(changed) true, and RV(maybe_applied) after a lost write. A portal that is gone fails with "is missing after
         the write". When a write's answer was lost, that read is compared with what the task declared, and the task
         fails with RV(maybe_applied), RV(expected) and RV(observed) when it does not show it;
-        C(docs/explanation/state-management.md) says what counts. A write whose answer arrived is not compared.
+        C(docs/explanation/state-management.md) says what counts. A write whose answer arrived is not compared, and
+        neither is a lost accept or root authorization after which the module carried on to the writes after it, as the
+        next paragraph says.
       - >-
         The module sends either the accept, which carries O(spoke_hosts) and every root to authorize, or one
         authorization for each root that is not yet authorized; then one PATCH of O(type), O(spoke_hosts) or both, which
-        after an accept holds the type alone. A write whose answer is lost stops the writes after it. When it stopped
-        any, the first answered read is compared with what the task declared at once, with O(wait=true) too, since
-        waiting cannot bring a change that was never sent. A read that does not show it fails the task with C(changed)
-        true, RV(maybe_applied), RV(expected) and RV(observed), and a message that ends "did not converge on <keys>; not
-        sent after the lost write: <writes>; run the task again", where <writes> are "authorize hub root <path>" for
-        each root still to authorize, then "set type", "set spoke_hosts" or "set spoke_hosts and type"; after a lost
-        accept only "set type" can follow. A read that shows everything, as when another client made the change that was
-        not sent, is waited on as after any write, and so is a lost write with nothing after it.
+        after an accept holds the type alone. When the answer of an accept or a root authorization is lost and writes
+        are planned after it, the module reads the portal once, repeated until O(retry_timeout) through no answer, a 5xx
+        and an answer not from Qumulo Core. When that read shows the write took, and the portal in the state the task
+        planned the later writes for, the module notes "write reconciled after a lost connection", sends the later
+        writes, and goes on as after any write. After an accept the read must show the portal ACCEPTED with each root
+        the accept authorized among its authorized roots and the accept's O(spoke_hosts), since another client's accept
+        reads ACCEPTED too. After a root authorization it must show the root among the authorized roots and the portal
+        in the state the task read before its writes, and not ACCEPTED, DISCONNECTED and of another type for a task that
+        names V(paused) or V(suspended), which the module refuses before any write. The PATCH after a carry-on leaves
+        out each of O(type) and O(spoke_hosts) that the read already shows, and is not sent when none is left.
+        Otherwise, when the read does not show the write, or the portal reads another state, such as one that another
+        client set moving or is deleting, or is gone, the later writes are not sent, and the first answered read is
+        compared with what the task declared at once, with O(wait=true) too, since waiting cannot bring a change that
+        was never sent. A read that does not show it fails the task with C(changed) true, RV(maybe_applied),
+        RV(expected) and RV(observed), and a message that ends "did not converge on <keys>; not sent after the lost
+        write: <writes>; run the task again", where <writes> are "authorize hub root <path>" for each root still to
+        authorize, then "set type", "set spoke_hosts" or "set spoke_hosts and type"; after a lost accept only "set type"
+        can follow. A read that fails until O(retry_timeout) fails the task with C(changed) and RV(maybe_applied) true
+        and a message that ends "reading back failed: <error>; not sent after the lost write: <writes>; run the task
+        again", followed by "; this task had already <writes>" when earlier writes of the task took effect. A read that
+        shows everything, as when another client made the change that was not sent, is waited on as after any write, and
+        so is a lost write with nothing after it.
     type: bool
     default: true
   wait_timeout:
@@ -448,7 +483,8 @@ expected:
   description: >-
     The values the read had to show, for the keys that it did not show, among C(roots), C(spoke_hosts), C(state) and
     C(type), in the shape of RV(portal).
-  returned: on a failure when the first answered read after a write whose answer was lost did not show what the task declared, beside
+  returned: on a failure when the first answered read after a write whose answer was lost, other than a lost accept
+    or root authorization that the module carried on after, did not show what the task declared, beside
     RV(maybe_applied); with O(wait=true) only when the lost write stopped writes planned after it
   type: dict
   sample: {spoke_hosts: [{address: 10.0.1.30, port: 3713}]}
@@ -456,21 +492,23 @@ observed:
   description: >-
     What the cluster read back for the keys of RV(expected), and also C(state) when C(type) differs on a portal that is
     QUIESCING, PAUSING or SUSPENDING.
-  returned: on a failure when the first answered read after a write whose answer was lost did not show what the task declared, beside
+  returned: on a failure when the first answered read after a write whose answer was lost, other than a lost accept
+    or root authorization that the module carried on after, did not show what the task declared, beside
     RV(maybe_applied); with O(wait=true) only when the lost write stopped writes planned after it
   type: dict
   sample: {spoke_hosts: [{address: 10.0.0.20, port: 3713}]}
 drained:
   description: >-
-    True when a wait after a write, or the wait for an unchanged portal to settle, fails while its last read showed
-    the hub portal ACCEPTED and V(paused) or V(suspended): the refusal of a finished pause whose spoke is lost, and the
-    O(wait_timeout) failure of those waits. The pause or the suspension drained the spoke into the hub before it
-    settled, so the spoke's writes are on the hub. It reports what the hub last read, not what the task asked for, so a
-    task that tried to set V(read_write) on a paused portal whose spoke is lost gets it too. It is never returned when
-    the last read was PAUSING or SUSPENDING, which has not finished draining. The C(portal_pair) role reads it with
-    RV(drained_type), and takes such a failure as a settled pause or suspension.
-  returned: on the failure of a wait after a write, or of the wait for an unchanged portal to settle, whose last read
-    showed the portal ACCEPTED and paused or suspended
+    True when a wait after a write, or the wait for an unchanged portal to settle, fails while its last answered read
+    showed the hub portal ACCEPTED and V(paused) or V(suspended): the refusal of a finished pause whose spoke is lost,
+    and the O(wait_timeout) failure of those waits, including one that ends not answering. The pause or the suspension
+    drained the spoke into the hub before it settled, so the spoke's writes are on the hub. It reports what the hub last
+    read, not what the task asked for, so a task that tried to set V(read_write) on a paused portal whose spoke is lost
+    gets it too. It is never returned when the last answered read was PAUSING or SUSPENDING, which has not finished
+    draining. The C(portal_pair) role reads it with RV(drained_type), and takes such a failure as a settled pause or
+    suspension.
+  returned: on the failure of a wait after a write, or of the wait for an unchanged portal to settle, whose last
+    answered read showed the portal ACCEPTED and paused or suspended
   type: bool
   sample: true
 drained_type:

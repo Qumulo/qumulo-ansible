@@ -102,10 +102,10 @@ options:
       - Each record, and each C(live) lock on a host the run does not lock itself, is a warning (W1) for each host the
         plan moves or reboots among the hosts it names. A record names its edge (C(host)), its key's C(target_host) and
         every target of the edge's C(present) relationships. A lock names its host and that host's C(present) targets.
-        A lock that is C(gone) or C(expired) is not a warning. A run locks its host under each of its directories, so
-        the scan lists its lock once for each; the plan groups the live locks by run (host, holder, controller and
-        process) and counts each run once, for the warning and the refusal alike. It compares paths as the kernel
-        resolves them, after it expands environment variables and C(~), so a symbolic link and its target are one file.
+        A run locks its host under each of its directories, so the scan lists its lock once for each; the plan groups
+        the live locks by run (host, holder, controller and process) and counts each run once, for the warning and the
+        refusal alike. It compares paths as the kernel resolves them, after it expands environment variables and C(~),
+        so a symbolic link and its target are one file.
       - When the directory where that restore keeps its records is not the first of the edge's C(restore_locks)
         directories, the command a W1 gives for the restore carries C(-e replication_pair_artifact_dir=<that
         directory>), quoted for the shell when it holds a character the shell treats specially, such as a space, a quote
@@ -113,6 +113,15 @@ options:
         C(artifact_dir) or, for a lock that names none, the first of the edge's directories when the run holds a lock
         there (then no C(-e)), else a directory of the run's locks outside the edge's list, else the earliest directory
         of the list that holds one.
+      - A lock that is C(gone) or C(expired) and names an C(artifact_dir), which the C(qumulo.cluster.replication_pair)
+        role's restore writes and a playbook that takes the lock with another C(holder) may write too, shows a run that
+        stopped. It is a warning (W1) only when that directory, where the run keeps its records, is not one of the
+        directories the scan read, which are the directories of every host's C(restore_locks) and each directory the
+        scan found a record or lock under. The warning is for each host the plan moves or reboots among the lock's host
+        and that host's C(present) targets, once for each records directory the stopped locks of the lock's host name.
+        One run's copies give one, and so do two runs that kept their records there, and the warning names the first
+        lock's run. Its command carries C(-e replication_pair_artifact_dir=<that directory>). Any other C(gone) or
+        C(expired) lock is not a warning.
       - A C(live) lock on a host the run locks itself is not a warning but a refusal (F22). A run that holds a lock at
         any of the host's C(restore_locks) is the lock step's. A run whose locks are all away from them, such as one a
         restore took under an earlier setting of its directory, is the refusal in RV(plan.lock_elsewhere), once for the
@@ -127,7 +136,7 @@ options:
         default: []
       locks:
         description: The locks, each read for C(host), C(path), C(holder), C(pid), C(controller), C(start_time),
-          C(lease_expiry) and C(liveness).
+          C(lease_expiry), C(liveness) and C(artifact_dir).
         type: list
         elements: dict
         default: []

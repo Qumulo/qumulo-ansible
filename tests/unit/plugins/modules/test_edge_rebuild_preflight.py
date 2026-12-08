@@ -500,6 +500,8 @@ STATIC_REMEDY = (
 )
 VLAN_42_DETAIL = "VLAN 42 (network_id 3 'tagged', mtu 1500)"
 VLAN_REMEDY = "; for network, list network 1, which VLAN 42 carries, under its tenant in qumulo_tenants with vlan_id 42, so the replay derives the VLAN"
+# The same for a VLAN with an mtu, which the listing gives too, since a tenant network's mtu is its VLAN's.
+VLAN_REMEDY_1500 = VLAN_REMEDY.replace("with vlan_id 42", "with vlan_id 42 and mtu 1500")
 TAGGED = {
     "managed_interfaces": {"frontend_vlans": [{"vlan_id": 42, "network_id": 3, "mtu": 1500}]},
     "frontend_networks": [DHCP["frontend_networks"][0], {"id": 3, "name": "tagged", "addresses": {"type": "DHCP", "dhcp_addresses": {}}}],
@@ -528,7 +530,7 @@ STATIC_ON_THE_BOND = {
             "VLAN 42 (no network, mtu 1500)",
             "; for network, declare VLAN 42 in qumulo_network.managed_interfaces.frontend_vlans",
         ),
-        ({"network": TAGGED_1}, "network", "VLAN 42 (network_id 1 'Default', mtu 1500)", VLAN_REMEDY),
+        ({"network": TAGGED_1}, "network", "VLAN 42 (network_id 1 'Default', mtu 1500)", VLAN_REMEDY_1500),
         (
             {"network": {"managed_interfaces": {"frontend_vlans": [{"vlan_id": 42, "network_id": 1}]}, "frontend_networks": DHCP["frontend_networks"]}},
             "network",
@@ -539,10 +541,7 @@ STATIC_ON_THE_BOND = {
             {"network": TAGGED_1_AND_4},
             "network",
             "VLAN 42 (network_id 1 'Default', secondary_network_id 4 'Default6', mtu 1500)",
-            (
-                "; for network, list networks 1 and 4, which VLAN 42 carries, each under its tenant in qumulo_tenants with vlan_id 42, so the "
-                "replay derives the VLAN"
-            ),
+            VLAN_REMEDY_1500,  # network 4, which the rebuilt edge lacks, is the drift's
         ),
         ({"key_store": {**LOCAL_KEY_STORE, "type": "KMS"}}, "kmip", "the key store is KMS, not Local", ""),
         ({"objects": ("o1",)}, "replication", "object relationship o1", ""),
@@ -600,7 +599,7 @@ def test_the_network_area_joins_its_details_with_semicolons(fake_api, run_module
     assert result["msg"] == (
         f"the edge holds state the replay cannot create again: network ({STATIC_LOSES}; VLAN 42 (network_id 1 'Default', mtu 1500)). "
         f"List network in acknowledge to rebuild without it and recreate it by hand afterwards{STATIC_REMEDY}; list network 1, which "
-        "VLAN 42 carries, under its tenant in qumulo_tenants with vlan_id 42, so the replay derives the VLAN"
+        "VLAN 42 carries, under its tenant in qumulo_tenants with vlan_id 42 and mtu 1500, so the replay derives the VLAN"
     )
 
 
@@ -616,6 +615,32 @@ def test_a_network_name_s_quotes_and_control_characters_are_escaped_in_the_netwo
         {"area": "network", "detail": "network 1 'co\\'rp; x\\nnext' loses its name"},
         {"area": "network", "detail": "VLAN 42 (network_id 1 'co\\'rp; x\\nnext', mtu 1500)"},
     ]
+
+
+def test_a_network_name_s_quotes_and_control_characters_are_escaped_in_the_drift_reason_and_its_hints(fake_api, run_module):
+    """Issue #630: the drift entry keeps the name as it is; the one-line reason and its hints escape it as the network
+    area's details do."""
+    expect_edge(fake_api(), network={"managed_interfaces": None, "frontend_networks": [dhcp(1, "Default"), dhcp(3, "co'rp\nnext")]})
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": DEFAULT_LISTS_1})
+
+    assert result["drift"] == [{"area": "unbound_networks", "name": "3 (co'rp\nnext)", "declared_absent": False}]
+    assert result["msg"] == (
+        "the edge holds state its inventory does not declare, which a rebuild would lose: unbound_networks '3 (co\\'rp\\nnext)'. "
+        f"Declare it in the inventory, or set ignore_drift to rebuild without it. {LISTED_NETWORKS_ONLY}List network 3 "
+        "(co\\'rp\\nnext), which this edge holds in no tenant, under the tenant that is to hold it in qumulo_tenants, or in "
+        "qumulo_network.frontend_networks with tenant set to that tenant, since the replay leaves every frontend network in a tenant"
+    )
+
+
+def test_a_backend_bond_network_s_name_is_escaped_in_the_network_area_s_detail(fake_api, run_module):
+    edge = {"managed_interfaces": {"backend_bond_config": BACKEND_BOND}, "frontend_networks": [dhcp(1, "Default"), dhcp(5, "back'end\n")]}
+    expect_edge(fake_api(), tenants=(tenant(1, "Default", networks=[1, 5]),), network=edge)
+    tenants = [{"name": "Default", "networks": [{"id": 1, "name": "Default", "type": "DHCP"}, {"id": 5, "name": "back'end\n", "type": "DHCP"}]}]
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": tenants, "ignore_drift": True})
+
+    assert result["unreplayable"] == [{"area": "network", "detail": "network 5 'back\\'end\\n' on the backend bond"}]
 
 
 LOCAL_DATA_SUFFIX = (
@@ -1428,10 +1453,11 @@ def test_a_backend_bond_network_the_only_tenant_holds_listed_with_no_tenant_besi
 
 def test_a_backend_bond_network_listed_with_no_tenant_beside_the_bond_passes_with_tenant_1_declared_absent(fake_api, run_module):
     """An edge whose one tenant is not tenant 1 rebuilds with Default absent; step 2 gives a backend network no tenant, so
-    Default's absence holds none of it."""
+    Default's absence holds none of it. The replay creates eng, which tenant creates with REST off unless its entry
+    turns it on, and deleting Default would then leave it the only tenant with REST off."""
     edge = {"managed_interfaces": {"backend_bond_config": BACKEND_BOND, "frontend_vlans": []}, "frontend_networks": [dhcp(2, "eng-net"), dhcp(5, "backend")]}
     expect_edge(fake_api(), tenants=(tenant(2, "eng", networks=[2, 5]),), shares=(), exports=(), network=edge)
-    tenants = [{"name": "Default", "state": "absent"}, {"name": "eng", "networks": [{"id": 2, "name": "eng-net", "type": "DHCP"}]}]
+    tenants = [{"name": "Default", "state": "absent"}, {"name": "eng", "rest_api_enabled": True, "networks": [{"id": 2, "name": "eng-net", "type": "DHCP"}]}]
     network = {"frontend_networks": [{"id": 5, "name": "backend", "type": "DHCP"}], "managed_interfaces": {"backend_bond_config": BACKEND_BOND}}
 
     result = run_module(
@@ -1516,7 +1542,7 @@ def test_a_static_network_the_inventory_leaves_out_is_drift_only(fake_api, run_m
 @pytest.mark.parametrize(
     ("vlan", "owned", "unreplayable"),
     [
-        ({"vlan_id": 42}, {}, []),
+        ({"vlan_id": 42, "mtu": 1500}, {}, []),
         ({}, {}, [{"area": "network", "detail": VLAN_42_DETAIL}]),
         ({"vlan_id": 42}, {"owned_parts": ["networks", "floating_ips"]}, [{"area": "network", "detail": VLAN_42_DETAIL}]),
     ],
@@ -1539,6 +1565,53 @@ def test_a_vlan_whose_network_the_inventory_lists_under_a_tenant_with_its_vlan_i
     assert result["unreplayable"] == unreplayable
 
 
+# Issue #630: step 3 derives a VLAN's mtu from its listings alone, since the newly formed edge has no VLAN to keep it from.
+VLAN_42_MTU_9000 = {
+    "managed_interfaces": {"frontend_vlans": [{"vlan_id": 42, "network_id": 3, "mtu": 9000}]},
+    "frontend_networks": [dhcp(1, "Default"), dhcp(3, "tagged")],
+}
+LISTED_3_ON_42 = {"id": 3, "name": "tagged", "type": "DHCP", "vlan_id": 42}
+
+
+def test_a_vlan_step_3_derives_from_listings_that_give_no_mtu_loses_this_edge_s_mtu(fake_api, run_module):
+    expect_edge(fake_api(), tenants=(tenant(1, "Default", networks=[1, 3]),), network=VLAN_42_MTU_9000)
+    tenants = [{"name": "Default", "networks": [DEFAULT_LISTS_1[0]["networks"][0], LISTED_3_ON_42]}]
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": tenants})
+
+    assert result["unreplayable"] == [{"area": "network", "detail": "VLAN 42 loses mtu 9000"}]
+    assert result["msg"] == (
+        "the edge holds state the replay cannot create again: network (VLAN 42 loses mtu 9000). List network in acknowledge to "
+        "rebuild without it and recreate it by hand afterwards; for network, give network 3 (tagged) mtu 9000 in the "
+        "inventory's listing"
+    )
+
+
+@pytest.mark.parametrize(
+    ("listed", "network"),
+    [
+        pytest.param({**LISTED_3_ON_42, "mtu": 9000}, None, id="the remedy followed"),
+        pytest.param({**LISTED_3_ON_42, "mtu": 1500}, None, id="another mtu listed"),
+        pytest.param(
+            {"id": 3, "name": "tagged", "type": "DHCP"},
+            {"managed_interfaces": {"frontend_vlans": [{"vlan_id": 42, "network_id": 3}]}},
+            id="the vlan declared without an mtu, its network listed flat",
+        ),
+    ],
+)
+def test_a_vlan_whose_mtu_the_inventory_gives_or_declares_loses_none(fake_api, run_module, listed, network):
+    """A listing's mtu is the inventory's to set, and a VLAN that step 3 does not derive, as one declared for a network
+    listed flat, keeps what its entry declares."""
+    expect_edge(fake_api(), tenants=(tenant(1, "Default", networks=[1, 3]),), network=VLAN_42_MTU_9000)
+    tenants = [{"name": "Default", "networks": [DEFAULT_LISTS_1[0]["networks"][0], *([listed] if network is None else [])]}]
+    if network is not None:
+        network = {**network, "frontend_networks": [listed]}
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": tenants, "network": network, "network_declared": network is not None})
+
+    assert result["unreplayable"] == []
+
+
 # One tenant holding networks 1, 3 and 5: 3 on VLAN 42, 5 on the backend bond.
 VLAN_42 = {"vlan_id": 42, "network_id": 3, "mtu": 1500}
 VLAN_AND_BOND = {
@@ -1546,7 +1619,9 @@ VLAN_AND_BOND = {
     "frontend_networks": [dhcp(1, "Default"), dhcp(3, "tagged"), dhcp(5, "backend")],
 }
 LISTS_1_AND_3 = [{"name": "Default", "networks": [DEFAULT_LISTS_1[0]["networks"][0], {"id": 3, "name": "tagged", "type": "DHCP"}]}]
-LISTS_1_AND_3_ON_42 = [{"name": "Default", "networks": [DEFAULT_LISTS_1[0]["networks"][0], {"id": 3, "name": "tagged", "type": "DHCP", "vlan_id": 42}]}]
+LISTS_1_AND_3_ON_42 = [
+    {"name": "Default", "networks": [DEFAULT_LISTS_1[0]["networks"][0], {"id": 3, "name": "tagged", "type": "DHCP", "vlan_id": 42, "mtu": 1500}]}
+]
 FLAT_5 = {"id": 5, "name": "backend", "type": "DHCP"}
 FLAT_3 = {"id": 3, "name": "tagged", "type": "DHCP"}
 FLAT_4 = {"id": 4, "name": "tagged6", "type": "STATIC", "netmask": "2001:db8:42::/64", "ip_ranges": ["2001:db8:42::11-14"]}
@@ -1641,7 +1716,7 @@ def test_the_remedy_for_a_vlan_declared_on_other_networks_names_its_frontend_vla
         f"the edge holds state the replay cannot create again: network ({VLAN_42_DETAIL}). List network in acknowledge to rebuild "
         "without it and recreate it by hand afterwards; for network, make the entry for VLAN 42 in "
         "qumulo_network.managed_interfaces.frontend_vlans carry network 3, or remove that entry and list network 3 under its "
-        "tenant in qumulo_tenants with vlan_id 42, so the replay derives the VLAN"
+        "tenant in qumulo_tenants with vlan_id 42 and mtu 1500, so the replay derives the VLAN"
     )
 
 
@@ -1991,7 +2066,7 @@ TERRAFORM_WAY_OUT = (
 
 @pytest.mark.parametrize(
     ("edge", "detail", "remedy"),
-    [(TAGGED_1, "VLAN 42 (network_id 1 'Default', mtu 1500)", VLAN_REMEDY), (STATIC_1, STATIC_LOSES, STATIC_REMEDY)],
+    [(TAGGED_1, "VLAN 42 (network_id 1 'Default', mtu 1500)", VLAN_REMEDY_1500), (STATIC_1, STATIC_LOSES, STATIC_REMEDY)],
     ids=["a vlan of network 1", "a static network 1"],
 )
 def test_under_terraform_owned_network_the_network_area_s_remedy_says_how_to_take_the_area_back(fake_api, run_module, edge, detail, remedy):
@@ -2007,7 +2082,7 @@ def test_under_terraform_owned_network_the_network_area_s_remedy_says_how_to_tak
 
 @pytest.mark.parametrize(
     ("edge", "listed"),
-    [(TAGGED_1, {"id": 1, "name": "Default", "type": "DHCP", "vlan_id": 42}), (STATIC_1, LISTED_STATIC_1)],
+    [(TAGGED_1, {"id": 1, "name": "Default", "type": "DHCP", "vlan_id": 42, "mtu": 1500}), (STATIC_1, LISTED_STATIC_1)],
     ids=["a vlan of network 1", "a static network 1"],
 )
 def test_the_network_area_s_remedy_followed_with_network_taken_back_from_terraform_passes(fake_api, run_module, edge, listed):
@@ -2042,7 +2117,7 @@ def test_a_vlan_whose_networks_a_tenant_declared_absent_holds_leaves_the_network
 # Network 3 is on VLAN 42 in each shape; the drift hint asks for the listing that brings the VLAN back with it.
 ON_42 = (
     "List network 3 (tagged), which this edge carries on VLAN 42, under the tenant that is to hold it in qumulo_tenants "
-    "with vlan_id 42, so the replay derives the VLAN"
+    "with vlan_id 42 and mtu 1500, so the replay derives the VLAN"
 )
 UNDECLARED = "the edge holds state its inventory does not declare, which a rebuild would lose: "
 OR_IGNORE = ". Declare it in the inventory, or set ignore_drift to rebuild without it. "
@@ -2057,7 +2132,9 @@ LACKED_ON_A_VLAN = {
     ),
     "a tenant left out": ((DEFAULT_TENANT, tenant(2, "eng", networks=[3])), {"tenants": DEFAULT_LISTS_1}, "tenants 'eng'", ON_42),
 }
-FOLLOWED_ON_42 = {"a tenant left out": [*DEFAULT_LISTS_1, {"name": "eng", "networks": [{"id": 3, "name": "tagged", "type": "DHCP", "vlan_id": 42}]}]}
+FOLLOWED_ON_42 = {
+    "a tenant left out": [*DEFAULT_LISTS_1, {"name": "eng", "networks": [{"id": 3, "name": "tagged", "type": "DHCP", "vlan_id": 42, "mtu": 1500}]}]
+}
 
 
 @pytest.mark.parametrize("shape", LACKED_ON_A_VLAN)
@@ -2090,6 +2167,114 @@ def test_the_vlan_hint_followed_keeps_the_network_and_its_vlan(fake_api, run_mod
 
     assert not result.get("failed"), result["msg"]
     assert (result["drift"], result["unreplayable"]) == ([], [])
+
+
+# Issue #630: VLAN 42 carries network 1 and, as its secondary network, network 4, which the listing leaves out as drift.
+LISTED_1_ON_42 = {"id": 1, "name": "Default", "type": "DHCP", "vlan_id": 42, "mtu": 1500}
+
+
+def test_a_vlan_whose_secondary_network_is_dropped_as_drift_is_kept_by_its_listed_network_alone(fake_api, run_module):
+    """Step 3 derives VLAN 42 from network 1's listing, and network 4 goes as drift, not again as a lost VLAN."""
+    expect_edge(fake_api(), network=TAGGED_1_AND_4)
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": [{"name": "Default", "networks": [LISTED_1_ON_42]}], "ignore_drift": True})
+
+    assert not result.get("failed"), result["msg"]
+    assert result["unreplayable"] == []
+    assert result["drift"] == [{"area": "unbound_networks", "name": "4 (Default6)", "declared_absent": False}]
+
+
+def test_a_vlan_whose_secondary_network_is_dropped_as_drift_is_kept_by_a_declared_entry_of_its_kept_network(fake_api, run_module):
+    """The declared entry need carry only the networks the rebuilt edge keeps; network 4 goes as drift."""
+    expect_edge(fake_api(), network=TAGGED_1_AND_4)
+    network = {"managed_interfaces": {"frontend_vlans": [{"vlan_id": 42, "network_id": 1, "mtu": 1500}]}}
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": DEFAULT_LISTS_1, "network": network, "network_declared": True, "ignore_drift": True})
+
+    assert not result.get("failed"), result["msg"]
+    assert result["unreplayable"] == []
+    assert result["drift"] == [{"area": "unbound_networks", "name": "4 (Default6)", "declared_absent": False}]
+
+
+def test_the_remedy_for_a_vlan_whose_secondary_network_is_drift_names_its_kept_network_alone(fake_api, run_module):
+    """Listed without its vlan_id, network 1 leaves the VLAN; listing network 4 too would only keep what the drift lets go."""
+    expect_edge(fake_api(), network=TAGGED_1_AND_4)
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": DEFAULT_LISTS_1, "ignore_drift": True})
+
+    assert result["msg"] == (
+        "the edge holds state the replay cannot create again: network (VLAN 42 (network_id 1 'Default', secondary_network_id 4 "
+        "'Default6', mtu 1500)). List network in acknowledge to rebuild without it and recreate it by hand afterwards" + VLAN_REMEDY_1500
+    )
+
+
+# Issue #630: a quote, a backslash or a newline in a network's name is escaped wherever a one-line message names it.
+ODD = "co'rp\nnext"
+ODD_ESCAPED = "co\\'rp\\nnext"
+ODD_ON_42 = {"managed_interfaces": {"frontend_vlans": [{"vlan_id": 42, "network_id": 3, "mtu": 1500}]}, "frontend_networks": [dhcp(1, "Default"), dhcp(3, ODD)]}
+ODD_UNBOUND = {"managed_interfaces": None, "frontend_networks": [dhcp(1, "Default"), dhcp(3, ODD)]}
+ODD_ON_THE_BOND = {"managed_interfaces": {"backend_bond_config": BACKEND_BOND}, "frontend_networks": [dhcp(1, "Default"), dhcp(5, ODD)]}
+ODD_1 = {"managed_interfaces": None, "frontend_networks": [dhcp(1, ODD)]}
+ODD_BACKEND_OF_ENG = {"managed_interfaces": None, "frontend_networks": [dhcp(1, "Default"), dhcp(2, "eng-net"), dhcp(5, ODD)]}
+ODD_MTU = {**VLAN_42_MTU_9000, "frontend_networks": [dhcp(1, "Default"), dhcp(3, ODD)]}
+LISTED_ODD_5 = {"id": 5, "name": ODD, "type": "DHCP"}
+ODD_NAMES = {
+    "the vlan sentence of the no-listing hint": ({"network": ODD_ON_42}, {}, f"List network 3 ({ODD_ESCAPED}), which this edge carries on VLAN 42"),
+    "the frontend sentence of the no-listing hint": ({"network": ODD_UNBOUND}, {}, f"List network 3 ({ODD_ESCAPED}) under the tenant"),
+    "the bond sentence of the no-listing hint": ({"network": ODD_ON_THE_BOND}, {}, f"List network 5 ({ODD_ESCAPED}), on this edge's backend bond"),
+    "the loss remedy": ({"network": ODD_1}, {"ignore_drift": True}, f"list network 1 ({ODD_ESCAPED}) with its name and type"),
+    "the backend-bond remedy": (
+        {"network": ODD_ON_THE_BOND, "tenants": (tenant(1, "Default", networks=[1, 5]),)},
+        {"tenants": [{"name": "Default", "networks": [DEFAULT_LISTS_1[0]["networks"][0], LISTED_ODD_5]}], "ignore_drift": True},
+        f"list network 5 ({ODD_ESCAPED}), on this edge's backend bond",
+    ),
+    "the backend-bond drift hint": (
+        {"network": ODD_BACKEND_OF_ENG, "tenants": (tenant(1, "Default", networks=[1]), tenant(2, "eng", networks=[2, 5]))},
+        {
+            "tenants": [*DEFAULT_LISTS_1, {"name": "eng", "networks": [{"id": 2, "name": "eng-net", "type": "DHCP"}]}],
+            "network": {"frontend_networks": [LISTED_ODD_5], "managed_interfaces": {"backend_bond_config": BACKEND_BOND}},
+            "network_declared": True,
+        },
+        f"Network 5 ({ODD_ESCAPED}) is on the backend bond",
+    ),
+    "the gained networks reason": (
+        {"network": ODD_1, "tenants": (tenant(1, "Default"), ENG)},
+        {
+            "tenants": [{"name": "Default"}, {"name": "eng"}],
+            "network": {"frontend_networks": [{"id": 1, "name": ODD, "type": "DHCP"}]},
+            "network_declared": True,
+        },
+        f"would put network 1 ({ODD_ESCAPED}), which this edge holds in no tenant",
+    ),
+    "the mtu remedy": (
+        {"network": ODD_MTU, "tenants": (tenant(1, "Default", networks=[1, 3]),)},
+        {"tenants": [{"name": "Default", "networks": [DEFAULT_LISTS_1[0]["networks"][0], {**LISTED_3_ON_42, "name": ODD}]}]},
+        f"give network 3 ({ODD_ESCAPED}) mtu 9000",
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", ODD_NAMES)
+def test_a_network_name_s_quotes_and_control_characters_are_escaped_in_each_hint_and_remedy(fake_api, run_module, shape):
+    edge, options, said = ODD_NAMES[shape]
+    expect_edge(fake_api(), **edge)
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, **options})
+
+    assert said in result["msg"], result["msg"]
+    assert "\n" not in result["msg"]
+
+
+def test_a_network_name_is_escaped_in_a_shape_refusal(fake_api, run_module):
+    fake_api().expect("GET", "/v3/network", response=DHCP, etag='"n1"')
+
+    result = run_module(
+        edge_rebuild_preflight,
+        {**CONNECTION, "tenants": [{"name": "Default", "networks": [DEFAULT_LISTS_1[0]["networks"][0], {"id": 3, "name": ODD, "type": "STATIC"}]}]},
+    )
+
+    assert f"step 3 would send network 3 ({ODD_ESCAPED}) as STATIC with no ip_ranges" in result["msg"]
+    assert "\n" not in result["msg"]
 
 
 def test_on_a_run_that_does_not_own_interfaces_the_drift_hint_for_a_vlan_network_is_the_generic_one(fake_api, run_module):
@@ -2228,6 +2413,49 @@ def test_a_listing_that_gives_the_lost_fields_passes(fake_api, run_module, shape
     assert (result["drift"], result["unreplayable"]) == ([], [])
 
 
+# Issue #630: a network of many separate floating addresses, every other address of 10.0.0.0/24.
+SCATTERED = [f"10.0.0.{host}" for host in range(1, 200, 2)]
+
+
+@pytest.mark.parametrize(
+    ("count", "suffix"),
+    [(10, ""), (11, " and 1 more, which qumulo.cluster.network_info lists")],
+    ids=["ten, named in full", "eleven, one counted"],
+)
+def test_a_lost_field_names_ten_ranges_in_full_and_counts_an_eleventh(fake_api, run_module, count, suffix):
+    expect_edge(fake_api(), network={"managed_interfaces": None, "frontend_networks": [dhcp_floating(1, "corp", SCATTERED[:count], MASK)]})
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, **under_default(CORP_DHCP)})
+
+    named = ", ".join(SCATTERED[:10])
+    assert result["unreplayable"] == [{"area": "network", "detail": f"network 1 'corp' loses netmask {MASK} and floating_ip_ranges [{named}{suffix}]"}]
+
+
+def test_a_lost_field_of_many_ranges_names_the_first_ten_and_counts_the_rest(fake_api, run_module):
+    expect_edge(fake_api(), network={"managed_interfaces": None, "frontend_networks": [dhcp_floating(1, "corp", SCATTERED, MASK)]})
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, **under_default(CORP_DHCP)})
+
+    named = ", ".join(SCATTERED[:10])
+    assert result["unreplayable"] == [
+        {
+            "area": "network",
+            "detail": f"network 1 'corp' loses netmask {MASK} and floating_ip_ranges [{named} and 90 more, which qumulo.cluster.network_info lists]",
+        }
+    ]
+
+
+def test_a_refusal_naming_many_floating_ranges_names_the_first_ten_and_counts_the_rest(fake_api, run_module):
+    fake_api().expect(
+        "GET", "/v3/network", response={"managed_interfaces": None, "frontend_networks": [dhcp_floating(1, "corp", SCATTERED, MASK)]}, etag='"n1"'
+    )
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, **under_default({**CORP_DHCP, "netmask": MASK})})
+
+    assert result["failed"]
+    assert f"floating_ip_ranges [{', '.join(SCATTERED[:10])} and 90 more, which qumulo.cluster.network_info lists]. Give" in result["msg"]
+
+
 @pytest.mark.parametrize(
     ("edge", "held", "inventory", "detail"),
     [
@@ -2309,6 +2537,23 @@ SHAPES = {
         "edge gives it floating_ip_ranges [10.0.0.20-29]. Give network 1 (corp) its floating_ip_ranges in the inventory's listing, or "
         "leave netmask out of that listing",
     ),
+    # Issue #630: refused until it is measured how the cluster takes a HOST network on managed networking.
+    "a host network listed for an edge on managed networking": (
+        DHCP,
+        under_default(NETWORK_1, {"id": 3, "name": "spare", "type": "HOST", "floating_ip_ranges": ["10.0.0.30"], "netmask": MASK}),
+        {},
+        NETWORKS_CANNOT_TELL + "step 3 would send network 3 (spare) as HOST to the newly formed edge, which like this edge is on managed "
+        "networking, where how the cluster takes a HOST network is not measured. Give network 3 (spare) type DHCP or STATIC in the "
+        "inventory's listing",
+    ),
+    "network 1 listed as host, its netmask left out, on managed networking": (
+        CORP_EDGE,
+        under_default({**CORP_DHCP, "type": "HOST", "floating_ip_ranges": CORP_FLOATING}),
+        {},
+        NETWORKS_CANNOT_TELL + "step 3 would send network 1 (corp) as HOST to the newly formed edge, which like this edge is on managed "
+        "networking, where how the cluster takes a HOST network is not measured. Give network 1 (corp) type DHCP or STATIC in the "
+        "inventory's listing",
+    ),
     # Each refusal after the first starts a sentence of its own.
     "two networks, each refused": (
         DHCP,
@@ -2332,6 +2577,20 @@ def test_a_network_the_replay_would_fail_on_or_cannot_tell_is_refused_before_the
     assert result["failed"]
     assert result["msg"] == msg
     assert "drift" not in result
+
+
+def test_a_host_network_this_managed_edge_holds_as_host_is_not_refused_for_its_type(fake_api, run_module):
+    """The cluster already holds that network as HOST on managed networking, so its type is no shape the preflight
+    cannot tell."""
+    held = {"id": 3, "name": "spare", "addresses": {"type": "HOST", "host_addresses": {"floating_ip_ranges": ["10.0.0.30"], "netmask": MASK}}}
+    expect_edge(
+        fake_api(), tenants=(tenant(1, "Default", networks=[1, 3]),), network={"managed_interfaces": None, "frontend_networks": [dhcp(1, "Default"), held]}
+    )
+    listed = {"id": 3, "name": "spare", "type": "HOST", "floating_ip_ranges": ["10.0.0.30"], "netmask": MASK}
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, **under_default(NETWORK_1, listed)})
+
+    assert not result.get("failed"), result["msg"]
 
 
 def as_options(inventory):
@@ -5706,6 +5965,107 @@ def test_step_3_s_interface_refusals_are_made_on_the_newly_formed_managed_edge_w
 
     assert result["failed"]
     assert result["msg"] == STEP_2_ON_THE_FORMED_EDGE + refusal
+
+
+# Issue #584: a write that leaves one tenant is judged on that tenant's switches alone, whatever address the play is on,
+# so on managed networking the preflight judges those verdicts on the newly formed edge, with the flag off.
+ONLY_DEFAULT_REST_OFF = (
+    "Setting rest_api_enabled: false on tenant Default would leave tenant Default, the only tenant, with rest_api_enabled "
+    "off, and this play would lose its connection. Set rest_api_enabled: true on Default."
+)
+ONLY_DEFAULT_WEB_UI_OFF = (
+    "Setting web_ui_enabled: false on tenant Default would leave tenant Default, which holds this play's connection, with "
+    "web_ui_enabled off. This play connects on port 443 and declares no cluster port, so the collection cannot tell whether "
+    "it reaches the REST listener or the web UI listener, and needs both on. If nothing between this play and the cluster "
+    "changes the port, set qumulo_cluster_port: 443; if a load balancer maps 443 to another port, set qumulo_cluster_port "
+    "to that port."
+)
+FORMED_MANAGED_CUT = (
+    "the replay's baseline {would} lose its connection after the destroy. Judged on the newly formed edge, which holds "
+    "network 1 on DHCP alone, step 2 with qumulo_allow_management_disruption off says: {said} qumulo_allow_management_disruption "
+    "lets step 2 accept setting {switch}: false on tenant Default, but the replay {would} then lose its connection at step "
+    "3b, since nothing in the replay connects again before it. Fix the inventory as step 2 says"
+)
+
+
+@pytest.mark.parametrize(
+    ("switch", "options", "expected"),
+    [
+        pytest.param("rest_api_enabled", {}, STEP_2_ON_THE_FORMED_EDGE + ONLY_DEFAULT_REST_OFF, id="REST off"),
+        pytest.param("web_ui_enabled", {"api_port": 443}, STEP_2_ON_THE_FORMED_EDGE + ONLY_DEFAULT_WEB_UI_OFF, id="web UI off on port 443"),
+        pytest.param(
+            "rest_api_enabled",
+            CONSENT,
+            FORMED_MANAGED_CUT.format(would="would", said=ONLY_DEFAULT_REST_OFF, switch="rest_api_enabled"),
+            id="REST off, the flag given",
+        ),
+        pytest.param(
+            "web_ui_enabled",
+            {**CONSENT, "api_port": 443},
+            FORMED_MANAGED_CUT.format(would="could", said=ONLY_DEFAULT_WEB_UI_OFF, switch="web_ui_enabled"),
+            id="web UI off on port 443, the flag given",
+        ),
+    ],
+)
+def test_on_managed_networking_the_only_tenant_turning_the_play_s_switch_off_is_refused_before_the_destroy(fake_api, run_module, switch, options, expected):
+    """The flag does not waive it: nothing reconnects the replay after a tenant write, as on host-managed networking."""
+    expect_edge(fake_api(), network=MANAGED)
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": [{"name": "Default", switch: False}], "network_declared": True, **options})
+
+    assert result["failed"]
+    assert result["msg"] == expected
+
+
+def test_on_managed_networking_a_created_tenant_left_alone_with_rest_off_is_refused_before_the_destroy(fake_api, run_module):
+    """tenant creates a tenant with REST off unless its entry turns it on, and deleting Default leaves it the only one."""
+    expect_edge(fake_api(), network=MANAGED)
+    tenants = [{"name": "Default", "state": "absent"}, {"name": "eng", "networks": [LISTED_1]}]
+
+    factory = {"smb_files_share": "absent", "nfs_root_export": "absent"}
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": tenants, "network_declared": True, "ignore_drift": True, "factory_defaults": factory})
+
+    assert result["failed"]
+    assert result["msg"] == STEP_2_ON_THE_FORMED_EDGE + (
+        "Deleting tenant Default would leave tenant eng, the only tenant, with rest_api_enabled off, and this play would lose "
+        "its connection. Set rest_api_enabled: true on eng."
+    )
+
+
+def test_on_managed_networking_a_write_that_leaves_two_tenants_is_not_judged_by_the_preflight(fake_api, run_module):
+    """Its verdict needs the network the play reaches the new edge on, which only the replay can place."""
+    expect_edge(fake_api(), network=MANAGED)
+    tenants = [{"name": "Default", "networks": [LISTED_1]}, {"name": "eng", "networks": [TAGGED_3]}]
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": tenants, "network_declared": True})
+
+    assert not result.get("failed"), result["msg"]
+
+
+# Issue #630: eng holds network 3 on VLAN 42 of a managed edge whose bond carries Default's network 1.
+ENG_ON_VLAN_42 = {
+    "managed_interfaces": {**MANAGED["managed_interfaces"], "frontend_vlans": [{"vlan_id": 42, "network_id": 3, "mtu": None}]},
+    "frontend_networks": [dhcp(1, "Default"), dhcp(3, "eng-net")],
+}
+ENG_HOLDS_3 = (DEFAULT_TENANT, tenant(2, "eng", networks=[3]))
+
+
+def test_an_acknowledged_lost_vlan_that_leaves_a_tenant_network_on_no_interface_is_refused_on_two_tenants(fake_api, run_module):
+    """Listed flat with its tenant, network 3 is on no interface of the newly formed edge, which has no VLAN to keep."""
+    expect_edge(fake_api(), tenants=ENG_HOLDS_3, network=ENG_ON_VLAN_42)
+    tenants = [{"name": "Default", "networks": [LISTED_1]}, {"name": "eng", "rest_api_enabled": True, "networks": []}]
+    network = {"frontend_networks": [{"id": 3, "name": "eng-net", "type": "DHCP", "tenant": "eng"}]}
+
+    result = run_module(edge_rebuild_preflight, {**CONNECTION, "tenants": tenants, "network": network, "network_declared": True, "acknowledge": ["network"]})
+
+    assert result["failed"]
+    assert result["msg"] == STEP_2_ON_THE_FORMED_EDGE + (
+        "Step 3's network document puts network 3 (eng-net), which it binds to tenant eng, on no frontend bond, frontend VLAN "
+        "or HOST network, and with two tenants such a network aborts every node (G-TENANT-BACKEND). List it under tenant eng "
+        "in qumulo_tenants with the vlan_id of the VLAN that is to carry it, or declare that VLAN carrying it in "
+        "qumulo_network.managed_interfaces.frontend_vlans."
+    )
 
 
 def test_a_vlan_step_3_derives_from_one_tenant_s_networks_of_each_family_passes_on_managed_networking(fake_api, run_module):

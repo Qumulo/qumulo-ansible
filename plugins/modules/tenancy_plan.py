@@ -53,23 +53,40 @@ description:
   - Stage 5, networks. A network listed more than once, or listed under a tenant declared absent and also kept in
     O(network.frontend_networks) without a tenant, is refused. So is a tenant on a network of the backend bond
     (G-TENANT-BACKEND), and a document that gives networks of two tenants to one interface or VLAN, two networks of
-    one address family to one VLAN, two O(tenants[].networks[].mtu) values to one VLAN, or a VLAN that is declared in
-    more than one place. On networking its host manages, a tenant network with O(tenants[].networks[].vlan_id) or of
-    type V(STATIC) is refused. So is a new flat network with no tenant when the run has more than one tenant. So is a
-    cluster VLAN that carries a network the run keeps but the derived interfaces put on no interface, as when a tenant
-    network's VLAN, derived from its O(tenants[].networks[].vlan_id), would leave out the other network the VLAN
-    carries. A removed network that a tenant holds which O(tenants) does not declare is refused only once a present
-    entry of O(tenants) declares O(tenants[].networks). With O(network.frontend_networks) alone the run removes a network as
-    M(qumulo.cluster.network_config) does. A network that a tenant declared absent holds and the run keeps is refused,
-    also when the run builds no document or does not own networks. Without V(networks) in O(owned_parts), a present
-    tenant whose O(tenants[].networks) is not empty is refused, and so is a listed network that the cluster lacks,
-    with the inventory entry named, since such a run sets only floating addresses. A conflict that the cluster already
-    holds, as another writer left it, is warned of and not refused. When the run writes a network document
-    (RV(network_changes) is true), the stage also refuses a planned document in which two or more V(STATIC) networks
-    carry a default gateway of one IP version, as M(qumulo.cluster.network_config) does, with the same message. The
-    cluster refuses it on chassis nodes at step 3, after step 3a has created the tenants. Networks that the cluster
-    already gives each a gateway of that version are warned of, not refused. The checks of this stage run in groups, and
-    a group that refuses ends the stage.
+    one address family to one VLAN, more than two networks to one VLAN, two O(tenants[].networks[].mtu) values to one
+    VLAN, or a VLAN that is declared in more than one place. On networking its host manages, a tenant network with
+    O(tenants[].networks[].vlan_id) or of type V(STATIC) is refused. So is a new flat network with no tenant when the
+    run has more than one tenant. So is a cluster VLAN that carries a network the run keeps but the derived interfaces
+    put on no interface, as when a tenant network's VLAN, derived from its O(tenants[].networks[].vlan_id), would
+    leave out the other network the VLAN carries. A removed network that a tenant holds which O(tenants) does not
+    declare is refused only once a present entry of O(tenants) declares O(tenants[].networks). With
+    O(network.frontend_networks) alone the run removes a network as M(qumulo.cluster.network_config) does. A network
+    that a tenant declared absent holds and the run keeps is refused, also when the run builds no document or does not
+    own networks. Without V(networks) in O(owned_parts), a present tenant whose O(tenants[].networks) is not empty is
+    refused, and so is a listed network that the cluster lacks, with the inventory entry named, since such a run sets
+    only floating addresses. A conflict that the cluster already holds, as another writer left it, is warned of and
+    not refused. When the run writes a network document (RV(network_changes) is true), the stage also refuses a
+    planned document in which two or more V(STATIC) networks carry a default gateway of one IP version, as
+    M(qumulo.cluster.network_config) does, with the same message. The cluster refuses it on chassis nodes at step 3,
+    after step 3a has created the tenants. Networks that the cluster already gives each a gateway of that version are
+    warned of, not refused. When RV(network_changes) is true the stage also refuses, before any write, a listed
+    network that step 3 would send as V(STATIC) with no C(ip_ranges) or as V(HOST) with a C(netmask) and no
+    C(floating_ip_ranges), which the cluster refuses at step 3's network write, after step 3a has created the tenants.
+    The message names the entry's place in the inventory. A field a listing leaves unset keeps the value of the
+    cluster's network of that id, so a listing that makes the cluster's network V(HOST), or clears its floating
+    ranges, keeps the cluster's C(netmask), and leaving C(netmask) out of the listing clears the refusal only where
+    the cluster's network has none. The message says where the C(netmask) comes from, the listing or the cluster's
+    network, and offers only remedies that clear the refusal. It also refuses, when RV(network_changes) is true, where
+    step 3's document has managed interfaces, with two or more tenants at step 3, a network that the document binds to
+    a tenant but puts on no frontend bond, frontend VLAN or HOST network (G-TENANT-BACKEND), as when a flat network
+    listed with its tenant is left on no interface because the cluster's VLAN it was on is not in the document. The
+    message says to list the network under its tenant with the C(vlan_id) of the VLAN that is to carry it, or to
+    declare that VLAN carrying it in C(managed_interfaces.frontend_vlans); without V(interfaces) in O(owned_parts) it
+    says instead to add V(interfaces) and list the network with that C(vlan_id). Where the frontend bond carries no
+    other tenant's network, it also offers listing the network under its tenant with no C(vlan_id), which puts it on
+    the frontend bond. A STATIC network that gives no address and no netmask is counted in no address family on a
+    VLAN, and is refused for its missing C(ip_ranges) or, as the third network on its VLAN, by the VLAN's network
+    count. The checks of this stage run in groups, and a group that refuses ends the stage.
   - Stage 6, writes and continuity. The module lists the tenant writes and the network PUT that the run makes, in the
     order of the baseline's steps. They are step 3a's renames, then its enables, then its creates, step 3's network PUT
     when RV(network_changes) is true, step 3b's disables, and step 20a's deletes, each group in the order of

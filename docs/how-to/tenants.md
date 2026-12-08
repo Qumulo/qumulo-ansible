@@ -110,7 +110,8 @@ qumulo_tenants:
 Four rules shape the document. Each refusal names the entry to change.
 
 - **One tenant per VLAN.** The IPv4 and IPv6 networks of one VLAN belong to one tenant, and two networks of one address
-  family, or two `mtu` values, on one VLAN are refused. Two tenants on the untagged bond are refused too.
+  family, more than two networks, or two `mtu` values, on one VLAN are refused. Two tenants on the untagged bond are
+  refused too.
 - **STATIC on the VLAN.** A managed document that holds a DHCP network holds no other network (G-NET-DHCP). On a
   cluster whose untagged network is DHCP, move that network to STATIC first, in a run of its own, while the cluster has
   one tenant. The move drops the address the play connects to, so that run takes `-e
@@ -125,6 +126,17 @@ Four rules shape the document. Each refusal names the entry to change.
   subnet. A tenant whose clients are on other subnets needs routes out of the VLAN, and the collection does not manage
   static routes. Creating a tenant, and binding a network to a tenant, removes the static routes of every node
   (G-TENANT-ROUTES), so apply them again after every run that does either.
+
+Step 2 also refuses, before any write, what the cluster would refuse at the network write after it created the tenants.
+It does so only where step 3 changes the network document, since only then does step 3 write it. It refuses a STATIC
+network with no `ip_ranges`, a HOST network with a `netmask` and no `floating_ip_ranges`, and, once the run has two
+tenants and step 3's document has managed interfaces, a network bound to a tenant that the document puts on no frontend
+bond, frontend VLAN or HOST network. A listing that leaves a field unset keeps the cluster's value for that network, so a
+HOST network keeps the cluster's `netmask` where the cluster's network has one: leaving `netmask` out of the listing
+clears the refusal only where the cluster's network has none, and the message offers that remedy only then. For the last refusal, list the
+network under its tenant with the `vlan_id` of the VLAN that is to carry it, or declare that VLAN carrying it, or, where
+the frontend bond carries no other tenant's network, list it with no `vlan_id`, which puts it on the frontend bond.
+[The inventory's tenants](../reference/troubleshooting.md#the-inventorys-tenants) has the messages.
 
 A network that stays in `qumulo_network.frontend_networks` and names no tenant keeps the tenant the cluster reports. Name
 its tenant there with `tenant: <name>`. The tenant need not be declared in `qumulo_tenants` when the cluster has it.

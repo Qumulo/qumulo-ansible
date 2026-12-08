@@ -21,8 +21,9 @@ description:
   - Restore stamps, C(done-<digest>.yml), the guard, C(lock.guard), and a lock being written, C(lock.tmp-<token>), are
     left out.
   - C(playbooks/upgrade.yml) runs it before its plan, once for each distinct directory a restore of a
-    C(qumulo_clusters) host may use, and warns of each record, and each live lock of a host the run does not lock, that
-    names a host the run upgrades (W1). A live lock of a host the run locks fails that host (F22).
+    C(qumulo_clusters) host may use, and warns (W1) of each record, each live lock of a host the run does not lock, and each
+    gone or expired lock whose C(artifact_dir) the scan did not read, when it names a host the run upgrades.
+    A live lock of a host the run locks fails that host (F22).
   - It talks to no cluster, so it takes no connection options, and is not in the C(qumulo.cluster.qumulo) action group,
     so C(module_defaults) for that group do not reach it. It reads the files where the task runs, the controller under
     the inventory's C(ansible_connection=local).
@@ -33,7 +34,12 @@ options:
         the host's C(replication_pair_artifact_dir), else its C(edge_rebuild_artifact_dir), else C(artifacts) beside the
         host's inventory source.
       - A directory that does not exist holds no restore files, so nothing is listed. A directory that exists and cannot
-        be listed fails the module with a message that starts C(Could not list) and names the directory.
+        be listed fails the module with a message that starts C(Could not list) and names the directory. When that
+        directory, or the nearest one above it whose owner this user can read, belongs to another user, the message ends
+        with a sentence that says the directories and locks a run creates are owner-only, and to run every restore and
+        upgrade of a host as one user, or to give each user an inventory in a directory of their own, since a run also
+        locks under C(artifacts) beside its inventory, and their own C(replication_pair_artifact_dir) and
+        C(edge_rebuild_artifact_dir) where those are set.
       - Each listed file's path is under the directory as the kernel resolves it, through symbolic links and then C(..),
         so a directory reached through a symbolic link lists the same paths as its target.
     type: path
@@ -217,8 +223,12 @@ unreadable:
       type: str
 msg:
   description: Why the module failed, a message that starts C(Could not list) and names the directory and the error,
-    when O(path) or a directory under it exists and cannot be listed. The module then returns C(failed) true and none
-    of the other keys.
+    when O(path) or a directory under it exists and cannot be listed. When that directory, or the nearest one above it
+    whose owner this user can read, belongs to another user, the message ends with a sentence that names it and says
+    that the directories and locks a run creates are owner-only, and to run every restore and upgrade of a host as one
+    user, or to give each user an inventory in a directory of their own, since a run also locks under C(artifacts)
+    beside its inventory, and their own C(replication_pair_artifact_dir) and C(edge_rebuild_artifact_dir) where those
+    are set. The module then returns C(failed) true and none of the other keys.
   returned: failure
   type: str
   sample: "Could not list /srv/ansible/artifacts: [Errno 13] Permission denied: '/srv/ansible/artifacts'"
@@ -236,6 +246,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.restore_record impo
     RESTORE,
     Controller,
     RestoreRecordError,
+    another_users,
     is_lock,
     liveness,
     parse_record,
@@ -355,6 +366,8 @@ def main():
     path = module.params["path"]
     try:
         found = scan(path, controller, controller.clock())
+    except PermissionError as e:
+        module.fail_json(msg=f"Could not list {e.filename}: {e}{another_users(e.filename)}")
     except OSError as e:
         module.fail_json(msg=f"Could not list {e.filename}: {e}")
     for entry in found["unreadable"]:

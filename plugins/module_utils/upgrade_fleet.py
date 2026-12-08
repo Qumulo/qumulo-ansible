@@ -307,7 +307,7 @@ def fleet_hops(hosts, *, limit=None, aggressive=False, timeouts=None, forks=None
     for hop in hops:
         sources = [paths[h].current for h in hop["moves"]]
         request = max((request_timeout(s) for s in sources), default=request_timeout(ClusterVersion.parse(hop["release"])))
-        hop["lease"] = hop_lease(hop, {"request": request, **timeouts}, forks, throttle)
+        hop["lease"] = hop_lease(hop, {"request": request, **timeouts}, forks, throttle, len(_peer_readers(fleet, hop)))
         hop["forks_warning"] = forks_warning(hop, forks, throttle)
         if now is not None and not windows_overlap(hop["windows"], now):
             plan.warn(
@@ -719,7 +719,47 @@ def _restore_files(fleet, plan, touched, lock_hosts, restore_files):
                     "which finishes the restore and removes the record."
                 )
             plan.warn("W1", host, held + then)
+    _stopped_restores(fleet, plan, touched, restore_files)
     return elsewhere
+
+
+def _stopped_restores(fleet, plan, touched, restore_files):
+    """W1 for each run that stopped, by a lock whose run is gone or whose lease ran out, and that names a records
+    directory the scan did not read, so no record's W1 points to the restore to finish. A restore's take writes that
+    directory; another holder's may too, and is named by its holder. The scan read each directory of
+    every host's restore_locks, and each one it found a file under. So the records directory is never the first of its
+    host's directories, and the command always names it."""
+    found = [*_once(restore_files.get("records")), *_once(restore_files.get("locks"))]
+    taken = [path for host in fleet.hosts.values() for path in host.get("restore_locks") or ()]
+    scanned = {_expanded(_artifact_dir(path)) for path in [*taken, *(each["path"] for each in found)]}
+    # A run locks its host under each of its directories, and names the same records directory in each copy; two runs
+    # that kept their records in one directory are finished by one resume, so they give one W1 too.
+    stopped = {}
+    for lock in _once(restore_files.get("locks")):
+        records = lock.get("artifact_dir")
+        if lock["liveness"] != "live" and records and _expanded(records) not in scanned:
+            stopped.setdefault((lock["host"], _expanded(records)), []).append(lock)
+    for copies in stopped.values():
+        lock = copies[0]
+        edge = lock["host"]
+        left = f"which started at {lock['start_time']} and is gone" if lock["liveness"] == "gone" else f"whose lease ran out at {lock['lease_expiry']}"
+        paths = [copy["path"] for copy in copies]
+        # Several locks may come from more than one run that kept its records there: name them by that directory.
+        if len(paths) == 1:
+            remove = f"{paths[0]} by hand if it is still there"
+        else:
+            remove = f"by hand each lock that names {lock['artifact_dir']} and is still there, {_and(paths)}"
+        for host in sorted({edge, *fleet.targets.get(edge, ())} & touched):
+            plan.warn(
+                "W1",
+                host,
+                f"{host}: a restore lock, {lock['path']}, left by ansible-playbook process {lock['pid']} on {lock['controller']}, {left}, shows that "
+                f"{with_article(lock['holder'])} of {edge} stopped. That run keeps its records under {lock['artifact_dir']}, which this run does not "
+                f"scan. The upgrade goes on, and restarts {host} between two of the restore's steps. Afterwards, on {lock['controller']}, the controller "
+                f"that ran it, run ansible-playbook qumulo.cluster.replication_restore -i <inventory> -l {edge}{_records_setting(lock['artifact_dir'])}, "
+                f"which finishes the restore and removes the record. Once it has finished, remove {remove}, since that restore removes only the "
+                "locks under its own directories.",
+            )
 
 
 def _elsewhere_refusal(edge, lock, taken, records_dir):
@@ -760,6 +800,11 @@ def _resume(fleet, edge, directory):
     taken = fleet.hosts.get(edge, {}).get("restore_locks")
     if not taken or _expanded(directory) == _expanded(_artifact_dir(taken[0])):
         return ""
+    return _records_setting(directory)
+
+
+def _records_setting(directory):
+    """The -e that points a restore at its records under directory."""
     # Quoted for -e's key=value parsing, then for the shell, so a directory with a space or a quote stays one value.
     setting = f"replication_pair_artifact_dir={directory}" if shlex.quote(directory) == directory else f"replication_pair_artifact_dir={json.dumps(directory)}"
     return f" -e {shlex.quote(setting)}"
@@ -1185,14 +1230,15 @@ def _step_1_clock(timeout, delay):
     return math.ceil(timeout / max(delay, 1)) * (max(delay, 0) + POLL_ALLOWANCE)
 
 
-def hop_lease(hop, timeouts, forks=None, throttle=None):
+def hop_lease(hop, timeouts, forks=None, throttle=None, peer_readers=1):
     """The hop's bound in seconds, the restore lock's lease for it (FR-031).
 
     timeouts holds wait, reboot, unblock and peer, the role's cluster_upgrade_*_timeout, poll_delay, its
     cluster_upgrade_poll_delay, and request, the prepare's own request timeout. Step 1's two waits count at their clock,
     not the last delay and poll each can take past it.
     Each step's part counts the batches forks makes of its hosts; step 2 and step 3's prepare-again task count theirs
-    from the smaller of forks and throttle.
+    from the smaller of forks and throttle. Each of the two peer steps counts one peer timeout for each batch of the
+    peer_readers hosts that wait on portals, and at least one.
     """
     wait, reboot, request = timeouts["wait"], timeouts["reboot"], timeouts["request"]
     step_1 = _step_1_clock(reboot, timeouts["poll_delay"]) + _step_1_clock(timeouts["unblock"], timeouts["poll_delay"])
@@ -1206,7 +1252,19 @@ def hop_lease(hop, timeouts, forks=None, throttle=None):
     for step in hop["steps"]:
         prepares_again = (step["wave"] or 0) > 0 or any(h in split for h in step["hosts"])
         lease += (wait + (request + wait if prepares_again else 0) + wait) * _batches(len(step["hosts"]), forks)
-    return lease + 2 * timeouts["peer"] + reboot
+    return lease + 2 * timeouts["peer"] * max(_batches(peer_readers, forks), 1) + reboot
+
+
+def _peer_readers(fleet, hop):
+    """The most hosts that may wait on the hop's portals in its peer steps. peers.yml reads each moved component's
+    portals from its hub when the hub is in the play, or else from its spokes in the play, and a hub that fails during
+    the hop leaves the play, so each component counts its spokes in the play, or its hub when it has none. A component
+    peers.yml then leaves unread counts too."""
+    readers = set()
+    for root, marks in hop["components"].items():
+        spokes = {m for m in marks["members"] if m in fleet.play and fleet.hubs.get(m) == root}
+        readers |= spokes or {root}
+    return readers
 
 
 def forks_warning(hop, forks, throttle=None):

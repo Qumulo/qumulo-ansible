@@ -532,22 +532,27 @@ class Replay:
         _refuse_new_without_a_tenant(self.listings, self.names.at_step_3(), set(formed) | self.backend, findings)
         return findings.refusals
 
-    def derives_vlan(self, vlan):
+    def derives_vlan(self, vlan, kept):
         """Whether step 3 derives vlan, a frontend VLAN of the old edge, again: the run owns interfaces and each network
-        it carries is listed under a tenant with its vlan_id (_interfaces)."""
-        listed = {listing.item["id"] for listing in self.listings if listing.flat is None and listing.vlan_id == vlan["vlan_id"]}
-        return self.plans_interfaces and bool(_ids(vlan)) and _ids(vlan) <= listed
+        it carries that the rebuilt edge keeps, of which there is one at least, is listed under a tenant with its vlan_id
+        (_interfaces). kept is the ids of the networks the rebuilt edge keeps; one the VLAN carries that it lacks is lost
+        with the edge, not with the VLAN."""
+        on = {listing.item["id"] for listing in self.listings if listing.flat is None and listing.vlan_id == vlan["vlan_id"]}
+        held = _ids(vlan) & kept
+        return self.plans_interfaces and bool(held) and held <= on
 
     @staticmethod
     def carried(vlan):
         """The ids of the networks vlan, a frontend VLAN, carries."""
         return _ids(vlan)
 
-    def keeps_vlan(self, vlan):
+    def keeps_vlan(self, vlan, kept):
         """Whether the rebuilt edge holds vlan, a frontend VLAN of the old edge, after step 3: step 3 derives it, or the
-        inventory declares a VLAN of its id that carries each network it carries."""
-        declared = any(given.get("vlan_id") == vlan["vlan_id"] and _ids(vlan) <= _ids(given) for given in self.declared_vlans)
-        return declared or self.derives_vlan(vlan)
+        inventory declares a VLAN of its id that carries each network it carries that the rebuilt edge keeps, kept being
+        the ids of those (derives_vlan)."""
+        held = _ids(vlan) & kept
+        declared = any(given.get("vlan_id") == vlan["vlan_id"] and held <= _ids(given) for given in self.declared_vlans)
+        return declared or self.derives_vlan(vlan, kept)
 
 
 def replay(tenants, smb_shares, nfs_exports, factory_defaults, flat_network=None, owned_parts=None):
@@ -1130,10 +1135,13 @@ def _check_host_managed(read, union, findings):
 
 
 def _family(item):
-    """The IP version of a canonical network: its first node address, else its first floating one, else its netmask's."""
+    """The IP version of a canonical network: its first node address, else its first floating one, else its netmask's;
+    None for a STATIC network that gives none of them, which _check_shapes refuses, and 4 for any other."""
     for text in item["ip_ranges"] + item["floating_ip_ranges"]:
         return ipaddress.ip_address(text.partition("-")[0]).version
-    return 6 if ":" in (item["netmask"] or "") else 4
+    if item["netmask"]:
+        return 6 if ":" in item["netmask"] else 4
+    return None if item["type"] == "STATIC" else 4
 
 
 def _count(count):
@@ -1263,6 +1271,14 @@ def _tenant_vlan(vlan_id, on, family, named, live, findings):
             f"{listed(f'{mtu} by network {named[network_id]}' for mtu, network_id in mtus)}; give its networks one mtu.",
             vlan_id,
         )
+    if not refused and len(ids) > 2:
+        # A network of no known family is counted in neither, so no two of three need share one.
+        refused = True
+        findings.refuse(
+            f"VLAN {vlan_id} carries {_count(len(ids))} networks, {listed(named[network_id] for network_id in ids)}; "
+            "a VLAN carries two networks at most, one of each address family.",
+            vlan_id,
+        )
     if refused:
         return None
     if len(ids) == 1:
@@ -1270,7 +1286,7 @@ def _tenant_vlan(vlan_id, on, family, named, live, findings):
     elif live is not None and _ids(live) == set(ids):
         first, second = live["network_id"], live["secondary_network_id"]  # the cluster's order, which a new VLAN need not keep
     else:
-        first, second = sorted(ids, key=lambda network_id: family[network_id])
+        first, second = sorted(ids, key=lambda network_id: (family[network_id] is None, family[network_id] or 0))
     vlan = {"vlan_id": vlan_id, "network_id": first, "secondary_network_id": second}
     return {**vlan, "mtu": mtus[0][0]} if mtus else vlan
 
@@ -1288,6 +1304,9 @@ def _check_document(inputs, names, union, planned, changes, in_force, bindings, 
             findings.refuse(message, *ids)
     for warning in warnings:
         findings.warn(warning)
+    if changes:  # a document the cluster already holds with two tenants is check_second_tenant's at the create
+        _check_on_an_interface(inputs, names, planned, bindings, findings)
+        _check_shapes(inputs, union or [], planned, findings)
     existing = {item["id"] for item in read.current["frontend_networks"]}
     _refuse_new_without_a_tenant(union or [], names.at_step_3(), existing | network.backend_networks(planned), findings)
     flat = [listing for listing in union or [] if listing.flat is not None]
@@ -1329,6 +1348,81 @@ def _check_document(inputs, names, union, planned, changes, in_force, bindings, 
                 "stays to move it."
             )
         findings.refuse(f"tenant {tenant} is state: absent but holds network {named[network_id]}, {kept}", tenant, network_id)
+
+
+def _check_shapes(inputs, union, planned, findings):
+    """Refuse a network of planned, step 3's document, in a shape the cluster refuses at step 3's PUT, after step 3a's
+    tenant writes: STATIC with no ip_ranges (qumulo-findings item 38), or HOST with a netmask and no floating range
+    (specs/014-multi-tenancy/research.md, P5). planned keeps what a listing leaves unset from the cluster's network of
+    its id, so a listing that makes the cluster's network HOST keeps its netmask, which no listing can clear, since an
+    unset netmask keeps the cluster's; union is the listings."""
+    where = {listing.item["id"]: listing.where for listing in union}
+    listed_mask = {listing.item["id"]: network.canonical_netmask(listing.item.get("netmask")) for listing in union}
+    held_mask = {held["id"]: held["netmask"] for held in inputs.read.current["frontend_networks"]}
+    for item in planned["frontend_networks"]:
+        place = f"{where[item['id']]}: " if item["id"] in where else ""
+        named = f"network {item['id']} ({item['name']})"
+        if item["type"] == "STATIC" and not item["ip_ranges"]:
+            findings.refuse(
+                f"{place}step 3 would send {named} as STATIC with no ip_ranges, and the cluster refuses a STATIC network without "
+                'an address for each node ("Provide at least one dedicated persistent address per node."). Give it ip_ranges in '
+                "that listing.",
+                item["id"],
+            )
+        elif item["type"] == "HOST" and item["netmask"] and not item["floating_ip_ranges"]:
+            kept = held_mask.get(item["id"])  # what the netmask falls back to where the listing leaves it out
+            if listed_mask.get(item["id"]):
+                shape = f"as HOST with netmask {item['netmask']} and no floating_ip_ranges"
+            else:
+                shape = (
+                    f"as HOST with no floating_ip_ranges and with netmask {item['netmask']}, which it keeps from the cluster's network "
+                    f"{item['id']} since the listing gives none"
+                )
+            if "floating_ips" in inputs.owned:
+                remedy = "Give it floating_ip_ranges in that listing" + ("." if kept else ", or leave netmask out of it.")
+            elif not kept:
+                remedy = "This run does not own floating_ips, so leave netmask out of that listing."
+            else:
+                remedy = (
+                    f"This run does not own floating_ips, and a listing that leaves netmask out keeps the cluster's netmask {kept}, so "
+                    "add floating_ips to owned_parts and give it floating_ip_ranges in that listing."
+                )
+            findings.refuse(
+                f"{place}step 3 would send {named} {shape}, and the cluster refuses a HOST network with a netmask and no floating "
+                f'address ("Provide at least one floating address."). {remedy}',
+                item["id"],
+            )
+
+
+def _check_on_an_interface(inputs, names, planned, bindings, findings):
+    """Spec FR-006 (G-TENANT-BACKEND): refuse a network that planned, step 3's document on managed networking, binds to a
+    tenant and puts on no frontend interface, once the run has two or more tenants at step 3, as
+    tenancy.check_second_tenant refuses one at a create. A flat network takes the bond only where the bond already
+    carries it, and a VLAN only where one already carries it, so the cluster's VLANs a rebuilt edge lacks leave one
+    there. A run that does not own interfaces, by inputs.owned, writes none, so its remedy is to own them. An untagged
+    tenant network goes on the frontend bond, which is a remedy only where the bond carries no other tenant's network
+    (network.check_interfaces)."""
+    interfaces = planned["managed_interfaces"]
+    if interfaces is None or len(names.at_step_3()) < 2:
+        return
+    bond = set((interfaces.get("frontend_bond_config") or {}).get("networks") or [])
+    frontend = bond.union(*map(_ids, interfaces.get("frontend_vlans") or []))
+    for item in planned["frontend_networks"]:
+        tenant = bindings.get(item["id"])
+        if tenant is None or item["id"] in frontend or item["type"] == "HOST":
+            continue
+        untagged = "with no vlan_id, which puts it on the frontend bond, or " if {bindings.get(network_id) for network_id in bond} - {None} <= {tenant} else ""
+        listing = f"list it under tenant {tenant} in qumulo_tenants {untagged}with the vlan_id of the VLAN that is to carry it"
+        if "interfaces" in inputs.owned:
+            remedy = f"{listing[0].upper()}{listing[1:]}, or declare that VLAN carrying it in qumulo_network.managed_interfaces.frontend_vlans."
+        else:
+            remedy = f"This run does not own interfaces, so it puts no network on a VLAN or the bond: add interfaces to owned_parts, and {listing}."
+        findings.refuse(
+            f"Step 3's network document puts network {item['id']} ({item['name']}), which it binds to tenant {tenant}, on no "
+            f"frontend bond, frontend VLAN or HOST network, and with two tenants such a network aborts every node (G-TENANT-BACKEND). {remedy}",
+            item["id"],
+            tenant,
+        )
 
 
 def _refuse_new_without_a_tenant(listings, tenants, existing, findings):

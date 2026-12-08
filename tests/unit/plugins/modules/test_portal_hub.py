@@ -522,7 +522,7 @@ def test_without_wait_a_read_after_the_write_that_goes_unanswered_fails_at_retry
 
     assert (result["failed"], result["changed"]) == (True, True)
     assert f"the hub portal for spoke {SPOKE_UUID} is not answering (https://hub01.example.com" in result["msg"]
-    assert result["msg"].endswith("unreachable at the end of its retry limit (0s): [Errno 104] Connection reset by peer) after 3s")
+    assert result["msg"].endswith("8000 unreachable: [Errno 104] Connection reset by peer) after 3s")
     assert "waited for" not in result["msg"]
     assert result.get("maybe_applied") is (True if lost else None)
     assert fake_clock.sleeps == [1.0, 2.0]
@@ -565,6 +565,50 @@ def test_wait_past_the_timeout_names_the_last_state(fake_api, run_module):
         f"the hub portal for spoke {SPOKE_UUID} is QUIESCING (status DISCONNECTED, type read_write) after 10s; waited for ACCEPTED and ACTIVE as read_only"
     )
     assert result["changed"] is True
+
+
+# Inside a wait, the path of a root first seen there, as one another client proposes, is read as a poll is: once, with
+# no client retry, and a read that goes unanswered, or that a gateway answers, counts as a poll that read nothing.
+@pytest.mark.parametrize(
+    "unanswered",
+    [{"raises": LOST}, {"status": 502, "response": b"<html>bad gateway</html>"}, {"status": 404, "response": b"<html>not found</html>"}],
+    ids=["lost", "gateway-502", "gateway-404"],
+)
+def test_a_wait_reads_the_path_of_a_root_first_seen_there_as_a_poll(fake_api, run_module, fake_clock, unanswered):
+    fake = fake_api()
+    expect_listed(fake, accepted())
+    expect_root_path(fake)
+    fake.expect("PATCH", HUB, body={"type": "PORTAL_READ_ONLY"})
+    fake.expect("GET", HUB, response=accepted(state="QUIESCING", pending=[ARCHIVE_ID]))
+    fake.expect("GET", f"/v1/files/{ARCHIVE_ID}/info/attributes", **unanswered)
+    fake.expect("GET", HUB, response=accepted(type_="PORTAL_READ_ONLY", pending=[ARCHIVE_ID]))
+    expect_root_path(fake, ARCHIVE_ID, "/archive/")
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["portal"]["roots"] == [
+        {"spoke_root": None, "hub_root": "/archive", "authorized": False},
+        {"spoke_root": None, "hub_root": "/data", "authorized": True},
+    ]
+    assert fake_clock.sleeps == [5.0]
+
+
+def test_a_wait_whose_last_poll_cannot_read_a_new_root_s_path_fails_as_not_answering(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_listed(fake, accepted())
+    expect_root_path(fake)
+    fake.expect("PATCH", HUB, body={"type": "PORTAL_READ_ONLY"})
+    for _attempt in range(3):
+        fake.expect("GET", HUB, response=accepted(state="QUIESCING", pending=[ARCHIVE_ID]))
+        fake.expect("GET", f"/v1/files/{ARCHIVE_ID}/info/attributes", raises=LOST)
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only", "wait_timeout": 10})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    assert result["msg"].startswith(f"the hub portal for spoke {SPOKE_UUID} is not answering (")
+    assert result["msg"].endswith("Connection reset by peer) after 10s; waited for ACCEPTED and ACTIVE as read_only")
+    assert fake_clock.sleeps == [5.0, 5.0]
 
 
 def test_lost_accept_is_reconciled_by_reading_back(fake_api, run_module):
@@ -707,46 +751,99 @@ def test_lost_type_patch_without_wait_whose_read_shows_another_change_under_way_
     assert "notes" not in result
 
 
-# A lost write stops the writes after it, so the read after it is compared at once, with or without wait: waiting cannot
-# bring what an unsent write would have set, and the failure names the writes not sent (#617).
+# A lost accept or root authorization that one read shows took, with the portal still in the state the task planned its
+# later writes for, lets the run send those writes, which were never sent, as local_group does. Otherwise the lost write
+# stops them, the read after it is compared at once, with or without wait, since waiting cannot bring what an unsent
+# write would have set, and the failure names the writes not sent (#617).
+# A run that accepts a portal and pauses or suspends it reads it DISCONNECTED while the new link comes up, and is not
+# refused, so the read after a lost accept that shows the portal so carries on to the pause or the suspension.
+@pytest.mark.parametrize(
+    ("kind", "status"), [("read_only", "ACTIVE"), ("paused", "ACTIVE"), ("suspended", "INACTIVE")], ids=["read_only", "paused", "suspended"]
+)
 @pytest.mark.parametrize("wait", [True, False], ids=["wait", "no-wait"])
-def test_a_lost_accept_names_the_type_patch_not_sent_after_it(fake_api, run_module, fake_clock, wait):
+def test_a_lost_accept_that_the_read_shows_sends_the_type_patch_after_it(fake_api, run_module, fake_clock, wait, kind, status):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, hub(pending=[DATA_ID]))
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/accept", raises=LOST)
+    fake.expect("GET", HUB, response=hub(state="ACCEPTED", status="DISCONNECTED", hosts=[SPOKE_HOST], authorized=[DATA_ID]))
+    fake.expect("PATCH", HUB, body={"type": portal.wire_type(kind)})
+    fake.expect("GET", HUB, response=hub(state="ACCEPTED", status=status, hosts=[SPOKE_HOST], type_=portal.wire_type(kind), authorized=[DATA_ID]))
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": kind, "wait": wait})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert result["portal"]["type"] == kind
+    assert writes(fake) == [f"POST {HUB}/accept", f"PATCH {HUB}"]
+    assert fake_clock.sleeps == []
+
+
+@pytest.mark.parametrize("wait", [True, False], ids=["wait", "no-wait"])
+def test_a_lost_accept_that_the_read_does_not_show_names_the_type_patch_not_sent_after_it(fake_api, run_module, fake_clock, wait):
     fake = fake_api()
     expect_listed(fake, hub(pending=[DATA_ID]))
     expect_root_path(fake)
     fake.expect("POST", f"{HUB}/accept", raises=LOST)
-    fake.expect("GET", HUB, response=hub(**ACCEPTED, authorized=[DATA_ID]))
+    for _read in range(2):
+        fake.expect("GET", HUB, response=hub(pending=[DATA_ID]))
 
     result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only", "wait": wait})
 
     assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
     assert result["msg"].endswith(
-        f"; reading back did not confirm it: the hub portal for spoke {SPOKE_UUID} did not converge on type; not sent after the lost write: "
-        "set type; run the task again"
+        f"; reading back did not confirm it: the hub portal for spoke {SPOKE_UUID} did not converge on roots, spoke_hosts, state, type; "
+        "not sent after the lost write: set type; run the task again"
     )
-    assert (result["expected"], result["observed"]) == ({"type": "read_only"}, {"type": "read_write"})
     assert writes(fake) == [f"POST {HUB}/accept"]
     assert fake_clock.sleeps == []
 
 
-@pytest.mark.parametrize(("wait", "sleeps"), [(True, [5.0]), (False, [1.0])], ids=["wait", "no-wait"])
-def test_a_lost_accept_whose_first_read_goes_unanswered_names_the_patch_not_sent_at_the_first_answered_read(fake_api, run_module, fake_clock, wait, sleeps):
+@pytest.mark.parametrize("wait", [True, False], ids=["wait", "no-wait"])
+def test_a_lost_accept_whose_read_fails_names_the_type_patch_not_sent_after_it(fake_api, run_module, fake_clock, wait):
+    """The read that decides whether to carry on retries as any request does, here not at all, and its failure fails the task."""
     fake = fake_api()
     expect_listed(fake, hub(pending=[DATA_ID]))
     expect_root_path(fake)
     fake.expect("POST", f"{HUB}/accept", raises=LOST)
     fake.expect("GET", HUB, raises=LOST)
-    fake.expect("GET", HUB, response=hub(**ACCEPTED, authorized=[DATA_ID]))
 
-    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only", "wait": wait})
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only", "wait": wait, "retry_timeout": 0})
 
     assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
-    assert result["msg"].endswith("did not converge on type; not sent after the lost write: set type; run the task again")
+    assert result["msg"].startswith(f"POST {HUB}/accept: the connection was lost after the request was sent; ")
+    assert "; reading back failed: " in result["msg"]
+    assert result["msg"].endswith("; not sent after the lost write: set type; run the task again")
     assert writes(fake) == [f"POST {HUB}/accept"]
-    assert fake_clock.sleeps == sleeps
 
 
-def test_a_lost_root_authorization_names_the_root_and_the_patch_not_sent_after_it(fake_api, run_module, fake_clock):
+# An accept makes the hub briefly unavailable (spec 005), so the read that decides whether to carry on waits through
+# what the read without wait does, until retry_timeout.
+@pytest.mark.parametrize(
+    ("status", "response"),
+    [(500, {"error_class": "internal_error", "description": "the portal is restarting"}), (404, b"<html>not found</html>"), (200, b"<html>ok</html>")],
+    ids=["5xx", "gateway-404", "not-json"],
+)
+def test_a_lost_accept_whose_read_is_first_answered_by_another_than_the_portal_carries_on(fake_api, run_module, fake_clock, status, response):
+    fake = fake_api()
+    expect_listed(fake, hub(pending=[DATA_ID]))
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/accept", raises=LOST)
+    fake.expect("GET", HUB, status=status, response=response)
+    fake.expect("GET", HUB, response=hub(state="ACCEPTED", status="DISCONNECTED", hosts=[SPOKE_HOST], authorized=[DATA_ID]))
+    fake.expect("PATCH", HUB, body={"type": "PORTAL_READ_ONLY"})
+    fake.expect("GET", HUB, response=hub(**ACCEPTED, type_="PORTAL_READ_ONLY", authorized=[DATA_ID]))
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert writes(fake) == [f"POST {HUB}/accept", f"PATCH {HUB}"]
+    assert fake_clock.sleeps == [1.0]
+
+
+def test_a_lost_root_authorization_that_the_read_shows_sends_the_writes_after_it(fake_api, run_module, fake_clock):
     moved = {"address": "10.0.1.30", "port": 3713}
     fake = fake_api()
     expect_listed(fake, hub(**ACCEPTED, pending=[ARCHIVE_ID, DATA_ID]))
@@ -754,6 +851,40 @@ def test_a_lost_root_authorization_names_the_root_and_the_patch_not_sent_after_i
     expect_root_path(fake)
     fake.expect("POST", f"{HUB}/roots/{ARCHIVE_ID}", raises=LOST)
     fake.expect("GET", HUB, response=hub(**ACCEPTED, pending=[DATA_ID], authorized=[ARCHIVE_ID]))
+    fake.expect("POST", f"{HUB}/roots/{DATA_ID}")
+    fake.expect("PATCH", HUB, body={"spoke_hosts": [moved]})
+    fake.expect("GET", HUB, response=hub(**{**ACCEPTED, "hosts": [moved]}, authorized=[ARCHIVE_ID, DATA_ID]))
+
+    result = run_module(
+        portal_hub, {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID, "spoke_hosts": [{"address": "10.0.1.30"}], "authorized_roots": ["/archive", "/data"]}
+    )
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert writes(fake) == [f"POST {HUB}/roots/{ARCHIVE_ID}", f"POST {HUB}/roots/{DATA_ID}", f"PATCH {HUB}"]
+    assert fake_clock.sleeps == []
+
+
+@pytest.mark.parametrize("unanswered", [False, True], ids=["answered", "first-poll-unanswered"])
+@pytest.mark.parametrize(
+    "read",
+    [hub(**ACCEPTED, pending=[ARCHIVE_ID, DATA_ID]), hub(**{**ACCEPTED, "state": "QUIESCING"}, pending=[DATA_ID], authorized=[ARCHIVE_ID])],
+    ids=["not-authorized", "another-change-under-way"],
+)
+def test_a_lost_root_authorization_that_the_read_does_not_show_names_the_writes_not_sent_after_it(fake_api, run_module, fake_clock, read, unanswered):
+    """A portal another client set draining since the task's first read is not the one the task planned its writes for.
+    The wait polls past a poll that reads nothing, and compares the first answered read."""
+    moved = {"address": "10.0.1.30", "port": 3713}
+    fake = fake_api()
+    expect_listed(fake, hub(**ACCEPTED, pending=[ARCHIVE_ID, DATA_ID]))
+    expect_root_path(fake, ARCHIVE_ID, "/archive/")
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/roots/{ARCHIVE_ID}", raises=LOST)
+    fake.expect("GET", HUB, response=read)
+    if unanswered:
+        fake.expect("GET", HUB, raises=LOST)
+    fake.expect("GET", HUB, response=read)
 
     result = run_module(
         portal_hub, {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID, "spoke_hosts": [{"address": "10.0.1.30"}], "authorized_roots": ["/archive", "/data"]}
@@ -765,16 +896,186 @@ def test_a_lost_root_authorization_names_the_root_and_the_patch_not_sent_after_i
     )
     assert writes(fake) == [f"POST {HUB}/roots/{ARCHIVE_ID}"]
     assert result["expected"]["spoke_hosts"] == [moved]
-    assert fake_clock.sleeps == []
+    assert fake_clock.sleeps == ([5.0] if unanswered else [])
 
 
-def test_a_lost_accept_whose_read_shows_the_type_another_client_set_is_waited_for(fake_api, run_module, fake_clock):
-    """The read shows every write the task planned, the unsent PATCH's type too, so the wait goes on as after any write."""
+def test_a_lost_accept_whose_read_finds_the_portal_gone_names_the_type_patch_not_sent(fake_api, run_module, fake_clock):
+    """The spoke deleted the portal meanwhile."""
     fake = fake_api()
     expect_listed(fake, hub(pending=[DATA_ID]))
     expect_root_path(fake)
     fake.expect("POST", f"{HUB}/accept", raises=LOST)
-    fake.expect("GET", HUB, response=hub(state="QUIESCING", hosts=[SPOKE_HOST], authorized=[DATA_ID]))
+    for _read in range(2):
+        fake.expect("GET", HUB, status=404, response=GONE)
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only"})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith(
+        f"; reading back did not confirm it: the hub portal for spoke {SPOKE_UUID} is missing after the write; not sent after the lost write: set type; "
+        "run the task again"
+    )
+    assert writes(fake) == [f"POST {HUB}/accept"]
+
+
+# Every PATCH follows a diff (QUIRK-005): one sent after a lost write leaves out what the read after that write shows
+# another client already set, and is not sent when that leaves nothing.
+MOVED = {"address": "10.0.1.30", "port": 3713}
+
+
+@pytest.mark.parametrize(
+    ("args", "read", "patch"),
+    [
+        ({}, hub(**{**ACCEPTED, "hosts": [MOVED]}, authorized=[ARCHIVE_ID]), None),
+        ({"type": "read_only"}, hub(**{**ACCEPTED, "hosts": [MOVED]}, authorized=[ARCHIVE_ID]), {"type": "PORTAL_READ_ONLY"}),
+    ],
+    ids=["nothing-left", "type-left"],
+)
+def test_a_lost_root_authorization_whose_read_shows_a_planned_change_leaves_it_out_of_the_patch(fake_api, run_module, fake_clock, args, read, patch):
+    fake = fake_api()
+    expect_listed(fake, hub(**ACCEPTED, pending=[ARCHIVE_ID]))
+    expect_root_path(fake, ARCHIVE_ID, "/archive/")
+    fake.expect("POST", f"{HUB}/roots/{ARCHIVE_ID}", raises=LOST)
+    fake.expect("GET", HUB, response=read)
+    if patch:
+        fake.expect("PATCH", HUB, body=patch)
+    fake.expect("GET", HUB, response={**read, "type": patch["type"] if patch else read["type"]})
+
+    task = {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID, "spoke_hosts": [{"address": "10.0.1.30"}], "authorized_roots": ["/archive"]}
+    result = run_module(portal_hub, {**task, **args})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert writes(fake) == [f"POST {HUB}/roots/{ARCHIVE_ID}", *([f"PATCH {HUB}"] if patch else [])]
+    assert fake_clock.sleeps == []
+
+
+def test_a_lost_accept_whose_read_shows_the_type_set_sends_no_patch_and_is_waited_for(fake_api, run_module, fake_clock):
+    """A read that shows every write the task planned, as when another client made the change not sent, is waited on as
+    after any write."""
+    fake = fake_api()
+    expect_listed(fake, hub(pending=[DATA_ID]))
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/accept", raises=LOST)
+    fake.expect("GET", HUB, response=hub(state="ACCEPTED", status="DISCONNECTED", hosts=[SPOKE_HOST], type_="PORTAL_READ_ONLY", authorized=[DATA_ID]))
+    fake.expect("GET", HUB, response=hub(**ACCEPTED, type_="PORTAL_READ_ONLY", authorized=[DATA_ID]))
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only"})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert writes(fake) == [f"POST {HUB}/accept"]
+    assert fake_clock.sleeps == []
+
+
+# A lost root authorization in a task that pauses or suspends carries on when the read leaves nothing to refuse: the
+# portal reads ACTIVE, so the PATCH is sent, or already has the type, so none is.
+@pytest.mark.parametrize(("kind", "settled"), [("paused", "ACTIVE"), ("suspended", "INACTIVE")])
+@pytest.mark.parametrize("already", [False, True], ids=["active", "already-set-and-disconnected"])
+def test_a_lost_root_authorization_in_a_pause_whose_read_leaves_nothing_to_refuse_carries_on(fake_api, run_module, fake_clock, kind, settled, already):
+    wire = portal.wire_type(kind)
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(authorized=[], pending=[DATA_ID]))
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/roots/{DATA_ID}", raises=LOST)
+    fake.expect("GET", HUB, response=accepted(type_=wire, status="DISCONNECTED") if already else accepted())
+    if not already:
+        fake.expect("PATCH", HUB, body={"type": wire})
+    fake.expect("GET", HUB, response=accepted(type_=wire, status=settled))
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": kind})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["notes"] == ["write reconciled after a lost connection"]
+    assert writes(fake) == [f"POST {HUB}/roots/{DATA_ID}", *([] if already else [f"PATCH {HUB}"])]
+    assert fake_clock.sleeps == []
+
+
+# After a carry-on, the writes the read-back names as not sent follow the PATCH's diff: one the run left out is not named.
+@pytest.mark.parametrize(("args", "patch"), [({}, None), ({"type": "read_only"}, "set type")], ids=["nothing-left", "type-left"])
+def test_a_second_lost_root_authorization_names_only_what_is_left_of_the_patch(fake_api, run_module, fake_clock, args, patch):
+    moved_read = hub(**{**ACCEPTED, "hosts": [MOVED]}, pending=[DATA_ID], authorized=[ARCHIVE_ID])
+    fake = fake_api()
+    expect_listed(fake, hub(**ACCEPTED, pending=[ARCHIVE_ID, DATA_ID]))
+    expect_root_path(fake, ARCHIVE_ID, "/archive/")
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/roots/{ARCHIVE_ID}", raises=LOST)
+    fake.expect("GET", HUB, response=moved_read)
+    fake.expect("POST", f"{HUB}/roots/{DATA_ID}", raises=LOST)
+    for _read in range(2):
+        fake.expect("GET", HUB, response=moved_read)
+    if not patch:
+        fake.expect("GET", HUB, response=hub(**{**ACCEPTED, "hosts": [MOVED]}, authorized=[ARCHIVE_ID, DATA_ID]))
+
+    task = {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID, "spoke_hosts": [{"address": "10.0.1.30"}], "authorized_roots": ["/archive", "/data"]}
+    result = run_module(portal_hub, {**task, **args})
+
+    assert writes(fake) == [f"POST {HUB}/roots/{ARCHIVE_ID}", f"POST {HUB}/roots/{DATA_ID}"]
+    if patch:
+        assert (result["failed"], result["maybe_applied"]) == (True, True)
+        assert result["msg"].endswith(f"did not converge on roots, type; not sent after the lost write: {patch}; run the task again")
+    else:
+        assert not result.get("failed"), result.get("msg")
+        assert "maybe_applied" not in result
+        # With nothing left to send after the second lost write there is no read to decide on carrying on, so the wait
+        # reads the portal three times.
+        assert fake_clock.sleeps == [5.0, 5.0]
+
+
+@pytest.mark.parametrize("kind", ["paused", "suspended"])
+def test_a_lost_root_authorization_whose_read_shows_the_portal_disconnected_sends_no_pause_after_it(fake_api, run_module, fake_clock, kind):
+    """The module refuses a pause or a suspension of an accepted portal that reads DISCONNECTED before sending it, so a
+    read after a lost write that shows the portal so stops that PATCH too."""
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(authorized=[], pending=[DATA_ID]))
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/roots/{DATA_ID}", raises=LOST)
+    for _read in range(2):
+        fake.expect("GET", HUB, response=accepted(status="DISCONNECTED"))
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": kind})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith("did not converge on type; not sent after the lost write: set type; run the task again")
+    assert writes(fake) == [f"POST {HUB}/roots/{DATA_ID}"]
+    assert fake_clock.sleeps == []
+
+
+@pytest.mark.parametrize(
+    ("read", "drift"),
+    [
+        (hub(**ACCEPTED, pending=[DATA_ID]), "roots, type"),
+        (hub(**{**ACCEPTED, "hosts": [{"address": "10.0.1.99", "port": 3713}]}, authorized=[DATA_ID]), "spoke_hosts, type"),
+    ],
+    ids=["without-the-root", "other-spoke-hosts"],
+)
+def test_a_lost_accept_whose_read_shows_another_client_s_accept_names_the_type_patch_not_sent(fake_api, run_module, fake_clock, read, drift):
+    """An ACCEPTED read without the roots or the spoke_hosts this accept sent shows another client's accept, not this one."""
+    fake = fake_api()
+    expect_listed(fake, hub(pending=[DATA_ID]))
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/accept", raises=LOST)
+    for _read in range(2):
+        fake.expect("GET", HUB, response=read)
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only"})
+
+    assert (result["failed"], result["changed"], result["maybe_applied"]) == (True, True, True)
+    assert result["msg"].endswith(f"did not converge on {drift}; not sent after the lost write: set type; run the task again")
+    assert writes(fake) == [f"POST {HUB}/accept"]
+    assert fake_clock.sleeps == []
+
+
+def test_a_lost_accept_whose_read_shows_the_type_another_client_set_is_waited_for(fake_api, run_module, fake_clock):
+    """A portal another client set draining takes no PATCH, so the run sends none; the read shows every write the task
+    planned, the unsent PATCH's type too, so the wait goes on as after any write."""
+    fake = fake_api()
+    expect_listed(fake, hub(pending=[DATA_ID]))
+    expect_root_path(fake)
+    fake.expect("POST", f"{HUB}/accept", raises=LOST)
+    for _read in range(2):
+        fake.expect("GET", HUB, response=hub(state="QUIESCING", hosts=[SPOKE_HOST], authorized=[DATA_ID]))
     fake.expect("GET", HUB, response=hub(**ACCEPTED, type_="PORTAL_READ_ONLY", authorized=[DATA_ID]))
 
     result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only"})
@@ -782,6 +1083,7 @@ def test_a_lost_accept_whose_read_shows_the_type_another_client_set_is_waited_fo
     assert result.get("failed") is not True, result.get("msg")
     assert result["changed"] is True
     assert result["notes"] == ["write reconciled after a lost connection"]
+    assert writes(fake) == [f"POST {HUB}/accept"]
     assert fake_clock.sleeps == [5.0]
 
 
@@ -791,7 +1093,7 @@ def test_a_lost_accept_whose_read_shows_the_unsent_type_names_no_unsent_write_wh
     expect_listed(fake, hub(pending=[DATA_ID]))
     expect_root_path(fake)
     fake.expect("POST", f"{HUB}/accept", raises=LOST)
-    for _attempt in range(3):
+    for _attempt in range(4):
         fake.expect("GET", HUB, response=hub(state="QUIESCING", hosts=[SPOKE_HOST], authorized=[DATA_ID]))
 
     result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only", "wait_timeout": 10})
@@ -2205,6 +2507,72 @@ def test_a_pause_another_client_sent_that_the_wait_before_a_pause_reads_and_whos
     assert fake_clock.sleeps == [5.0] * (POLLS + 1)
 
 
+# The wait before the task's own pause or suspension of a DISCONNECTED portal can end on another client's change to
+# another type, under way; the task then waits for that change to end, as it does for one its first read shows, before
+# its own PATCH.
+@pytest.mark.parametrize(
+    ("named", "wire", "moving", "moved"),
+    [
+        ("suspended", "PORTAL_SUSPENDED", "PAUSING", accepted(type_="PORTAL_PAUSED")),
+        ("paused", "PORTAL_PAUSED", "SUSPENDING", accepted(type_="PORTAL_SUSPENDED", status="INACTIVE")),
+    ],
+    ids=["suspend-during-a-pause", "pause-during-a-suspension"],
+)
+def test_the_wait_before_a_pause_that_reads_another_change_under_way_waits_for_it_to_end_before_the_patch(
+    fake_api, run_module, fake_clock, named, wire, moving, moved
+):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(status="DISCONNECTED"))
+    fake.expect("GET", HUB, response=accepted(state=moving, type_="PORTAL_READ_ONLY"))
+    fake.expect("GET", HUB, response=moved)
+    expect_root_path(fake)
+    fake.expect("PATCH", HUB, body={"type": wire})
+    fake.expect("GET", HUB, response=accepted(type_=wire, status="INACTIVE" if named == "suspended" else "ACTIVE"))
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": named})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert writes(fake) == [f"PATCH {HUB}"]
+    assert fake_clock.sleeps == [5.0, 5.0]
+
+
+def test_the_wait_before_a_suspension_runs_again_when_the_pause_it_read_under_way_finishes_disconnected(fake_api, run_module, fake_clock):
+    """Another client's pause under way ends the first wait before the suspension; the wait until it has moved ends on the
+    finished pause, ACCEPTED and DISCONNECTED, so the wait before the suspension runs again, with a grace of its own."""
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(status="DISCONNECTED"))
+    fake.expect("GET", HUB, response=accepted(state="PAUSING", type_="PORTAL_READ_ONLY"))
+    for _attempt in range(POLLS + 1):
+        fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "suspended"})
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"].startswith(
+        f"the hub portal for spoke {SPOKE_UUID} is still DISCONNECTED after {GRACE}s, so the hub cannot reach the spoke: the hub takes a suspension then"
+    )
+    assert writes(fake) == []
+    assert fake_clock.sleeps == [5.0] * (POLLS + 2)
+
+
+def test_the_wait_before_a_suspension_that_reads_another_client_s_pause_pending_unreachable_refuses_it_after_the_grace(fake_api, run_module, fake_clock):
+    """The pause under way reads DISCONNECTED, so it is pending until the spoke is back, and the task sends nothing."""
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(status="DISCONNECTED"))
+    for _attempt in range(POLLS + 1):
+        fake.expect("GET", HUB, response=accepted(state="PAUSING", status="DISCONNECTED"))
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "suspended"})
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"].startswith(
+        f"the hub portal for spoke {SPOKE_UUID} is PAUSING and still DISCONNECTED after {GRACE}s, so the hub cannot reach the spoke: the pause it took "
+    )
+    assert writes(fake) == []
+    assert fake_clock.sleeps == [5.0] * (POLLS + 1)
+
+
 def test_a_pause_another_client_sent_that_the_wait_reads_and_whose_spoke_is_lost_once_it_finished_is_refused(fake_api, run_module, fake_clock):
     fake = fake_api(version="7.11.0")
     expect_listed(fake, accepted(status="INACTIVE"))
@@ -2291,6 +2659,80 @@ def test_a_wait_that_times_out_on_a_read_write_portal_does_not_return_drained(fa
     assert result["failed"] is True
     assert result["msg"].startswith(f"the hub portal for spoke {SPOKE_UUID} is ACCEPTED (status DISCONNECTED, type read_write)")
     assert "drained" not in result
+
+
+# A wait whose hub answers none of its polls after an answered one fails at wait_timeout as not answering, as the waits
+# before a write or a delete do, rather than naming the state of a read made before the hub stopped answering.
+def not_answering(seconds, then=""):
+    """The start and the end of the failure of a wait that read nothing at the end; the parentheses quote the last failure."""
+    return f"the hub portal for spoke {SPOKE_UUID} is not answering (", f"Connection reset by peer) after {seconds}s{then}"
+
+
+def test_the_wait_after_a_write_whose_hub_stops_answering_fails_as_not_answering(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_listed(fake, accepted())
+    expect_root_path(fake)
+    fake.expect("PATCH", HUB, body={"type": "PORTAL_READ_ONLY"})
+    fake.expect("GET", HUB, response=accepted(state="QUIESCING"))
+    for _attempt in range(3):
+        fake.expect("GET", HUB, raises=LOST)
+
+    result = run_module(portal_hub, {**CONNECTION, **ARGS, "type": "read_only", "wait_timeout": 15})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    start, end = not_answering(15, "; waited for ACCEPTED and ACTIVE as read_only")
+    assert result["msg"].startswith(start)
+    assert result["msg"].endswith(end)
+
+
+def test_the_wait_for_a_paused_portal_whose_hub_stops_answering_fails_as_not_answering_and_returns_drained(fake_api, run_module, fake_clock):
+    """The drain an answered read showed still stands, for portal_pair's decommission to read."""
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    expect_root_path(fake)
+    fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    for _attempt in range(3):
+        fake.expect("GET", HUB, raises=LOST)
+
+    result = run_module(portal_hub, {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID, "wait_timeout": 15})
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    start, end = not_answering(15, "; waited for ACCEPTED and ACTIVE, or INACTIVE once suspended")
+    assert result["msg"].startswith(start)
+    assert result["msg"].endswith(end)
+    assert (result["drained"], result["drained_type"]) == (True, "paused")
+
+
+def test_the_wait_until_a_portal_has_moved_whose_hub_stops_answering_fails_as_not_answering(fake_api, run_module, fake_clock):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(state="PAUSING"))
+    fake.expect("GET", HUB, response=accepted(state="PAUSING"))
+    for _attempt in range(2):
+        fake.expect("GET", HUB, raises=LOST)
+
+    result = run_module(portal_hub, {**pending_task("paused", "read_write"), "wait_timeout": 15})
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    start, end = not_answering(15, "; its type changes once it is ACCEPTED")
+    assert result["msg"].startswith(start)
+    assert result["msg"].endswith(end)
+    assert writes(fake) == []
+
+
+def test_the_wait_after_a_delete_whose_hub_stops_answering_fails_as_not_answering(fake_api, run_module, fake_clock):
+    fake = fake_api()
+    expect_listed(fake, hub(**ACCEPTED, type_="PORTAL_READ_ONLY"))
+    fake.expect("DELETE", HUB, status=202)
+    fake.expect("GET", HUB, response=hub(**{**ACCEPTED, "state": "DELETING"}))
+    for _attempt in range(2):
+        fake.expect("GET", HUB, raises=LOST)
+
+    result = run_module(portal_hub, {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID, "state": "absent", "wait_timeout": 10})
+
+    assert (result["failed"], result["changed"]) == (True, True)
+    start, end = not_answering(10)
+    assert result["msg"].startswith(start)
+    assert result["msg"].endswith(end)
 
 
 @pytest.mark.parametrize("named", [None, "paused"], ids=["no-type", "paused"])

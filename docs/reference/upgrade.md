@@ -94,9 +94,14 @@ Set in the inventory or with `-e`:
 | `cluster_upgrade_prepare_throttle` | integer | unset | How many prepares, and so how many clusters' image downloads, run at once. It bounds step 2 and step 3's second prepare, never the commits. Unset, they run as wide as `forks`. |
 
 The plan sizes each hop's lease from the four timeouts, `cluster_upgrade_poll_delay` and the prepare's request timeout
-([Connections](#connections)), counting step 1's two waits at their clock
+([Connections](#connections)), counting step 1's two waits at their clock and each of the two peer steps at one
+`cluster_upgrade_peer_timeout` for each batch of `forks` of the hosts that may read portals
 ([How long a role's wait takes](../explanation/authentication.md#how-long-a-roles-wait-takes)), and counts batches from
 `forks` and the throttle.
+For each moved component the lease counts its spokes in the play, or its hub when it has none, as the most hosts that
+can read its portals in a peer step: the hub reads while it is in the play, and its spokes read once it has left it, for
+example after it fails during the hop.
+At `forks` of at least their number, a peer step counts one timeout.
 
 ## The images list
 
@@ -197,7 +202,7 @@ release. A break in a host's chain is refused before anything is sent, naming th
 | 3 | The hosts whose first prepare failed, then every host of step 2 | A host whose first prepare failed prepares once more. Then the `upgrade` module checks that each host may commit: the preflight, the image's release, and the tolerance its reboot needs. | Leaves the play; its unit is held. |
 | 4 | Once, when a host of the hop declares a window | The hop's commits may begin only inside the maintenance window ([The maintenance window](#the-maintenance-window)). | Outside the window, every unit is held except the moving members of a split component the hop closes. |
 | 5 | Each commit step's hosts that are ready and not held | The commits, step by step of the plan's schedule. Each host's readiness is checked again just before its own commit. | Leaves the play; its unit and every unit that follows it are held. |
-| 6 | Each moved component's hub, or its spokes when the hub is outside the play; the sources of the replication relationships that touch a moved host | Each moved portal component's portals are read until `ACTIVE`, up to `cluster_upgrade_peer_timeout`; the wait polls past and ends on failed reads by the same rule as step 1's. Each replication relationship that touches a moved host is read once, with no wait. | Never fails. A portal timeout, a read that fails, a relationship the source does not list, and a last job's error are each a report line. |
+| 6 | Each moved component's hub, or its spokes when the hub is outside the play; the sources of the replication relationships that touch a moved host | Each moved portal component's portals are read until `ACTIVE`, up to `cluster_upgrade_peer_timeout` for each batch of `forks` up to the host's own among the hosts that read, so a host that waits for a fork keeps the whole timeout; the wait polls past and ends on failed reads by the same rule as step 1's. Each replication relationship that touches a moved host is read once, with no wait. | Never fails. A portal timeout, a read that fails, a relationship the source does not list, and a last job's error are each a report line. |
 | 7 | The hosts that committed, and those the plan only reboots | Waits for a platform upgrade's reboots, up to `cluster_upgrade_reboot_timeout`. | Leaves the play. |
 | 8 | As step 6 | Reads the portals and relationships again. | Never fails. |
 | 9 | Once, also when the hop fails | Writes the report. | |
@@ -483,11 +488,24 @@ Any other directory the run cannot write, because the controller's user lacks pe
 read-only, is read instead.
 With no lock there, the take skips it with a warning, and the two runs meet only in directories both can write.
 A live lock there is refused as usual (F22), and a lock whose run is gone or whose lease has run out fails the take,
-since taking it over needs the write.
+since this run cannot remove it without the write.
+A user who can write the directory can remove that lock, but this user's next run still cannot write the directory, so
+it takes no lock there: it warns as above, and only a run by a user who can write the directory takes a new lock.
+Making the directory writable lets the next run take that lock over.
+On a read-only file system no user can write the directory, so the refusal says to make the file system writable, after
+which a run takes the lock over, or to remove the lock where that file system can be written.
 A check run predicts the same from write and search access on the lock's directory or on its nearest existing ancestor.
 The `artifacts` directory beside the inventory is written whenever it can be, so a restore and an upgrade create
 `artifacts/<host>/restore/` there, mode 0700 with a `lock.guard` that stays, even when the variables name other
 directories.
+The lock directories the take creates are mode 0700 and the lock files 0600, so they are owner-only: every restore and
+upgrade of a host must run as one user, or each user must have an inventory in a directory of their own, since a run
+also locks under `artifacts` beside its inventory, and their own `replication_pair_artifact_dir` and
+`edge_rebuild_artifact_dir` where those are set.
+Separate artifact directories alone do not help users whose inventory sources, files or directories, sit in the same
+directory, since those runs share `artifacts` there.
+A run by another user, or under sudo, leaves a directory or lock this user cannot read, and the failure to read or list
+it then ends with a sentence that says so; [Troubleshooting](troubleshooting.md#restore-locks) lists the messages.
 Before the plan, the playbook runs `replication_restore_info` once for each distinct directory of all the hosts, which
 includes the default beside the inventory even when a variable names another, and passes the records and locks it finds
 to `upgrade_plan` as `restore_files`.
@@ -499,6 +517,7 @@ The plan warns W1 for a host it moves or reboots, once for each record or lock t
 |---|---|
 | A restore record | Its edge, the `target_host` of its key, and every target of the edge's `present` replication relationships. |
 | A `live` restore lock | Its host, and every target of that host's `present` replication relationships. |
+| A `gone` or `expired` restore lock whose `artifact_dir` is not one of the directories the scan read | Its host, and every target of that host's `present` replication relationships, once for each records directory that host's stopped locks name. |
 
 A restore or an upgrade holds its lock under each of its directories, so the scan lists one run's lock once for each;
 the plan counts the run once, for W1 and for `plan.lock_elsewhere` alike.
@@ -523,8 +542,21 @@ The message says the lock is not among the locks the run takes, and lists them, 
 lease runs out, and, if that run was a restore that stopped, to resume it with `replication_pair_artifact_dir` set to the
 directory where that run keeps its records, as the message names it, from the controller that ran it.
 That is the directory of the `-e` above, not necessarily the directory the lock file is under.
-A lock that is `gone` or `expired` is neither W1 nor F22: the next restore or upgrade of the host takes a lock at its
-own path over with a warning.
+A lock that is `gone` or `expired` is not F22: the next restore or upgrade of the host takes a lock at its own path
+over with a warning.
+One that names an `artifact_dir` shows a run that stopped.
+The `replication_pair` role's restore writes it, and a playbook that takes the lock with another `holder` may too.
+It is W1 only when that directory, where the run keeps its records, is not one of the directories the scan read; a
+restore whose records are in one of those shows there as a record, with its own W1.
+Its W1 says whether the lock's run is gone or its lease ran out, names the lock's holder, and gives the restore command
+to run on the controller that ran it.
+The W1 comes once for each lock's host and records directory: one run's copies give one, and so do two runs that kept
+their records in that directory, since one resume finishes both.
+It names the first lock's run.
+It also says to remove by hand, once the restore has finished, each lock that names that records directory and is still
+there: the resumed restore releases only the locks under its own directories, so a lock under another scanned directory
+keeps the W1 coming back.
+A `gone` or `expired` lock that names no `artifact_dir`, as 0.1.0's and an upgrade's do, is not W1.
 A 0.1.0 upgrade that stopped leaves its lock under `edge_rebuild_artifact_dir`, or beside the inventory when that was
 unset, which is one of the run's directories while the variable and the inventory are as they were.
 The run refuses that lock at the take while it is live, and takes it over, with a warning, once it is gone or expired, as
@@ -554,6 +586,8 @@ The scan has these limits:
   exclude each other.
 - The scan reads only the directories the variables name now and `artifacts` beside the inventory, not one that no
   variable names any more.
+  A restore that stopped under one shows only as the W1 of a `gone` or `expired` lock it left in a directory the scan
+  reads.
 
 An open restore record is a file named by 64 hexadecimal digits and `.yml` in `<host>/restore/` under any directory the
 scan reads, `<restore-artifacts>` among them.

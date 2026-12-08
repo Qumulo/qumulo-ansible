@@ -98,7 +98,9 @@ def host_vars_duplicates(
         # them from the cluster.
         view = _cluster_view(captured_tenants, entries, lacks_tenant_1, cluster_tenants)
         first, only = view.first, view.only
-        variables, refused = _flat_as_named(variables, view, source)
+        captured_flat = variables
+        variables, notes, refused = _flat_as_named(variables, view, source)
+        left_out += notes
         refusals += refused
         removed = _removed_held(view)
         if sorted(view.present) != sorted(view.kept):
@@ -106,7 +108,7 @@ def host_vars_duplicates(
             left_out += notes
         effective.update({name: (variables[name], FILE) for name in (SMB.variable, NFS.variable) if name in variables})
         settings = _global_settings(variables, inventory, exclude, cluster_settings or {})
-        hidden, notes, refused = _hidden_claims(captured_tenants, effective, view, settings, cluster_tenants is not None)
+        hidden, notes, refused = _hidden_claims(captured_tenants, captured_flat, effective, view, settings, cluster_tenants is not None)
         left_out += notes
         refusals += refused
     else:
@@ -236,9 +238,11 @@ def _global_settings(variables, inventory, exclude, cluster_settings):
 
 def _flat_as_named(variables, view, source):
     """variables with each name in a flat entry's tenants list written as the cluster's after the inventory's renames,
-    as the nested entries are. A tenant the inventory removes stays listed, which the baseline reads as its claim of the
-    copy for removal. A name no captured tenant has is refused."""
-    out, refusals = variables, []
+    as the nested entries are, with a note on each entry left out because every tenant it names is a removed one the
+    cluster lacks. A tenant the inventory removes stays listed when the cluster holds it, as in a rewritten tenants: all,
+    and an entry whose list then names no tenant is left out. A name no captured tenant has is refused."""
+    out, notes, refusals = variables, [], []
+    unheld = {name for name in _removed(view) if view.holder[name] is None}
     for words in (SMB, NFS):
         items, written = variables.get(words.variable), []
         for index, item in enumerate(items if isinstance(items, list) else []):
@@ -253,21 +257,28 @@ def _flat_as_named(variables, view, source):
                         f"tenant {tenant}, which the {words.noun} {item.get(words.key)} names in {source}'s {words.variable}[{index}] and {source}'s "
                         "tenants do not include"
                     )
-                else:
+                elif tenant not in unheld:
                     named.append(view.names[tenant])
             if named:
                 written.append({**item, "tenants": named})
+            elif tenants and all(tenant in unheld for tenant in tenants):  # only on a clone's target
+                why = "every tenant its tenants list names is one the inventory removes, which the target does not hold"
+                notes.append({"what": f"the {words.noun} {item.get(words.key)}", "why": why})
         if isinstance(items, list) and written != items:
             out = {**out, words.variable: written}
-    return out, refusals
+    return out, notes, refusals
+
+
+def _removed(view):
+    """The captured tenants the inventory removes, by their captured names."""
+    return [name for name, found in view.entry.items() if found is not None and found.get("state", "present") == "absent"]
 
 
 def _removed_held(view):
     """The captured tenants the inventory removes that the cluster holds, by name after the renames, which a rewritten
     tenants: all keeps listed, since the baseline reads each as its claim of the copy for removal. A clone's new target
     holds no copy of a tenant it lacks, so the list leaves that one out, and the file does not need its absent entry."""
-    removed = [name for name, found in view.entry.items() if found is not None and found.get("state", "present") == "absent"]
-    return list(dict.fromkeys(view.names[name] for name in removed if view.holder[name] is not None))
+    return list(dict.fromkeys(view.names[name] for name in _removed(view) if view.holder[name] is not None))
 
 
 def _all_as_listed(variables, kept, removed):
@@ -309,14 +320,15 @@ def _all_as_listed(variables, kept, removed):
     return out, notes
 
 
-def _hidden_claims(captured_tenants, effective, view, settings, clone):
+def _hidden_claims(captured_tenants, captured_flat, effective, view, settings, clone):
     """The claims of the shares and exports under each captured tenant, which the file cannot hold under it beside the
     inventory's qumulo_tenants, with the notes on the captured tenants the inventory does not declare or removes, and the
     refusals of a tenant the cluster will not hold as captured and of a tenant network the inventory does not list as
     captured. A tenant the inventory does not declare is refused when the cluster lacks it, holds it under another name or
     with other switches or settings; one it declares, when the inventory's entry, or what the cluster holds or a create
     gives for a key the entry leaves out, has other values. On a clone, each such refusal names the target and the source,
-    and ends with the entry to declare, as the source holds the tenant."""
+    and ends with the entry to declare, as the source holds the tenant. captured_flat is the file's variables as captured,
+    whose flat entries hold the captured tenants' copies of a shared share or export."""
     claims, notes, refusals = [], [], []
     source, target = ("the source", "the target") if clone else ("the capture", "the cluster")
 
@@ -355,7 +367,12 @@ def _hidden_claims(captured_tenants, effective, view, settings, clone):
             )
             if view.holder[tenant["name"]] is None:  # only on a clone's target
                 counts = [_counted(len(tenant.get(field) or []), noun) for field, noun in (("smb_shares", "SMB share"), ("nfs_exports", "NFS export"))]
-                why = f"the inventory declares it state: absent, so the target does not get it, and its {' and '.join(counts)} are not written"
+                why = f"the inventory declares it state: absent, so the target does not get it, and its {' and '.join(counts)}"
+                copies = {words.noun: _flat_copies(captured_flat, words, tenant["name"]) for words in (SMB, NFS)}
+                if any(copies.values()):
+                    of = " and ".join(_counted(count, noun) for noun, count in copies.items() if count)
+                    why += f", and its {'copy' if sum(copies.values()) == 1 else 'copies'} of {of} in the flat lists,"
+                why += " are not written"
             notes.append({"what": f"tenant {name}", "why": why})
             continue
         held = view.holder[tenant["name"]]
@@ -411,6 +428,17 @@ def _hidden_claims(captured_tenants, effective, view, settings, clone):
                     what = f"the {words.noun} {item[words.key]} of tenant {name}"
                     claims.append(Claim((words.noun, name, key), what, FILE, place, item, False, ("hidden", words.variable, name), words))
     return claims, notes, refusals
+
+
+def _flat_copies(variables, words, name):
+    """How many of the flat entries in variables hold a copy for the captured tenant of that name: those whose tenants
+    list names it, and those for all tenants."""
+    items = variables.get(words.variable)
+    return sum(
+        1
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict) and (item.get("tenants") == "all" or (isinstance(item.get("tenants"), list) and name in item["tenants"]))
+    )
 
 
 def _merged_tenants(view):

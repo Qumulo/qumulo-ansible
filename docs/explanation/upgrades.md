@@ -413,10 +413,11 @@ and the plan refuses a live lock of the host away from all of them, such as one 
 of its directory, which the run's take does not see.
 
 The run cannot lock what it does not move. A source outside the run cannot be locked by it, and the plan warns that a
-restore of it started meanwhile is not held off (W9). The plan does warn, when either names a host the run moves or
-reboots (W1), of an open restore record, which shows a restore that has not finished, and of a live lock on a host the
-run does not lock. It warns and goes on, because the restore can finish after the upgrade, and a lock whose run is gone
-is taken over, not warned about.
+restore of it started meanwhile is not held off (W9). The plan does warn, when any of them names a host the run moves or
+reboots (W1), of an open restore record, which shows a restore that has not finished, of a live lock on a host the
+run does not lock, and of a lock whose run is gone or whose lease ran out when it names a records directory the plan
+does not scan, since that restore stopped where no record can be seen. It warns and goes on, because the restore can
+finish after the upgrade. Any other lock whose run is gone is taken over, not warned about.
 [Before you start](../how-to/upgrade.md#before-you-start) in Upgrade a fleet has the look to take before a run.
 
 A run stopped with Ctrl-C, or killed, never reaches its end and leaves its locks behind. The next run or restore on the

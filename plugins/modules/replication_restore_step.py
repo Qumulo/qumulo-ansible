@@ -109,8 +109,15 @@ options:
   report_claims:
     description:
       - The edge's rebuild report claims, C(report), the newest report's file name or V(null) when the controller holds none,
-        C(claimed), the keys it still claims, and C(stamped), the key hashes of the restore stamps that name that report,
-        as C(replication_restore_report_claims) gives them.
+        C(claimed), the keys it still claims, C(stamped), the key hashes of the restore stamps that name that report, and
+        C(searched), the edge's directories the report was looked for in, each once, with repeated slashes collapsed, in
+        the order read, as C(replication_restore_report_claims) gives them. Spellings of one directory that differ in more than
+        repeated slashes, such as a symbolic link and its target, or a path with C(.) in it, are two entries, each read
+        and named in the warning once.
+      - The step's warning that the controller holds no rebuild report names the directories in C(searched). With the key
+        empty, the warning names no directory. With the key missing, it names the text
+        C(<edge_rebuild_artifact_dir>/) followed by the edge's name, since the module does not know that variable's value,
+        and then O(artifact_dir) joined with the edge's name when O(artifact_dir) is set.
     type: dict
     default: {}
   resume_window:

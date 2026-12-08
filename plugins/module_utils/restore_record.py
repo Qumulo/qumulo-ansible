@@ -285,3 +285,26 @@ def liveness(lock, controller, now):
 def with_article(word):
     """word after its indefinite article, which its first letter decides: "a restore", "an upgrade"."""
     return f"{'an' if word[:1].lower() in 'aeiou' else 'a'} {word}"
+
+
+def another_users(path):
+    """What to do when path, or the nearest directory above it whose owner this user can read, belongs to another user:
+    the sentences to add to the failure to read or list path, empty when it belongs to this user."""
+    owned = path
+    while True:
+        try:
+            owner = os.stat(owned).st_uid
+            break
+        except OSError:
+            if os.path.dirname(owned) == owned:
+                return ""
+            owned = os.path.dirname(owned)
+    if owner == os.geteuid():
+        return ""
+    # The owner is all that is known of owned, which may be a directory no run made, such as another user's home.
+    return (
+        f". {owned} belongs to another user. The directories and locks a restore or an upgrade creates are owner-only, so another "
+        "user's run, or a run under sudo, leaves some this user cannot read. Run every restore and upgrade of a host as one user, or "
+        "give each user an inventory in a directory of their own, since a run also locks under artifacts beside its inventory, and "
+        "their own replication_pair_artifact_dir and edge_rebuild_artifact_dir where those are set."
+    )
