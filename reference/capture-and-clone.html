@@ -408,7 +408,7 @@ later”.
 Beside the captured tenants of <a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">the next section</a>, the list also names the
 tenants the inventory removes that the cluster holds.</p>
 <section id="when-the-inventory-defines-qumulo-tenants">
-<h5>When the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code><a class="headerlink" href="#when-the-inventory-defines-qumulo-tenants" title="Link to this heading"></a></h5>
+<span id="when-the-inventory-defines-qumulo_tenants"></span><h5>When the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code><a class="headerlink" href="#when-the-inventory-defines-qumulo-tenants" title="Link to this heading"></a></h5>
 <p>The file cannot hold the captured <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> then, so adoption judges what each captured tenant holds against the
 inventory’s, entry by entry, and writes what the inventory does not declare.</p>
 <p>The baseline reads the cluster’s tenants from the cluster, not from <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, so adoption reads them from the
@@ -494,13 +494,20 @@ target’s tenant that it is, under that tenant’s name after the inventory’s
 One the inventory declares the same way is left out with the usual comment.</p></li>
 <li><p>A shared entry of the flat lists names its tenants in <code class="docutils literal notranslate"><span class="pre">tenants</span></code>, and the clone writes them as the target’s tenants,
 under their names after the inventory’s renames.
-A tenant the inventory declares <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> stays in the list, which the baseline reads as its claim of the
-copy for removal.
-The list that replaces a <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code> names such a tenant only when the target holds it
-(<a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">when the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code></a>).</p></li>
+A tenant the inventory declares <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> stays in the list when the target holds it, which the baseline reads
+as its claim of the copy for removal, and is left out when the target lacks it, since a new target holds no copy of
+it.
+The rule is the same for an explicit list and for the list that replaces a <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code>
+(<a class="reference internal" href="#when-the-inventory-defines-qumulo-tenants">when the inventory defines <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code></a>).
+An entry with an explicit list that names only tenants the inventory removes and the target lacks is left out of the
+file, with the comment “every tenant its tenants list names is one the inventory removes, which the target does not
+hold”; an entry with <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code> that is left out gets the comment quoted in that section.</p></li>
 <li><p>A tenant the inventory declares <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> gets a comment, as in adoption, and nothing of it is written.
-When the target does not hold the tenant, the comment says the target does not get it, and counts the shares and
-exports that are not written.</p></li>
+When the target does not hold the tenant, the comment says the target does not get it, and counts what is not
+written: the shares and exports nested under the tenant, and its copies in the flat lists the clone copies from the
+source, which are each entry whose <code class="docutils literal notranslate"><span class="pre">tenants</span></code> list names it and each entry with <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code>.
+A flat list that the target’s inventory defines is left out of the file, so its copies are not counted.
+The comment leaves out the flat part when no flat entry holds a copy of the tenant.</p></li>
 <li><p>When the inventory’s entry names a source tenant otherwise on the target, as <code class="docutils literal notranslate"><span class="pre">{name:</span> <span class="pre">Default}</span></code> beside a source whose
 tenant 1 is <code class="docutils literal notranslate"><span class="pre">Corp</span></code>, the entry applies to the target’s tenant, the shares are written under the entry’s name, and a
 comment says that the source’s name is not kept.</p></li>
@@ -525,7 +532,7 @@ two spellings of one AD identity are a difference.
 Its documentation lists each key it compares or skips and how it compares a trustee.</p>
 </section>
 <section id="a-key-the-inventory-s-entry-leaves-out">
-<h5>A key the inventory’s entry leaves out<a class="headerlink" href="#a-key-the-inventory-s-entry-leaves-out" title="Link to this heading"></a></h5>
+<span id="a-key-the-inventorys-entry-leaves-out"></span><h5>A key the inventory’s entry leaves out<a class="headerlink" href="#a-key-the-inventory-s-entry-leaves-out" title="Link to this heading"></a></h5>
 <p>The file’s entry can give a key the inventory’s entry omits.
 What happens depends on who creates the share or export:</p>
 <ul class="simple">
@@ -1549,7 +1556,7 @@ to Terraform left out.</p>
 </table>
 <p>Each dropped or filtered item is listed in the file under what was left out, with its reason.</p>
 <section id="rules-for-variables-capture-info-never-returns">
-<h4>Rules for variables <code class="docutils literal notranslate"><span class="pre">capture_info</span></code> never returns<a class="headerlink" href="#rules-for-variables-capture-info-never-returns" title="Link to this heading"></a></h4>
+<span id="rules-for-variables-capture_info-never-returns"></span><h4>Rules for variables <code class="docutils literal notranslate"><span class="pre">capture_info</span></code> never returns<a class="headerlink" href="#rules-for-variables-capture-info-never-returns" title="Link to this heading"></a></h4>
 <p>These rules apply when <code class="docutils literal notranslate"><span class="pre">clone_host_vars</span></code> is given a capture built some other way, such as a capture file with peer
 values or an adopted file.
 <code class="docutils literal notranslate"><span class="pre">clone_edge.yml</span></code> passes <code class="docutils literal notranslate"><span class="pre">capture_info</span></code>’s own capture, which holds none of these variables, so these rules never produce
@@ -1620,7 +1627,7 @@ It replaces the lines whose reason was the source’s own, and removes those for
 </table>
 </section>
 <section id="variables-the-target-s-inventory-defines">
-<h3>Variables the target’s inventory defines<a class="headerlink" href="#variables-the-target-s-inventory-defines" title="Link to this heading"></a></h3>
+<span id="variables-the-targets-inventory-defines"></span><h3>Variables the target’s inventory defines<a class="headerlink" href="#variables-the-target-s-inventory-defines" title="Link to this heading"></a></h3>
 <p>A <code class="docutils literal notranslate"><span class="pre">host_vars</span></code> file outranks the inventory’s other variables, so the clone leaves out each variable the target’s
 inventory already defines, with a note, and removes its supply lines.</p>
 <p>The exception is a mapping that holds only the variable’s secrets.

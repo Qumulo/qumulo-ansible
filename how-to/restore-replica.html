@@ -214,7 +214,7 @@ Copyright (c) 2026 Qumulo, Inc.
 SPDX-License-Identifier: MIT
 -->
 <section id="restore-a-rebuilt-edge-s-data-from-its-replica">
-<h1>Restore a rebuilt edge’s data from its replica<a class="headerlink" href="#restore-a-rebuilt-edge-s-data-from-its-replica" title="Link to this heading"></a></h1>
+<span id="restore-a-rebuilt-edges-data-from-its-replica"></span><h1>Restore a rebuilt edge’s data from its replica<a class="headerlink" href="#restore-a-rebuilt-edge-s-data-from-its-replica" title="Link to this heading"></a></h1>
 <p>This page brings an edge’s data back after the edge was formed again, from the replica that its old UUID left on a
 target cluster.
 When you finish, the edge’s source directory holds the replica’s content, the relationship runs from the edge’s new UUID
@@ -444,8 +444,9 @@ renamed.</p>
 </section>
 <section id="find-and-clear-restore-records-and-locks">
 <h2>Find and clear restore records and locks<a class="headerlink" href="#find-and-clear-restore-records-and-locks" title="Link to this heading"></a></h2>
-<p>An upgrade warns of a restore record, or of a live lock of a host it does not lock, when either names a host it moves
-(W1); it fails a host it locks that has a live lock (F22); and a restore stops on a file it cannot read.
+<p>An upgrade warns of a restore record, of a live lock of a host it does not lock, or of a <code class="docutils literal notranslate"><span class="pre">gone</span></code> or <code class="docutils literal notranslate"><span class="pre">expired</span></code> lock that
+names a records directory it did not scan, when any of them names a host it moves (W1); it fails a host it locks that
+has a live lock (F22); and a restore stops on a file it cannot read.
 To see every restore record, lock and unreadable file on the controller before any of these, list them with
 <a class="reference internal" href="../collections/qumulo/cluster/replication_restore_info_module.html"><span class="std std-doc">replication_restore_info</span></a>.
 It reads the files and nothing else: it sends no request to a cluster and changes nothing.</p>
@@ -496,6 +497,16 @@ Check that the run on that controller has ended before you remove the file by ha
 <p>A lock outside the host’s own directory, as under a directory a variable named earlier, is never taken over by a run
 under the present settings.
 Remove it by hand once it is <code class="docutils literal notranslate"><span class="pre">gone</span></code>, or <code class="docutils literal notranslate"><span class="pre">expired</span></code> and its run has ended.</p>
+<p>A <code class="docutils literal notranslate"><span class="pre">gone</span></code> or <code class="docutils literal notranslate"><span class="pre">expired</span></code> lock whose <code class="docutils literal notranslate"><span class="pre">artifact_dir</span></code> the upgrade does not scan, such as a directory a variable named
+earlier, belongs to a run that stopped with its records there, and an upgrade that moves or reboots its host or
+one of the host’s targets warns of it (W1) when a copy of the lock lies under a directory the upgrade scans: the
+directories set now, or <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> beside the inventory.
+It never warns of a copy found only under an old directory you listed in step 1, which it never reads
+(<a class="reference internal" href="../reference/upgrade.html#restore-locks"><span class="std std-ref">Restore locks</span></a> gives the scan’s limits).
+Finish that restore before you remove the lock, from the controller in <code class="docutils literal notranslate"><span class="pre">controller</span></code>:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible-playbook<span class="w"> </span>qumulo.cluster.replication_restore<span class="w"> </span>-i<span class="w"> </span>inventory<span class="w"> </span>-l<span class="w"> </span>edge01<span class="w"> </span>-e<span class="w"> </span><span class="nv">replication_pair_artifact_dir</span><span class="o">=</span>&lt;artifact_dir&gt;
+</pre></div>
+</div>
 </li>
 <li><p>Read each unreadable file.
 <code class="docutils literal notranslate"><span class="pre">unreadable</span></code> lists a file named like a record that is not a restore record this collection reads, and a <code class="docutils literal notranslate"><span class="pre">lock</span></code> that
@@ -637,7 +648,7 @@ ESTABLISHED, which removes it.
 The third, when the old record was deleted by hand before step 7, is to delete R on both clusters.</p>
 </section>
 <section id="step-3-s-authorize-fails-on-an-edge-without-a-license">
-<h3>Step 3’s authorize fails on an edge without a license<a class="headerlink" href="#step-3-s-authorize-fails-on-an-edge-without-a-license" title="Link to this heading"></a></h3>
+<span id="step-3s-authorize-fails-on-an-edge-without-a-license"></span><h3>Step 3’s authorize fails on an edge without a license<a class="headerlink" href="#step-3-s-authorize-fails-on-an-edge-without-a-license" title="Link to this heading"></a></h3>
 <p>On an edge that declares <code class="docutils literal notranslate"><span class="pre">qumulo_capacity.license:</span> <span class="pre">none</span></code>, a restore is not yet verified on a real cluster.
 If the edge refuses the full sync, step 3’s authorize fails and the relationship’s outcome is failed, with the
 authorize’s error.

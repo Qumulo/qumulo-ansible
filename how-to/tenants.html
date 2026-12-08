@@ -301,7 +301,8 @@ accepts, validates the document with the cluster, and reports the network step a
 <p>Four rules shape the document. Each refusal names the entry to change.</p>
 <ul class="simple">
 <li><p><strong>One tenant per VLAN.</strong> The IPv4 and IPv6 networks of one VLAN belong to one tenant, and two networks of one address
-family, or two <code class="docutils literal notranslate"><span class="pre">mtu</span></code> values, on one VLAN are refused. Two tenants on the untagged bond are refused too.</p></li>
+family, more than two networks, or two <code class="docutils literal notranslate"><span class="pre">mtu</span></code> values, on one VLAN are refused. Two tenants on the untagged bond are
+refused too.</p></li>
 <li><p><strong>STATIC on the VLAN.</strong> A managed document that holds a DHCP network holds no other network (G-NET-DHCP). On a
 cluster whose untagged network is DHCP, move that network to STATIC first, in a run of its own, while the cluster has
 one tenant. The move drops the address the play connects to, so that run takes <code class="docutils literal notranslate"><span class="pre">-e</span> <span class="pre">qumulo_allow_management_disruption=true</span> <span class="pre">-e</span> <span class="pre">qumulo_api_host_after=&lt;the</span> <span class="pre">new</span> <span class="pre">address&gt;</span></code>, as <a class="reference internal" href="inventory-recipes.html#change-the-network-without-cutting-the-play-off"><span class="std std-ref">Change the network without
@@ -316,6 +317,16 @@ subnet. A tenant whose clients are on other subnets needs routes out of the VLAN
 static routes. Creating a tenant, and binding a network to a tenant, removes the static routes of every node
 (G-TENANT-ROUTES), so apply them again after every run that does either.</p></li>
 </ul>
+<p>Step 2 also refuses, before any write, what the cluster would refuse at the network write after it created the tenants.
+It does so only where step 3 changes the network document, since only then does step 3 write it. It refuses a STATIC
+network with no <code class="docutils literal notranslate"><span class="pre">ip_ranges</span></code>, a HOST network with a <code class="docutils literal notranslate"><span class="pre">netmask</span></code> and no <code class="docutils literal notranslate"><span class="pre">floating_ip_ranges</span></code>, and, once the run has two
+tenants and step 3’s document has managed interfaces, a network bound to a tenant that the document puts on no frontend
+bond, frontend VLAN or HOST network. A listing that leaves a field unset keeps the cluster’s value for that network, so a
+HOST network keeps the cluster’s <code class="docutils literal notranslate"><span class="pre">netmask</span></code> where the cluster’s network has one: leaving <code class="docutils literal notranslate"><span class="pre">netmask</span></code> out of the listing
+clears the refusal only where the cluster’s network has none, and the message offers that remedy only then. For the last refusal, list the
+network under its tenant with the <code class="docutils literal notranslate"><span class="pre">vlan_id</span></code> of the VLAN that is to carry it, or declare that VLAN carrying it, or, where
+the frontend bond carries no other tenant’s network, list it with no <code class="docutils literal notranslate"><span class="pre">vlan_id</span></code>, which puts it on the frontend bond.
+<a class="reference internal" href="../reference/troubleshooting.html#the-inventory-s-tenants"><span class="std std-ref">The inventory’s tenants</span></a> has the messages.</p>
 <p>A network that stays in <code class="docutils literal notranslate"><span class="pre">qumulo_network.frontend_networks</span></code> and names no tenant keeps the tenant the cluster reports. Name
 its tenant there with <code class="docutils literal notranslate"><span class="pre">tenant:</span> <span class="pre">&lt;name&gt;</span></code>. The tenant need not be declared in <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> when the cluster has it.</p>
 </section>
@@ -514,7 +525,7 @@ single-tenant cluster binds the backend network again.</p></li>
 without a <code class="docutils literal notranslate"><span class="pre">tenant</span></code>.</p>
 </section>
 <section id="update-an-inventory-that-names-tenant-id">
-<h2>Update an inventory that names <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code><a class="headerlink" href="#update-an-inventory-that-names-tenant-id" title="Link to this heading"></a></h2>
+<span id="update-an-inventory-that-names-tenant_id"></span><h2>Update an inventory that names <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code><a class="headerlink" href="#update-an-inventory-that-names-tenant-id" title="Link to this heading"></a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> on a network, share or export is deprecated, and release 0.3.0 removes it. Until then the baseline accepts it,
 translates the id to the tenant’s name, and warns once for each entry. Write <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">[&lt;name&gt;]</span></code> or <code class="docutils literal notranslate"><span class="pre">tenant:</span> <span class="pre">&lt;name&gt;</span></code>
 instead.</p>

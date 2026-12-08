@@ -218,7 +218,7 @@ so.</p></li>
 <a class="reference internal" href="state-management.html#maybe-applied"><span class="std std-ref">State management</span></a> explains how the collection handles it.</p>
 </section>
 <section id="refuse-don-t-guess">
-<h2>Refuse, don’t guess<a class="headerlink" href="#refuse-don-t-guess" title="Link to this heading"></a></h2>
+<span id="refuse-dont-guess"></span><h2>Refuse, don’t guess<a class="headerlink" href="#refuse-don-t-guess" title="Link to this heading"></a></h2>
 <p>When the collection cannot be sure a change does what the inventory means, it fails instead of choosing. The
 alternatives are worse. A module that guessed would report success for a change that did something else, and the next
 run would report no change, so nothing would show it.</p>
@@ -331,7 +331,8 @@ baseline, accepts a tenant or network write that the continuity rule would refus
 run. It does not lift the refusals that the cluster itself would make, the cloud refusal, the second tenant while a
 tenant holds a backend network, the delete of a tenant that holds a network, share or export, or a write that would
 leave no tenant. A rebuild’s preflight does not let a cut through on an edge that forms host-managed again (<a class="reference internal" href="rebuilds.html#step-2-on-the-edge-the-pass-leaves"><span class="std std-ref">Step 2 on
-the edge the pass leaves</span></a>).</p></li>
+the edge the pass leaves</span></a>), or, on managed networking where the edge’s network document has managed interfaces, one on a write
+that leaves one tenant (<a class="reference internal" href="rebuilds.html#step-2-on-managed-networking"><span class="std std-ref">Step 2 on managed networking</span></a>).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">allow_admin_password_change</span></code> accepts a change to the password of <code class="docutils literal notranslate"><span class="pre">admin</span></code>. The server also applies it to the operating
 system’s console and SSH password of every node (G-ADMIN-OS), which is a larger change than one cluster user’s
 password. <a class="reference external" href="https://github.com/Qumulo/qumulo-ansible/blob/main/playbooks/admin_password_rotate.yml"><code class="docutils literal notranslate"><span class="pre">playbooks/admin_password_rotate.yml</span></code></a> sets it for the run that
@@ -344,15 +345,13 @@ therefore fail before any request that changes the cluster until the operator ac
 DISCONNECTED status and reads a spoke it cannot reach DEGRADED, as it reads a reachable spoke in trouble, so there
 whether the spoke is lost is not known. A Qumulo Core 7.10.0.3 hub also reads a record DEGRADED for a few seconds
 after a forced delete of a reachable spoke’s portal, so below 7.10.3 <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code>, without <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> and with
-<code class="docutils literal notranslate"><span class="pre">wait</span></code>, first waits while the record reads DEGRADED: 60 seconds at most (<code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> if that is shorter) for a
-record that is not DELETING, and <code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> for a DELETING one, counting only polls that read the record. If
-it still reads DEGRADED, the module refuses it the same way and says that whether the spoke is lost is not known.
+<code class="docutils literal notranslate"><span class="pre">wait</span></code>, first waits while the record reads DEGRADED, as the <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> option of <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> describes. If it
+still reads DEGRADED, the module refuses it the same way and says that whether the spoke is lost is not known.
 Without <code class="docutils literal notranslate"><span class="pre">wait</span></code>, or in check mode, it refuses at once.
 A paused or suspended portal loses nothing to the forced delete, since the pause or the suspension drained the spoke
 into the hub. Each side reads such a portal DISCONNECTED for a few seconds as the pause starts and as it settles, so
 both modules, without <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> and with <code class="docutils literal notranslate"><span class="pre">wait</span></code>, first wait for a portal that reads paused or suspended to
-stop reading DISCONNECTED, up to 60 seconds of polls that read the record (<code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> if that is shorter), and up to
-<code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> for a record that is DELETING, as the hub’s record reads after the spoke’s delete. If it still reads
+stop reading DISCONNECTED, for the wait that the <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> option of each module describes. If it still reads
 DISCONNECTED, they refuse it, saying that the other side may be lost and that a forced delete loses no spoke writes.
 Without <code class="docutils literal notranslate"><span class="pre">wait</span></code>, or in check mode, they refuse at once. The wait keys on the type the portal reads: a portal still
 PAUSING or SUSPENDING from read-write reads <code class="docutils literal notranslate"><span class="pre">read_only</span></code> within seconds of the change while the link is up, and

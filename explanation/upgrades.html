@@ -530,7 +530,7 @@ the status, and nothing is sent again, except a commit found still PREPARED whil
 which is sent once more. A cluster that already runs the target release, and the declared build, is left alone. And once
 the cluster runs a new build of the version, a different build fails at once.</p>
 <section id="why-the-cluster-s-own-status-is-not-enough">
-<h3>Why the cluster’s own status is not enough<a class="headerlink" href="#why-the-cluster-s-own-status-is-not-enough" title="Link to this heading"></a></h3>
+<span id="why-the-clusters-own-status-is-not-enough"></span><h3>Why the cluster’s own status is not enough<a class="headerlink" href="#why-the-cluster-s-own-status-is-not-enough" title="Link to this heading"></a></h3>
 <p>The commit restarts every node of the cluster at once, and a quorum change in the middle of it can leave the cluster on
 its old build with some nodes armed to start the new build at their next restart. Nothing on the cluster records that
 (G-UPGRADE-RECORD). After a quorum change the upgrade status reads IDLE, as it does after a commit that finished.</p>
@@ -593,10 +593,11 @@ the run does lock is refused in any directory the scan reads: the take refuses a
 and the plan refuses a live lock of the host away from all of them, such as one a restore took under an earlier setting
 of its directory, which the run’s take does not see.</p>
 <p>The run cannot lock what it does not move. A source outside the run cannot be locked by it, and the plan warns that a
-restore of it started meanwhile is not held off (W9). The plan does warn, when either names a host the run moves or
-reboots (W1), of an open restore record, which shows a restore that has not finished, and of a live lock on a host the
-run does not lock. It warns and goes on, because the restore can finish after the upgrade, and a lock whose run is gone
-is taken over, not warned about.
+restore of it started meanwhile is not held off (W9). The plan does warn, when any of them names a host the run moves or
+reboots (W1), of an open restore record, which shows a restore that has not finished, of a live lock on a host the
+run does not lock, and of a lock whose run is gone or whose lease ran out when it names a records directory the plan
+does not scan, since that restore stopped where no record can be seen. It warns and goes on, because the restore can
+finish after the upgrade. Any other lock whose run is gone is taken over, not warned about.
 <a class="reference internal" href="../how-to/upgrade.html#before-you-start"><span class="std std-ref">Before you start</span></a> in Upgrade a fleet has the look to take before a run.</p>
 <p>A run stopped with Ctrl-C, or killed, never reaches its end and leaves its locks behind. The next run or restore on the
 same controller takes such a lock over, with a warning, once the <code class="docutils literal notranslate"><span class="pre">ansible-playbook</span></code> process that took it is gone, and

@@ -279,36 +279,33 @@ That is the reason a captured paused portal replays, and a rebuilt edge comes ba
 waits through PAUSING and SUSPENDING to the settled state: ACCEPTED and ACTIVE for <code class="docutils literal notranslate"><span class="pre">paused</span></code>, which includes the few
 seconds above, and ACCEPTED and INACTIVE for <code class="docutils literal notranslate"><span class="pre">suspended</span></code>. A PENDING portal with either type is accepted and then set in
 the same run, because a spoke cannot propose either.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> refuses to pause or suspend an accepted portal that it reads DISCONNECTED. It first waits up to 60
-seconds under <code class="docutils literal notranslate"><span class="pre">wait</span></code>, because each side reads a portal DISCONNECTED for a few seconds after a change of type settles,
-and with <code class="docutils literal notranslate"><span class="pre">wait:</span> <span class="pre">false</span></code> or in check mode it refuses at once. Without the refusal the portal would stay PAUSING or
+<li><p><code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> refuses to pause or suspend an accepted portal that it reads DISCONNECTED. Under <code class="docutils literal notranslate"><span class="pre">wait</span></code> it first gives the
+grace that its <code class="docutils literal notranslate"><span class="pre">type</span></code> option describes, because each side reads a portal DISCONNECTED for a few seconds after a
+change of type settles, and with <code class="docutils literal notranslate"><span class="pre">wait:</span> <span class="pre">false</span></code> or in check mode it refuses at once. Without the refusal the portal would stay PAUSING or
 SUSPENDING, draining nothing, until the spoke is back, and a later decommission could not finish its wait on it (the
 next item). A change back to <code class="docutils literal notranslate"><span class="pre">read_write</span></code> or <code class="docutils literal notranslate"><span class="pre">read_only</span></code> on a settled portal is not refused, since that is how a pause
 ends.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> also refuses a portal that reads PAUSING or SUSPENDING and DISCONNECTED, as an earlier PATCH or another
 tool leaves it with the link down, instead of waiting <code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code>, an hour by default in a rebuild, for a change
-that ends only once the link is back. A spoke that is back within 60 seconds is waited for. The <code class="docutils literal notranslate"><span class="pre">type</span></code> option of
-<a class="reference internal" href="../collections/qumulo/cluster/portal_hub_module.html"><span class="std std-doc">portal_hub</span></a> holds the rule: when the grace starts and ends, which waits apply it,
-when the refusal has <code class="docutils literal notranslate"><span class="pre">changed</span></code> true, and what happens when the deadline comes first. The same grace applies to a pause
-that finished during the task and whose spoke was lost afterwards, which reads ACCEPTED, paused and DISCONNECTED, in
-the wait for it to read ACTIVE, with a refusal of its own.</p>
+that ends only once the link is back. The <code class="docutils literal notranslate"><span class="pre">type</span></code> option of <a class="reference internal" href="../collections/qumulo/cluster/portal_hub_module.html"><span class="std std-doc">portal_hub</span></a> holds the
+rule: the grace, when it starts and ends, which waits apply it, when the refusal has <code class="docutils literal notranslate"><span class="pre">changed</span></code> true, and what happens
+when the deadline comes first. It applies the same grace to a pause that finished during the task and whose spoke was
+lost afterwards, which reads ACCEPTED, paused and DISCONNECTED, with a refusal of its own.</p>
 <ul>
 <li><p>A read of INACTIVE, or of any status but ACTIVE, does not end the grace, since a portal with its link down was seen
 to read INACTIVE once among DISCONNECTED reads.</p></li>
 <li><p>After the task’s own accept or change of <code class="docutils literal notranslate"><span class="pre">spoke_hosts</span></code>, the grace starts only once the portal has read ACTIVE. A
 pause or a suspension sent just after the accept read DISCONNECTED or INACTIVE, with no ACTIVE read, for 14 to 20
-seconds on a 7.11.0 pair while the new link came up, a third of the 60 seconds, so that a slower link would be
-refused for a change that is not stuck.</p></li>
+seconds on a 7.11.0 pair while the new link came up, a third of the grace, so that a slower link would be refused
+for a change that is not stuck.</p></li>
 <li><p>The decommission of <code class="docutils literal notranslate"><span class="pre">portal_pair</span></code> and the drain of <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> wait for a pause or a suspension under way to
-settle, through <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> with no type. A portal that has read DISCONNECTED, and not ACTIVE since, for 60 seconds
-is refused there whether it read so when the wait started or the link dropped during it, so that it does not wait
-<code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> for a change that ends only once the link is back. One whose pause finished during the wait and whose
-spoke was lost afterwards also ends the wait after 60 seconds, and the decommission and the drain take that failure
-as a settled pause, as the paragraph on paused and suspended portals below says. A pause that finishes before the
-module’s first read gets no grace, and the wait runs to <code class="docutils literal notranslate"><span class="pre">portal_pair_wait_timeout</span></code>, then ends the same way.</p></li>
-<li><p>Outside check mode a decommission of such a portal fails with this refusal after 60 seconds, or with a timeout in
-its place if <code class="docutils literal notranslate"><span class="pre">portal_pair_wait_timeout</span></code> runs out first, unless the run gives <code class="docutils literal notranslate"><span class="pre">portal_pair_allow_data_loss</span></code>, which skips
-the wait and deletes the portal without a drain, losing the spoke writes the hub has not received.</p></li>
+settle, through <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> with no type, so the grace ends their wait with the refusal rather than at
+<code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code>, whether the portal read so when the wait started or the link dropped during it. They take the
+failure of a pause that finished during the wait and whose spoke was lost afterwards as a settled pause, as the
+paragraph on paused and suspended portals below says.</p></li>
+<li><p>Outside check mode a decommission of such a portal fails with this refusal, or with a timeout in its place if
+<code class="docutils literal notranslate"><span class="pre">portal_pair_wait_timeout</span></code> runs out first, unless the run gives <code class="docutils literal notranslate"><span class="pre">portal_pair_allow_data_loss</span></code>, which skips the wait
+and deletes the portal without a drain, losing the spoke writes the hub has not received.</p></li>
 </ul>
 </li>
 <li><p>A portal that is QUIESCING, PAUSING or SUSPENDING is a change under way. The hub reads it <code class="docutils literal notranslate"><span class="pre">read_only</span></code> within seconds
@@ -337,7 +334,7 @@ the same run.</p></li>
 </ul>
 </section>
 <section id="spoke-roots-hold-the-hub-s-data">
-<h2>Spoke roots hold the hub’s data<a class="headerlink" href="#spoke-roots-hold-the-hub-s-data" title="Link to this heading"></a></h2>
+<span id="spoke-roots-hold-the-hubs-data"></span><h2>Spoke roots hold the hub’s data<a class="headerlink" href="#spoke-roots-hold-the-hub-s-data" title="Link to this heading"></a></h2>
 <p>A path inside a spoke root looks like a path on the edge, but the data in it belongs to the hub. The spoke serves it
 from its cache and passes writes to the hub.</p>
 <table class="docutils align-default">
@@ -452,7 +449,7 @@ to keep such writes. Removing a moved root this way and proposing its old path a
 </section>
 </section>
 <section id="the-edge-s-cache-and-its-size">
-<h2>The edge’s cache and its size<a class="headerlink" href="#the-edge-s-cache-and-its-size" title="Link to this heading"></a></h2>
+<span id="the-edges-cache-and-its-size"></span><h2>The edge’s cache and its size<a class="headerlink" href="#the-edge-s-cache-and-its-size" title="Link to this heading"></a></h2>
 <p>On a spoke the file system is the cache for the hub’s data. Three things set how much of the hub’s data an edge holds: the
 capacity clamp, the eviction threshold and the disk the edge was formed on. The clamp and the disk are capacity
 questions, and <a class="reference internal" href="licensing-and-capacity.html#the-clamp"><span class="std std-ref">Licensing and capacity</span></a> explains them: writing the clamp re-forms
@@ -589,8 +586,8 @@ spoke accepted that the hub did not receive.</p></li>
 <li><p><strong>Paused or suspended.</strong> The change to either type drains the spoke first, as the drain here does, so a settled paused
 or suspended portal has no spoke write left to lose, and the role deletes it without a drain of its own. A portal that
 is still PAUSING or SUSPENDING has not finished its drain, so the role first waits for it, through <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> with
-no type, and then acts on what it settled as, unless the hub reads it DISCONNECTED, and not ACTIVE since, for 60
-seconds, which refuses the decommission as below. Settled paused or suspended, it is deleted without a drain. Settled
+no type, and then acts on what it settled as, unless the hub refuses it after the grace, which refuses the
+decommission as below. Settled paused or suspended, it is deleted without a drain. Settled
 as anything else, as when someone changes the type back, the spoke writes again, so the role drains it as any
 read-write portal first; deciding from the first read would delete it with no drain and no consent. A wait that fails
 without <code class="docutils literal notranslate"><span class="pre">drained:</span> <span class="pre">true</span></code> fails before any delete. A delete without force removes both records of such a portal. This
@@ -600,8 +597,9 @@ either way.</p>
 <p>Each side reads a pause or a suspension DISCONNECTED for a few seconds as it starts and again as it settles, and a
 delete during the transition is refused by the server. The role does not refuse the portal for that status: it waits
 for one under way to settle, which for a paused portal ends once it reads ACTIVE, after that window. <code class="docutils literal notranslate"><span class="pre">portal_spoke</span></code>
-and <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> then wait while a portal that reads paused or suspended also reads DISCONNECTED, for 60 seconds at
-most before the delete, the grace <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> already gives a DEGRADED hub portal below 7.10.3, and up to
+and <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> then wait while a portal that reads paused or suspended also reads DISCONNECTED, for the grace that
+the <code class="docutils literal notranslate"><span class="pre">allow_data_loss</span></code> option of <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> describes before the delete, which it already gives a DEGRADED hub portal
+below 7.10.3, and up to
 <code class="docutils literal notranslate"><span class="pre">wait_timeout</span></code> for the hub’s record after the spoke’s delete, which reads DELETING. They refuse it only if it still
 does, saying that the other side may be lost. The wait keys on the type the portal reads. A portal still PAUSING or
 SUSPENDING from read-write reads <code class="docutils literal notranslate"><span class="pre">read_only</span></code> within seconds of the change while the link is up, and <code class="docutils literal notranslate"><span class="pre">read_write</span></code> with
@@ -613,12 +611,12 @@ deletes without waiting for the pause to settle and without a drain, losing the 
 No pair tried a forced delete of a hub record still PAUSING or SUSPENDING, so the hub’s delete may fail; the role’s
 task for it then fails with the module’s message, after the spoke portal is already deleted. Without it, outside check
 mode, the decommission of a portal that is PAUSING or SUSPENDING and DISCONNECTED waits through <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> and is
-refused with the refusal above after 60 seconds, or with a timeout in its place if <code class="docutils literal notranslate"><span class="pre">portal_pair_wait_timeout</span></code> runs out
+refused with the refusal above after the grace, or with a timeout in its place if <code class="docutils literal notranslate"><span class="pre">portal_pair_wait_timeout</span></code> runs out
 first. A portal that was PAUSING, settles as paused and then reads DISCONNECTED because the spoke was lost, ends the
-wait after 60 seconds too, unless <code class="docutils literal notranslate"><span class="pre">portal_pair_wait_timeout</span></code> runs out first, and <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> returns <code class="docutils literal notranslate"><span class="pre">drained:</span> <span class="pre">true</span></code>
+wait the same way, and <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> returns <code class="docutils literal notranslate"><span class="pre">drained:</span> <span class="pre">true</span></code>
 with its refusal, as its <code class="docutils literal notranslate"><span class="pre">RETURN</span></code> says. The role does not fail on that. It takes the portal as settled paused, or
 suspended for a suspension, as it takes one it found paused, and goes on to the deletes without a drain. Without
-<code class="docutils literal notranslate"><span class="pre">portal_pair_allow_data_loss</span></code>, the spoke portal’s delete comes first and refuses after its 60 seconds while the spoke
+<code class="docutils literal notranslate"><span class="pre">portal_pair_allow_data_loss</span></code>, the spoke portal’s delete comes first and refuses after its grace while the spoke
 reads its record DISCONNECTED, saying that the pause drained the spoke, or fails to connect when the spoke does not
 answer; either way nothing is deleted on either side. When the spoke reads itself ACTIVE, its delete goes through, and
 if the hub’s record is left, the hub’s delete refuses it after its own wait, as for a portal found paused at the

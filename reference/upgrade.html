@@ -471,9 +471,14 @@ An extra variable outranks the playbook’s own value, so <code class="docutils 
 </tbody>
 </table>
 <p>The plan sizes each hop’s lease from the four timeouts, <code class="docutils literal notranslate"><span class="pre">cluster_upgrade_poll_delay</span></code> and the prepare’s request timeout
-(<a class="reference internal" href="#connections">Connections</a>), counting step 1’s two waits at their clock
+(<a class="reference internal" href="#connections">Connections</a>), counting step 1’s two waits at their clock and each of the two peer steps at one
+<code class="docutils literal notranslate"><span class="pre">cluster_upgrade_peer_timeout</span></code> for each batch of <code class="docutils literal notranslate"><span class="pre">forks</span></code> of the hosts that may read portals
 (<a class="reference internal" href="../explanation/authentication.html#how-long-a-role-s-wait-takes"><span class="std std-ref">How long a role’s wait takes</span></a>), and counts batches from
-<code class="docutils literal notranslate"><span class="pre">forks</span></code> and the throttle.</p>
+<code class="docutils literal notranslate"><span class="pre">forks</span></code> and the throttle.
+For each moved component the lease counts its spokes in the play, or its hub when it has none, as the most hosts that
+can read its portals in a peer step: the hub reads while it is in the play, and its spokes read once it has left it, for
+example after it fails during the hop.
+At <code class="docutils literal notranslate"><span class="pre">forks</span></code> of at least their number, a peer step counts one timeout.</p>
 </section>
 <section id="the-images-list">
 <h2>The images list<a class="headerlink" href="#the-images-list" title="Link to this heading"></a></h2>
@@ -664,7 +669,7 @@ the hop and the reason, and exits non-zero.</p></li>
 </tr>
 <tr class="row-odd"><td><p>6</p></td>
 <td><p>Each moved component’s hub, or its spokes when the hub is outside the play; the sources of the replication relationships that touch a moved host</p></td>
-<td><p>Each moved portal component’s portals are read until <code class="docutils literal notranslate"><span class="pre">ACTIVE</span></code>, up to <code class="docutils literal notranslate"><span class="pre">cluster_upgrade_peer_timeout</span></code>; the wait polls past and ends on failed reads by the same rule as step 1’s. Each replication relationship that touches a moved host is read once, with no wait.</p></td>
+<td><p>Each moved portal component’s portals are read until <code class="docutils literal notranslate"><span class="pre">ACTIVE</span></code>, up to <code class="docutils literal notranslate"><span class="pre">cluster_upgrade_peer_timeout</span></code> for each batch of <code class="docutils literal notranslate"><span class="pre">forks</span></code> up to the host’s own among the hosts that read, so a host that waits for a fork keeps the whole timeout; the wait polls past and ends on failed reads by the same rule as step 1’s. Each replication relationship that touches a moved host is read once, with no wait.</p></td>
 <td><p>Never fails. A portal timeout, a read that fails, a relationship the source does not list, and a last job’s error are each a report line.</p></td>
 </tr>
 <tr class="row-even"><td><p>7</p></td>
@@ -1292,11 +1297,24 @@ Any other directory the run cannot write, because the controller’s user lacks 
 read-only, is read instead.
 With no lock there, the take skips it with a warning, and the two runs meet only in directories both can write.
 A live lock there is refused as usual (F22), and a lock whose run is gone or whose lease has run out fails the take,
-since taking it over needs the write.
+since this run cannot remove it without the write.
+A user who can write the directory can remove that lock, but this user’s next run still cannot write the directory, so
+it takes no lock there: it warns as above, and only a run by a user who can write the directory takes a new lock.
+Making the directory writable lets the next run take that lock over.
+On a read-only file system no user can write the directory, so the refusal says to make the file system writable, after
+which a run takes the lock over, or to remove the lock where that file system can be written.
 A check run predicts the same from write and search access on the lock’s directory or on its nearest existing ancestor.
 The <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> directory beside the inventory is written whenever it can be, so a restore and an upgrade create
 <code class="docutils literal notranslate"><span class="pre">artifacts/&lt;host&gt;/restore/</span></code> there, mode 0700 with a <code class="docutils literal notranslate"><span class="pre">lock.guard</span></code> that stays, even when the variables name other
 directories.
+The lock directories the take creates are mode 0700 and the lock files 0600, so they are owner-only: every restore and
+upgrade of a host must run as one user, or each user must have an inventory in a directory of their own, since a run
+also locks under <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> beside its inventory, and their own <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> and
+<code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code> where those are set.
+Separate artifact directories alone do not help users whose inventory sources, files or directories, sit in the same
+directory, since those runs share <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> there.
+A run by another user, or under sudo, leaves a directory or lock this user cannot read, and the failure to read or list
+it then ends with a sentence that says so; <a class="reference internal" href="troubleshooting.html#restore-locks"><span class="std std-ref">Troubleshooting</span></a> lists the messages.
 Before the plan, the playbook runs <code class="docutils literal notranslate"><span class="pre">replication_restore_info</span></code> once for each distinct directory of all the hosts, which
 includes the default beside the inventory even when a variable names another, and passes the records and locks it finds
 to <code class="docutils literal notranslate"><span class="pre">upgrade_plan</span></code> as <code class="docutils literal notranslate"><span class="pre">restore_files</span></code>.
@@ -1315,6 +1333,9 @@ The plan warns W1 for a host it moves or reboots, once for each record or lock t
 </tr>
 <tr class="row-odd"><td><p>A <code class="docutils literal notranslate"><span class="pre">live</span></code> restore lock</p></td>
 <td><p>Its host, and every target of that host’s <code class="docutils literal notranslate"><span class="pre">present</span></code> replication relationships.</p></td>
+</tr>
+<tr class="row-even"><td><p>A <code class="docutils literal notranslate"><span class="pre">gone</span></code> or <code class="docutils literal notranslate"><span class="pre">expired</span></code> restore lock whose <code class="docutils literal notranslate"><span class="pre">artifact_dir</span></code> is not one of the directories the scan read</p></td>
+<td><p>Its host, and every target of that host’s <code class="docutils literal notranslate"><span class="pre">present</span></code> replication relationships, once for each records directory that host’s stopped locks name.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1340,8 +1361,21 @@ The message says the lock is not among the locks the run takes, and lists them, 
 lease runs out, and, if that run was a restore that stopped, to resume it with <code class="docutils literal notranslate"><span class="pre">replication_pair_artifact_dir</span></code> set to the
 directory where that run keeps its records, as the message names it, from the controller that ran it.
 That is the directory of the <code class="docutils literal notranslate"><span class="pre">-e</span></code> above, not necessarily the directory the lock file is under.
-A lock that is <code class="docutils literal notranslate"><span class="pre">gone</span></code> or <code class="docutils literal notranslate"><span class="pre">expired</span></code> is neither W1 nor F22: the next restore or upgrade of the host takes a lock at its
-own path over with a warning.
+A lock that is <code class="docutils literal notranslate"><span class="pre">gone</span></code> or <code class="docutils literal notranslate"><span class="pre">expired</span></code> is not F22: the next restore or upgrade of the host takes a lock at its own path
+over with a warning.
+One that names an <code class="docutils literal notranslate"><span class="pre">artifact_dir</span></code> shows a run that stopped.
+The <code class="docutils literal notranslate"><span class="pre">replication_pair</span></code> role’s restore writes it, and a playbook that takes the lock with another <code class="docutils literal notranslate"><span class="pre">holder</span></code> may too.
+It is W1 only when that directory, where the run keeps its records, is not one of the directories the scan read; a
+restore whose records are in one of those shows there as a record, with its own W1.
+Its W1 says whether the lock’s run is gone or its lease ran out, names the lock’s holder, and gives the restore command
+to run on the controller that ran it.
+The W1 comes once for each lock’s host and records directory: one run’s copies give one, and so do two runs that kept
+their records in that directory, since one resume finishes both.
+It names the first lock’s run.
+It also says to remove by hand, once the restore has finished, each lock that names that records directory and is still
+there: the resumed restore releases only the locks under its own directories, so a lock under another scanned directory
+keeps the W1 coming back.
+A <code class="docutils literal notranslate"><span class="pre">gone</span></code> or <code class="docutils literal notranslate"><span class="pre">expired</span></code> lock that names no <code class="docutils literal notranslate"><span class="pre">artifact_dir</span></code>, as 0.1.0’s and an upgrade’s do, is not W1.
 A 0.1.0 upgrade that stopped leaves its lock under <code class="docutils literal notranslate"><span class="pre">edge_rebuild_artifact_dir</span></code>, or beside the inventory when that was
 unset, which is one of the run’s directories while the variable and the inventory are as they were.
 The run refuses that lock at the take while it is live, and takes it over, with a warning, once it is gone or expired, as
@@ -1369,7 +1403,9 @@ files. An absolute path is the same for every run.</p></li>
 <li><p>The lock is keyed by the inventory host’s name, so one cluster under two inventory names gets two locks that do not
 exclude each other.</p></li>
 <li><p>The scan reads only the directories the variables name now and <code class="docutils literal notranslate"><span class="pre">artifacts</span></code> beside the inventory, not one that no
-variable names any more.</p></li>
+variable names any more.
+A restore that stopped under one shows only as the W1 of a <code class="docutils literal notranslate"><span class="pre">gone</span></code> or <code class="docutils literal notranslate"><span class="pre">expired</span></code> lock it left in a directory the scan
+reads.</p></li>
 </ul>
 <p>An open restore record is a file named by 64 hexadecimal digits and <code class="docutils literal notranslate"><span class="pre">.yml</span></code> in <code class="docutils literal notranslate"><span class="pre">&lt;host&gt;/restore/</span></code> under any directory the
 scan reads, <code class="docutils literal notranslate"><span class="pre">&lt;restore-artifacts&gt;</span></code> among them.
