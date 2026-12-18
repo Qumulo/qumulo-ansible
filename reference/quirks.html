@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -198,14 +200,14 @@ SPDX-License-Identifier: MIT
 </thead>
 <tbody>
 <tr class="row-even"><td><p>QUIRK-001</p></td>
-<td><p>When <code class="docutils literal notranslate"><span class="pre">hide_shares_from_unauthorized_users</span></code> and <code class="docutils literal notranslate"><span class="pre">hide_shares_from_unauthorized_hosts</span></code> differ, the ETag from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/smb/settings</span></code> never matches what PATCH checks, so a PATCH with that If-Match returns 412.</p></td>
+<td><p>Before Qumulo Core 7.11.2, when <code class="docutils literal notranslate"><span class="pre">hide_shares_from_unauthorized_users</span></code> and <code class="docutils literal notranslate"><span class="pre">hide_shares_from_unauthorized_hosts</span></code> differ, the ETag from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/smb/settings</span></code> never matches what PATCH checks, so a PATCH with that If-Match returns 412. From 7.11.2 the GET returns the hash of the stored settings, which PATCH checks, so a PATCH with it succeeds.</p></td>
 <td><p>The SMB settings route never sends If-Match (<code class="docutils literal notranslate"><span class="pre">etag=omit</span></code>); last writer wins</p></td>
 <td><p>smb_settings</p></td>
 <td><p>implemented</p></td>
 <td><p>tests/unit/plugins/modules/test_smb_settings.py::test_smb_settings_never_sends_if_match</p></td>
 <td><p>quirk_smb_settings_etag</p></td>
 <td><p>7.10.3</p></td>
-<td><p></p></td>
+<td><p>7.11.2</p></td>
 </tr>
 <tr class="row-odd"><td><p>QUIRK-002</p></td>
 <td><p>An identical <code class="docutils literal notranslate"><span class="pre">PUT</span> <span class="pre">/v3/network</span></code> re-runs static and floating IP allocation.</p></td>
@@ -238,7 +240,7 @@ SPDX-License-Identifier: MIT
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>QUIRK-005</p></td>
-<td><p>A same-value portal PATCH bumps the revision and re-checks connectivity. Portal GETs carry no ETag (G-PORTAL-ETAG), and the hub GET has no revision field; a <code class="docutils literal notranslate"><span class="pre">PATCH</span> <span class="pre">/v2/portal/hubs/{id}</span></code> answers with an ETag that counts the hub record’s revisions. An empty hub PATCH leaves the revision alone on Qumulo Core 7.10.3 and bumps it on Qumulo Core 7.10.0.3.</p></td>
+<td><p>A same-value portal PATCH bumps the revision and re-checks connectivity. Before Qumulo Core 7.11.2 portal GETs carry no ETag (G-PORTAL-ETAG), and the hub GET has no revision field; a <code class="docutils literal notranslate"><span class="pre">PATCH</span> <span class="pre">/v2/portal/hubs/{id}</span></code> answers with an ETag that counts the hub record’s revisions. An empty hub PATCH leaves the revision alone on Qumulo Core 7.10.3 and bumps it on Qumulo Core 7.10.0.3.</p></td>
 <td><p>Diff before any PATCH</p></td>
 <td><p>portal_hub, portal_spoke</p></td>
 <td><p>implemented</p></td>
@@ -268,24 +270,24 @@ SPDX-License-Identifier: MIT
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>QUIRK-008</p></td>
-<td><p>Snapshot and snapshot policy DELETE advertise If-Match but ignore it.</p></td>
+<td><p>Before Qumulo Core 7.11.2, snapshot and snapshot policy DELETE advertise If-Match but ignore it. From 7.11.2 they refuse a stale If-Match with 412 and keep the snapshot or policy.</p></td>
 <td><p>Neither DELETE carries If-Match: <code class="docutils literal notranslate"><span class="pre">snapshot_policy</span></code> deletes the policy, and <code class="docutils literal notranslate"><span class="pre">replication_reverse</span></code> the snapshot a reconnect takes to compare the directory with the recovery point; both routes also declare <code class="docutils literal notranslate"><span class="pre">etag=omit</span></code></p></td>
 <td><p>snapshot_policy, replication_reverse</p></td>
 <td><p>implemented</p></td>
 <td><p>tests/unit/plugins/modules/test_snapshot_policy.py::test_policy_delete_never_sends_if_match</p></td>
 <td><p>quirk_snapshot_delete_etag</p></td>
 <td><p>7.10.3</p></td>
-<td><p></p></td>
+<td><p>7.11.2</p></td>
 </tr>
 <tr class="row-even"><td><p>QUIRK-009</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">free_threshold</span></code> is 0.05 on a new cluster, but the API documentation says 0.15.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">free_threshold</span></code> is 0.05 on a new cluster, but the API documentation of releases before Qumulo Core 7.11.2 says 0.15. The documentation of 7.11.2 says 0.05.</p></td>
 <td><p>Documents 0.05; the module requires <code class="docutils literal notranslate"><span class="pre">free_threshold</span></code>, so it never applies the documented default</p></td>
 <td><p>portal_eviction_settings</p></td>
 <td><p>implemented</p></td>
 <td><p>n/a: documentation only</p></td>
 <td><p>portal_eviction_settings</p></td>
 <td><p>7.10.3</p></td>
-<td><p></p></td>
+<td><p>7.11.2</p></td>
 </tr>
 <tr class="row-odd"><td><p>QUIRK-010</p></td>
 <td><p>PUT <code class="docutils literal notranslate"><span class="pre">/v1/support/settings</span></code> with a null <code class="docutils literal notranslate"><span class="pre">nexus_registration_key</span></code> clears a pending join key, and the PUT bypasses the rule that <code class="docutils literal notranslate"><span class="pre">enabled=false</span></code> forces <code class="docutils literal notranslate"><span class="pre">nexus_enabled=false</span></code>.</p></td>
@@ -428,14 +430,14 @@ SPDX-License-Identifier: MIT
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>QUIRK-024</p></td>
-<td><p>Once the authoritative DNS settings were written, the ETag from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/authoritative-dns/settings</span></code> never matches what <code class="docutils literal notranslate"><span class="pre">PATCH</span></code> checks, so a PATCH that sends it is refused with 412 <code class="docutils literal notranslate"><span class="pre">db_revision_mismatch_error</span></code> although nothing changed in between. On a cluster whose settings were never written, the first such PATCH passes. Qumulo Core 7.10.0.3 does not show it: there a PATCH with the GET’s ETag succeeds after the settings were written, where Qumulo Core 7.10.3 refuses it.</p></td>
-<td><p>The authoritative DNS route never sends If-Match (<code class="docutils literal notranslate"><span class="pre">etag=omit</span></code>); last writer wins</p></td>
+<td><p>On Qumulo Core 7.10.3 to 7.11.1, once the authoritative DNS settings were written, the ETag from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/authoritative-dns/settings</span></code> never matches what <code class="docutils literal notranslate"><span class="pre">PATCH</span></code> checks, so a PATCH that sends it is refused with 412 <code class="docutils literal notranslate"><span class="pre">db_revision_mismatch_error</span></code> although nothing changed in between. On a cluster whose settings were never written, the first such PATCH passes. Qumulo Core 7.10.0.3, and 7.11.2 and later, accept a PATCH with the GET’s ETag after the settings were written.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">authoritative_dns</span></code> sends its PATCH without If-Match before Qumulo Core 7.11.2 (<code class="docutils literal notranslate"><span class="pre">etag=omit</span></code>), so the last writer wins there, and with the GET’s ETag from 7.11.2</p></td>
 <td><p>authoritative_dns</p></td>
 <td><p>implemented</p></td>
-<td><p>tests/unit/plugins/modules/test_authoritative_dns.py::test_authoritative_dns_never_sends_if_match</p></td>
+<td><p>tests/unit/plugins/modules/test_authoritative_dns.py::test_before_7_11_2_the_write_carries_no_if_match</p></td>
 <td><p>quirk_authoritative_dns_etag</p></td>
 <td><p>7.10.3A</p></td>
-<td><p></p></td>
+<td><p>7.11.2</p></td>
 </tr>
 <tr class="row-even"><td><p>QUIRK-030</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/auth/roles/{name}</span></code> and <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/auth/roles/{name}/members</span></code> for a role that does not exist answer 404 <code class="docutils literal notranslate"><span class="pre">http_not_found_error</span></code>, the error class of a route that does not exist.</p></td>
@@ -478,8 +480,8 @@ SPDX-License-Identifier: MIT
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>QUIRK-051</p></td>
-<td><p>The S3 routes answer a missing directory, bucket or access key with HTTP 404 and error class <code class="docutils literal notranslate"><span class="pre">http_not_found_error</span></code>, the class the API gives a route the release lacks.</p></td>
-<td><p>Checks that a directory the S3 modules name exists, and finds buckets and keys by listing them, before any request that names one, so that a 404 on a read or a create means a missing route; s3_access_key takes a DELETE’s 404 as another client’s delete only when a new listing of the user’s keys then lacks the key; and s3_bucket and s3_bucket_policy take a 404 to their delete, or to s3_bucket’s read of the bucket’s unfinished uploads, as a bucket already deleted when the bucket list then lacks it, so the delete reports no change, unless s3_bucket had already aborted an unfinished upload</p></td>
+<td><p>The S3 routes answer a missing directory, bucket or access key with HTTP 404 and error class <code class="docutils literal notranslate"><span class="pre">http_not_found_error</span></code>, the class the API gives a route the release lacks. From 7.11.2, <code class="docutils literal notranslate"><span class="pre">POST</span> <span class="pre">/v1/s3/buckets/</span></code> at a missing directory answers 404 <code class="docutils literal notranslate"><span class="pre">fs_no_such_entry_error</span></code> instead.</p></td>
+<td><p>Checks that a directory the S3 modules name exists, and finds buckets and keys by listing them, before any request that names one, so that a 404 with <code class="docutils literal notranslate"><span class="pre">http_not_found_error</span></code> on a read or a create means a missing route; s3_access_key takes a DELETE’s 404 as another client’s delete only when a new listing of the user’s keys then lacks the key; and s3_bucket and s3_bucket_policy take a 404 to their delete, or to s3_bucket’s read of the bucket’s unfinished uploads, as a bucket already deleted when the bucket list then lacks it, so the delete reports no change, unless s3_bucket had already aborted an unfinished upload</p></td>
 <td><p>s3_access_key, s3_bucket, s3_bucket_policy, s3_settings, resource.Resource._delete, resource.Resource._check_delete</p></td>
 <td><p>implemented</p></td>
 <td><p>tests/unit/plugins/modules/test_s3_settings.py::test_missing_base_path_fails_before_the_patch</p></td>
@@ -668,14 +670,14 @@ SPDX-License-Identifier: MIT
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>QUIRK-114</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">DELETE</span> <span class="pre">/v1/multitenancy/nfs/settings/{tenant_id}</span></code> runs no NFSv4.1 nesting check: with NFSv4.1 on in the global settings, it removes an override that keeps NFSv4.1 off from a tenant one of whose exports is inside another, so the tenant serves NFSv4.1 over the nested exports. A PUT or PATCH of the override that turns NFSv4.1 on answers 409 <code class="docutils literal notranslate"><span class="pre">nfs_export_tree_name_is_prefix_error</span></code> for the same exports.</p></td>
+<td><p>Before Qumulo Core 7.11.2, <code class="docutils literal notranslate"><span class="pre">DELETE</span> <span class="pre">/v1/multitenancy/nfs/settings/{tenant_id}</span></code> runs no NFSv4.1 nesting check: with NFSv4.1 on in the global settings, it removes an override that keeps NFSv4.1 off from a tenant one of whose exports is inside another, so the tenant serves NFSv4.1 over the nested exports. A PUT or PATCH of the override that turns NFSv4.1 on answers 409 <code class="docutils literal notranslate"><span class="pre">nfs_export_tree_name_is_prefix_error</span></code> for the same exports, and from 7.11.2 so does the DELETE, which then keeps the override.</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">nfs_settings</span></code> with <code class="docutils literal notranslate"><span class="pre">tenant</span></code> and <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">inherit</span></code> refuses, in check mode too, while the global settings have NFSv4.1 on, the override has it off, and an export of the tenant is inside another, naming the pair</p></td>
 <td><p>overrides.NfsOverride.check_inherit</p></td>
 <td><p>implemented</p></td>
 <td><p>tests/unit/plugins/modules/test_nfs_settings.py::test_inherit_checks_the_tenants_exports_when_the_global_settings_turn_v4_on</p></td>
 <td><p>nfs_settings</p></td>
 <td><p>7.10.3</p></td>
-<td><p></p></td>
+<td><p>7.11.2</p></td>
 </tr>
 <tr class="row-even"><td><p>QUIRK-115</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">PUT</span> <span class="pre">/v1/multitenancy/nfs/settings/{tenant_id}</span></code> needs only <code class="docutils literal notranslate"><span class="pre">v4_enabled</span></code>, and gives each field it leaves out its factory default, not the global setting: with <code class="docutils literal notranslate"><span class="pre">krb5_enabled:</span> <span class="pre">false</span></code> and an <code class="docutils literal notranslate"><span class="pre">idmap_domain</span></code> in the global settings, a PUT of <code class="docutils literal notranslate"><span class="pre">v4_enabled</span></code> alone makes an override with <code class="docutils literal notranslate"><span class="pre">krb5_enabled:</span> <span class="pre">true</span></code> and a null <code class="docutils literal notranslate"><span class="pre">idmap_domain</span></code>.</p></td>
@@ -708,24 +710,24 @@ SPDX-License-Identifier: MIT
 <td><p></p></td>
 </tr>
 <tr class="row-odd"><td><p>QUIRK-160</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/auth/kerberos-keytab</span></code> answers the same ETag, <code class="docutils literal notranslate"><span class="pre">&quot;AAAAAA&quot;</span></code>, whatever keytab the cluster holds, and a PUT or DELETE of the keytab that sends it as If-Match answers 412 <code class="docutils literal notranslate"><span class="pre">db_revision_mismatch_error</span></code> once a keytab is held.</p></td>
+<td><p>Before Qumulo Core 7.11.2, <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/auth/kerberos-keytab</span></code> answers the same ETag, <code class="docutils literal notranslate"><span class="pre">&quot;AAAAAA&quot;</span></code>, whatever keytab the cluster holds, and a PUT or DELETE of the keytab that sends it as If-Match answers 412 <code class="docutils literal notranslate"><span class="pre">db_revision_mismatch_error</span></code> once a keytab is held. From 7.11.2 the GET returns the hash of the stored Kerberos record, which the PUT and DELETE check, so a write with it succeeds.</p></td>
 <td><p>The keytab route sends no If-Match (<code class="docutils literal notranslate"><span class="pre">etag=omit</span></code>); last writer wins. The settings route’s ETag covers the keytab too, but sending it on a keytab write would cost a read of the settings for no protection the module needs</p></td>
 <td><p>kerberos.KEYTAB</p></td>
 <td><p>implemented</p></td>
 <td><p>tests/unit/plugins/modules/test_kerberos_keytab.py::test_install_puts_the_file_without_if_match_and_returns_entries_without_keys</p></td>
 <td><p>kerberos_keytab</p></td>
 <td><p>7.10.3</p></td>
-<td><p></p></td>
+<td><p>7.11.2</p></td>
 </tr>
 <tr class="row-even"><td><p>QUIRK-161</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">DELETE</span> <span class="pre">/v1/auth/kerberos-keytab</span></code> also turns <code class="docutils literal notranslate"><span class="pre">use_alt_security_identities_mapping</span></code> off in <code class="docutils literal notranslate"><span class="pre">/v1/auth/kerberos-settings</span></code>, whether or not a keytab was held. A PUT of a keytab leaves the setting alone.</p></td>
+<td><p>Before Qumulo Core 7.11.2, <code class="docutils literal notranslate"><span class="pre">DELETE</span> <span class="pre">/v1/auth/kerberos-keytab</span></code> also turns <code class="docutils literal notranslate"><span class="pre">use_alt_security_identities_mapping</span></code> off in <code class="docutils literal notranslate"><span class="pre">/v1/auth/kerberos-settings</span></code>, whether or not a keytab was held. A PUT of a keytab leaves the setting alone, and from 7.11.2 so does the DELETE.</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">kerberos_keytab</span></code> with <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> reads the setting before the DELETE and, when it was on and is off after, PUTs it back on, also after a DELETE whose connection was lost</p></td>
 <td><p>kerberos.KerberosKeytab.settle_absent</p></td>
 <td><p>implemented</p></td>
 <td><p>tests/unit/plugins/modules/test_kerberos_keytab.py::test_absent_deletes_and_turns_the_mapping_back_on</p></td>
 <td><p>kerberos_keytab</p></td>
 <td><p>7.10.3</p></td>
-<td><p></p></td>
+<td><p>7.11.2</p></td>
 </tr>
 <tr class="row-odd"><td><p>QUIRK-162</p></td>
 <td><p>The keytab PUT keeps the 8-bit key version of each entry and ignores the 32-bit version a keytab file holds after the key: an entry of version 300 reads back as version 44.</p></td>
@@ -738,14 +740,14 @@ SPDX-License-Identifier: MIT
 <td><p></p></td>
 </tr>
 <tr class="row-even"><td><p>QUIRK-163</p></td>
-<td><p>A PUT of <code class="docutils literal notranslate"><span class="pre">/v1/auth/kerberos-keytab</span></code> in the JSON form GET returns, with an entry the server cannot decode, answers 400 <code class="docutils literal notranslate"><span class="pre">decode_error</span></code> with a description that quotes the entries sent, keys included.</p></td>
+<td><p>Before Qumulo Core 7.11.2, a PUT of <code class="docutils literal notranslate"><span class="pre">/v1/auth/kerberos-keytab</span></code> in the JSON form GET returns, with an entry the server cannot decode, answers 400 <code class="docutils literal notranslate"><span class="pre">decode_error</span></code> with a description that quotes the entries sent, keys included. From 7.11.2 a refusal of the JSON form names the field and its byte offset in the body, such as <code class="docutils literal notranslate"><span class="pre">entries[0].key</span></code>, and quotes no key.</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">kerberos_keytab</span></code> sends the keytab file as <code class="docutils literal notranslate"><span class="pre">application/octet-stream</span></code>, never the JSON form, and reports a failed PUT by its status and error class only, without the description</p></td>
 <td><p>kerberos.KerberosKeytab</p></td>
 <td><p>implemented</p></td>
 <td><p>tests/unit/plugins/modules/test_kerberos_keytab.py::test_a_refused_put_reports_status_and_class_without_the_description</p></td>
 <td><p>kerberos_keytab</p></td>
 <td><p>7.10.3</p></td>
-<td><p></p></td>
+<td><p>7.11.2</p></td>
 </tr>
 </tbody>
 </table>

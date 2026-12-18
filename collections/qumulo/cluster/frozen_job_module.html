@@ -1,0 +1,928 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>qumulo.cluster.frozen_job module – Start, cancel or remove a freeze or thaw job on a Frozen bridge &mdash; qumulo.cluster  documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=41de9001" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/css/ansible.css?v=b54c304f" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/antsibull-minimal.css" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/css/rtd-ethical-ads.css?v=289b023e" />
+
+  
+    <link rel="shortcut icon" href="../../../_static/images/Ansible-Mark-RGB_Black.png"/>
+      <script src="../../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../../_static/documentation_options.js?v=7f41d439"></script>
+      <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../_static/js/theme.js"></script>
+    <link rel="search" title="Search" href="../../../search.html" />
+    <link rel="next" title="qumulo.cluster.ftp_info module – Read a Qumulo cluster’s FTP settings and each node’s FTP server status" href="ftp_info_module.html" />
+    <link rel="prev" title="qumulo.cluster.frozen_delete module – Start, cancel or remove a Frozen delete, which deletes files and folders on a Frozen bridge" href="frozen_delete_module.html" /><!-- extra head elements for Ansible beyond RTD Sphinx Theme -->
+
+
+
+
+</head>
+
+<body class="wy-body-for-nav"><!-- extra body elements for Ansible beyond RTD Sphinx Theme -->
+
+<div class="DocSite-globalNav ansibleNav">
+  <ul>
+    <li><a href="https://www.ansible.com/blog" target="_blank">Blog</a></li>
+    <li><a href="https://forum.ansible.com/" target="_blank">Ansible community forum</a></li>
+    <li><a href="https://docs.ansible.com/" target="_blank">Documentation</a></li>
+  </ul>
+</div>
+
+<a class="DocSite-nav" href="../../../index.html" style="padding-bottom: 30px;">
+
+  <img class="DocSiteNav-logo"
+    src="../../../_static/images/Ansible-Mark-RGB_White.png"
+    alt="Ansible Logo">
+  <div class="DocSiteNav-title">qumulo.cluster documentation</div>
+</a>
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../../index.html" class="icon icon-home">
+            qumulo.cluster
+          </a><!--- Based on https://github.com/rtfd/sphinx_rtd_theme/pull/438/files -->
+
+<div class="version">
+  
+    
+  
+</div>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../../search.html" method="get">
+    <label class="sr-only" for="q">Search docs:</label>
+    <input type="text" class="st-default-search-input" id="q" name="q" placeholder="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+  
+              <p class="caption" role="heading"><span class="caption-text">Tutorials</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../tutorials/first-cluster.html">Your first cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../tutorials/first-fleet.html">Your first fleet</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">How-to guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/install-the-collection.html">Install and pin the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/set-up-inventory.html">Set up an inventory for your clusters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/store-secrets.html">Keep secrets out of the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/adopt-a-cluster.html">Adopt a cluster you already run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/terraform.html">Use a Terraform root’s output as the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/respond-to-a-refusal.html">Respond to a refusal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/inventory-recipes.html">Declare common settings in the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/tenants.html">Manage tenants</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/active-directory.html">Join a cluster to Active Directory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/nexus.html">Register a cluster with Nexus</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/replicate-a-directory.html">Replicate a directory to another cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/licensing.html">License an edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/edge-sizing.html">Size and resize an edge’s cache</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/clone-edge.html">Clone an edge’s configuration onto a new edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/edge-rebuild.html">Rebuild an unprotected edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/restore-replica.html">Restore a rebuilt edge’s data from its replica</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/fail-over-replication.html">Fail over to a replica, and fail back</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/upgrade.html">Upgrade a fleet</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/resume-an-upgrade.html">Recover an upgrade that stopped</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-admin-password.html">Rotate the admin password</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-access-token.html">Rotate the access token a host connects with</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-encryption-key.html">Rotate the encryption key</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/snapshot-before-a-change.html">Take a snapshot before a change</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-lock-keys.html">Manage the keys that lock snapshots</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/pipeline.html">Run the playbooks from a pipeline</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/README.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/variables.html">Inventory variables</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/terraform-inventory.html">The Terraform inventory plugin</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/capture-and-clone.html">What capture and clone read and write</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/upgrade.html">The upgrade: variables, steps and files</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/playbooks-and-roles.html">Playbooks and roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/tested-versions.html">Tested Qumulo Core versions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/gaps.html">Gap register</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/quirks.html">Quirk register</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Explanation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/architecture.html">Architecture of the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/authentication.html">Authentication, trust and secrets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/state-management.html">State management</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/refusals-and-guards.html">Refusals and guards</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/edges-and-portals.html">Edges, hubs and portals</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/licensing-and-capacity.html">Licensing and capacity</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/rebuilds.html">Rebuilds</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/replication.html">Replication</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/upgrades.html">How upgrades work</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/terraform-ownership.html">Terraform ownership</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/multitenancy.html">Tenants and the continuity rule</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/identity.html">Identity and Active Directory</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Plugin reference</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="../../index.html">Collection Index</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="../index.html">Collections in the Qumulo Namespace</a><ul class="current">
+<li class="toctree-l3 current"><a class="reference internal" href="index.html">Qumulo.Cluster</a><ul class="current">
+<li class="toctree-l4"><a class="reference internal" href="index.html#description">Description</a></li>
+<li class="toctree-l4 current"><a class="reference internal" href="index.html#plugin-index">Plugin Index</a></li>
+<li class="toctree-l4"><a class="reference internal" href="index.html#role-index">Role Index</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_filter.html">Index of all Filter Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
+</ul>
+<!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../../index.html">qumulo.cluster</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../../index.html">Collection Index</a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Collections in the Qumulo Namespace</a></li>
+          <li class="breadcrumb-item"><a href="index.html">Qumulo.Cluster</a></li>
+      <li class="breadcrumb-item active">qumulo.cluster.frozen_job module – Start, cancel or remove a freeze or thaw job on a Frozen bridge</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+
+  
+           <div itemprop="articleBody">
+             
+  <span class="target" id="ansible-collections-qumulo-cluster-frozen-job-module"></span><section id="qumulo-cluster-frozen-job-module-start-cancel-or-remove-a-freeze-or-thaw-job-on-a-frozen-bridge">
+<h1>qumulo.cluster.frozen_job module – Start, cancel or remove a freeze or thaw job on a Frozen bridge<a class="headerlink" href="#qumulo-cluster-frozen-job-module-start-cancel-or-remove-a-freeze-or-thaw-job-on-a-frozen-bridge" title="Link to this heading"></a></h1>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.3.0).</p>
+<p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
+To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
+<p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
+<p>To use it in a playbook, specify: <code class="code docutils literal notranslate"><span class="pre">qumulo.cluster.frozen_job</span></code>.</p>
+</div>
+<p class="ansible-version-added">New in qumulo.cluster 0.3.0</p>
+<nav class="contents local" id="contents">
+<ul class="simple">
+<li><p><a class="reference internal" href="#synopsis" id="id1">Synopsis</a></p></li>
+<li><p><a class="reference internal" href="#parameters" id="id2">Parameters</a></p></li>
+<li><p><a class="reference internal" href="#attributes" id="id3">Attributes</a></p></li>
+<li><p><a class="reference internal" href="#notes" id="id4">Notes</a></p></li>
+<li><p><a class="reference internal" href="#examples" id="id5">Examples</a></p></li>
+<li><p><a class="reference internal" href="#return-values" id="id6">Return Values</a></p></li>
+</ul>
+</nav>
+<section id="synopsis">
+<h2><a class="toc-backref" href="#id1" role="doc-backlink">Synopsis</a><a class="headerlink" href="#synopsis" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>Starts a freeze or a thaw job over paths on one Frozen bridge, or cancels such a job, or removes the record of one that has ended. A freeze moves the files under the paths to the bridge’s archive storage, and a thaw brings them back online. <a class="reference internal" href="frozen_bridge_module.html#ansible-collections-qumulo-cluster-frozen-bridge-module"><span class="std std-ref">qumulo.cluster.frozen_bridge</span></a> creates the bridge.</p></li>
+<li><p>Frozen bridges are a preview feature of Qumulo Core: they may change in later releases, a cluster can create one only when its license includes bridges, and they are not yet supported on Cloud Native Qumulo on Azure.</p></li>
+<li><p>A job is an action, not a state. Each start makes a new job, so with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing</span></span></a></strong></code>, which is on by default, a matching job counts as done and no job starts (G-ACTIONS).</p></li>
+<li><p>Nothing waits. The module returns the job it started or found, as soon as Qumulo Core has accepted it. A play waits for the job to end with <a class="reference internal" href="bridge_info_module.html#ansible-collections-qumulo-cluster-bridge-info-module"><span class="std std-ref">qumulo.cluster.bridge_info</span></a>, gathering <code class="ansible-value docutils literal notranslate"><span class="pre">frozen_jobs</span></code> for the job’s <code class="docutils literal notranslate"><span class="pre">mount_path</span></code> and <code class="docutils literal notranslate"><span class="pre">id</span></code>, and the task’s <code class="docutils literal notranslate"><span class="pre">until</span></code>.</p></li>
+<li><p>A canceled freeze leaves the files it has already archived frozen. A canceled thaw keeps paying for the files whose restore the cloud provider had already accepted.</p></li>
+<li><p>Every thaw is billed per retrieval, and a thaw with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-priority"><span class="std std-ref"><span class="pre">priority=HIGH</span></span></a></code> at a much higher price. On AWS the <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-restore-days"><span class="std std-ref"><span class="pre">restore_days</span></span></a></strong></code> are billed per day, for each file’s restored copy. A thaw on AWS run again extends each copy to <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-restore-days"><span class="std std-ref"><span class="pre">restore_days</span></span></a></strong></code> from now, and bills that again.</p></li>
+<li><p>A cluster holds Frozen bridges only when it is object-backed, such as Cloud Native Qumulo. The module needs Qumulo Core 7.11.0 or later.</p></li>
+</ul>
+</section>
+<section id="parameters">
+<h2><a class="toc-backref" href="#id2" role="doc-backlink">Parameters</a><a class="headerlink" href="#parameters" title="Link to this heading"></a></h2>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Parameter</p></th>
+<th class="head"><p>Comments</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><strong>api_host</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_host" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Address or name of the Qumulo cluster’s REST API.</p>
+<p>An IPv6 address is given bare, as <code class="ansible-value docutils literal notranslate"><span class="pre">fd00::5</span></code>; the URL puts it in brackets.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_password"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-password"><strong>api_password</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_password" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Password of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>.</p>
+<p>Set exactly one of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>. An empty string counts as unset.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_port"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-port"><strong>api_port</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_port" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>TCP port of the REST API.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_PORT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">8000</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_token"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-token"><strong>api_token</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_token" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>An access token, sent in place of logging in.</p>
+<p>An access token is bound to one cluster and does not survive a rebuild.</p>
+<p>Set exactly one of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>. An empty string counts as unset.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_username"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-username"><strong>api_username</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_username" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>User that logs in with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code>.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_USERNAME</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">&quot;admin&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-ca_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-ca-path"><strong>ca_path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-ca_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">path</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>PEM file of the certificate authority that signed the cluster’s certificate.</p>
+<p>On Python 3.13 and later this must be a CA certificate, with basic constraints.</p>
+<p>A bare self-signed leaf certificate cannot be pinned here on Python 3.13 and later; such a cluster is reached only with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs=false</span></span></a></code>.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-cluster"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><strong>cluster</strong></p>
+<a class="ansibleOptionLink" href="#parameter-cluster" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+<p><em class="ansible-option-versionadded">added in qumulo.cluster 0.2.0</em></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The name of an inventory host. The task connects with that host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables.</p>
+<p>The collection’s action plugin reads it on the controller before the module runs. It fills the connection options from the host’s variables, removes <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, and runs the module, which never receives it. A module that receives it fails before it sends a request.</p>
+<p>When <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> names the play’s own host (<code class="docutils literal notranslate"><span class="pre">inventory_hostname</span></code>), the variables are the task’s own, which are inventory, group, play, <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, role, block and include variables, facts set earlier with <code class="docutils literal notranslate"><span class="pre">set_fact</span></code>, and extra variables.</p>
+<p>When it names any other host, the variables are that host’s inventory and group variables, its facts, variables from <code class="docutils literal notranslate"><span class="pre">include_vars</span></code>, and the extra variables, rendered in that host’s own variables. That host’s play variables, <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, role variables and role defaults are not seen, nor are <code class="docutils literal notranslate"><span class="pre">hostvars</span></code> and <code class="docutils literal notranslate"><span class="pre">vars</span></code>, so a variable of that host that reads either is refused as naming an undefined variable. A name that is not in the inventory is refused, <code class="docutils literal notranslate"><span class="pre">localhost</span></code> included unless it is the play’s own host.</p>
+<p><code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_port</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-port"><span class="std std-ref"><span class="pre">api_port</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_username</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_token</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_validate_certs</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_ca_path</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-ca-path"><span class="std std-ref"><span class="pre">ca_path</span></span></a></strong></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-expected-cluster-uuid"><span class="std std-ref"><span class="pre">expected_cluster_uuid</span></span></a></strong></code>. The option of a variable that is missing, null, empty or renders to <code class="docutils literal notranslate"><span class="pre">omit</span></code> is left out, so the module reads its <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variable, or takes its default, as for a task that does not give it, when the run can reach one cluster, one host whose <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_api_host</span></code> is set, every host of the play counting too for a host whose address in use a play or task variable gives. With more than one, the controller’s <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PORT</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_USERNAME</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS</span></code> and <code class="docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> fill no host. A host that leaves one of those settings unset while its variable is exported, and its connection would use it, fails the task, a token login never using the user, and one whose variable is not exported, or is empty, takes the module’s default. <code class="docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> and the timeouts apply in any inventory. A host that sets one of <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_api_token</span></code> gets the other as an empty value, which keeps its environment variable out. A host with no <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>, or an empty one, fails the task; <code class="docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> never stands in for it.</p>
+<p>Of the connection options, only <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> may be given beside <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, whichever host it names. Any other connection option beside it fails the task, even when <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> names the play’s own host, and so does one that <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> adds. A connection option given as null or an empty string counts as not given.</p>
+<p>No environment variable sets <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>. Every host of the inventory counts toward its clusters, whatever the play’s hosts and <code class="docutils literal notranslate"><span class="pre">--limit</span></code>, a host added with <code class="docutils literal notranslate"><span class="pre">add_host</span></code> included, and two hosts are two clusters whatever their addresses.</p>
+<p>A task without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> that gives no <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> takes the connection from the play host’s own variables, as above, when that host has any of the <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> connection variables. An <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-port"><span class="std std-ref"><span class="pre">api_port</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-ca-path"><span class="std std-ref"><span class="pre">ca_path</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-expected-cluster-uuid"><span class="std std-ref"><span class="pre">expected_cluster_uuid</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> that the task gives, or that <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> adds, wins over the host’s. A task that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code> with a value fails instead, and an option given as null or an empty string counts as not given. A task that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> as null or an empty string fails whatever the play host has. Any other task without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, one that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> with a value or whose play host has none of those variables, runs with the options the task and its <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> give, and the module reads the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variables for the rest. A task of one of this collection’s roles that gives neither <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> nor <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, on a play host with none of those variables, fails instead.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-exclude"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-exclude"><strong>exclude</strong></p>
+<a class="ansibleOptionLink" href="#parameter-exclude" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Up to 256 cluster paths, each strictly under a path in <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>, that the job leaves as they are.</p>
+<p>Left out, a start excludes nothing, and a cancel or a removal by <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><span class="std std-ref"><span class="pre">kind</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> does not compare a job’s exclusions. Given as an empty list, a cancel or a removal matches only jobs with no exclusions.</p>
+<p>The check of a start against a running job of another task, which refuses the start when their paths overlap, ignores the running job’s own exclusions. A thaw of <code class="docutils literal notranslate"><span class="pre">/archive/a/b</span></code> is refused while a freeze of <code class="docutils literal notranslate"><span class="pre">/archive/a</span></code> that excludes <code class="docutils literal notranslate"><span class="pre">/archive/a/b</span></code> runs.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-expected_cluster_uuid"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-expected-cluster-uuid"><strong>expected_cluster_uuid</strong></p>
+<a class="ansibleOptionLink" href="#parameter-expected_cluster_uuid" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The UUID the cluster at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> must have.</p>
+<p>Before the first credentials are sent, the module reads the cluster’s UUID from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/node/state</span></code>, which needs no login, and fails when it differs, so that no credentials are sent to the wrong cluster. On a mismatch the task fails with <code class="docutils literal notranslate"><span class="pre">live_cluster_uuid</span></code> and <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code> in its result.</p>
+<p>A module given a password reads the UUID again before each later login, after a 401 or after a login that got no session token, and logs in only when it still matches.</p>
+<p>An empty value disables this identity guard, and a module that logs in warns.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-job_id"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><strong>job_id</strong></p>
+<a class="ansibleOptionLink" href="#parameter-job_id" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The ID of the job to cancel or whose record to remove, as the job’s <code class="docutils literal notranslate"><span class="pre">id</span></code> reports it. For <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=canceled</span></span></a></code> and <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code> only; it needs <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code>, and cannot be given with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><span class="std std-ref"><span class="pre">kind</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-kind"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><strong>kind</strong></p>
+<a class="ansibleOptionLink" href="#parameter-kind" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The kind of job. <code class="ansible-value docutils literal notranslate"><span class="pre">FREEZE</span></code> moves the files to archive storage and <code class="ansible-value docutils literal notranslate"><span class="pre">THAW</span></code> brings archived files back.</p>
+<p>Required with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>, and not with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><span class="std std-ref"><span class="pre">job_id</span></span></a></strong></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;FREEZE&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;THAW&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-mount_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-mount-path"><strong>mount_path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-mount_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The Frozen bridge’s path, an absolute path. It names the bridge.</p>
+<p>Required with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><span class="std std-ref"><span class="pre">job_id</span></span></a></strong></code>, since a job’s ID is known only on its bridge. With <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>, each path must lie on this bridge, in every state, and the task fails otherwise, naming the bridge the path is on. A path that lies on no Frozen bridge is a different case, which the notes give.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-paths"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><strong>paths</strong></p>
+<a class="ansibleOptionLink" href="#parameter-paths" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Cluster paths, as <code class="docutils literal notranslate"><span class="pre">qq</span></code> and the web UI take them, on one Frozen bridge. The bridge’s own path is the whole bridge.</p>
+<p>With <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code>, 1 to 256 paths of files or directories to freeze or thaw. Each is an absolute path with no empty, <code class="docutils literal notranslate"><span class="pre">.</span></code> or <code class="docutils literal notranslate"><span class="pre">..</span></code> component, and none may repeat or lie under another. A path inside the bridge may be up to 2008 bytes long. One path is sent to Qumulo Core as a subtree and several as a file list, each relative to the bridge. A path that does not exist is left to Qumulo Core in a real run; check mode notes it. An empty list is refused before any request but the version read, with <code class="docutils literal notranslate"><span class="pre">Give</span> <span class="pre">1</span> <span class="pre">to</span> <span class="pre">256</span> <span class="pre">paths</span> <span class="pre">to</span> <span class="pre">cover,</span> <span class="pre">not</span> <span class="pre">0</span></code>.</p>
+<p>With <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=canceled</span></span></a></code> or <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code>, the paths the job was started over, together with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><span class="std std-ref"><span class="pre">kind</span></span></a></strong></code>, as an alternative to <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><span class="std std-ref"><span class="pre">job_id</span></span></a></strong></code>. An empty list is refused before any request but the version read, with <code class="docutils literal notranslate"><span class="pre">give</span> <span class="pre">at</span> <span class="pre">least</span> <span class="pre">one</span> <span class="pre">path,</span> <span class="pre">or</span> <span class="pre">job_id,</span> <span class="pre">to</span> <span class="pre">name</span> <span class="pre">the</span> <span class="pre">jobs</span></code>. A job matches when its kind and its set of paths equal the task’s. A job’s <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-exclude"><span class="std std-ref"><span class="pre">exclude</span></span></a></strong></code> is compared only when the task gives it, and then as a set, so <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-exclude"><span class="std std-ref"><span class="pre">exclude=[]</span></span></a></code> matches only jobs with no exclusions. For a thaw, its <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-priority"><span class="std std-ref"><span class="pre">priority</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-tier"><span class="std std-ref"><span class="pre">tier</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-restore-days"><span class="std std-ref"><span class="pre">restore_days</span></span></a></strong></code> are compared only when the task gives them, so <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><span class="std std-ref"><span class="pre">kind=THAW</span></span></a></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> with no <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-priority"><span class="std std-ref"><span class="pre">priority</span></span></a></strong></code> also act on a thaw of <code class="ansible-value docutils literal notranslate"><span class="pre">HIGH</span></code> priority. A task that matches no job is no change, with a note naming the kind and the paths, and so is one none of whose paths lies on a Frozen bridge, with a note.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-priority"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-priority"><strong>priority</strong></p>
+<a class="ansibleOptionLink" href="#parameter-priority" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>How fast, and at what price, a thaw brings files back. Qumulo Core’s default is <code class="ansible-value docutils literal notranslate"><span class="pre">STANDARD</span></code>. A freeze takes none.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">LOW</span></code> is AWS only. <code class="ansible-value docutils literal notranslate"><span class="pre">HIGH</span></code> is refused on a bridge whose archive class is <code class="ansible-value docutils literal notranslate"><span class="pre">DEEP_ARCHIVE</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;STANDARD&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;HIGH&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;LOW&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-request_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-request-timeout"><strong>request_timeout</strong></p>
+<a class="ansibleOptionLink" href="#parameter-request_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Seconds to wait for one HTTP response.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_REQUEST_TIMEOUT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">60</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-restore_days"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-restore-days"><strong>restore_days</strong></p>
+<a class="ansibleOptionLink" href="#parameter-restore_days" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>AWS only, and required for a thaw on AWS. How many days each file’s restored copy stays readable, from 1 to the bridge’s <code class="docutils literal notranslate"><span class="pre">restore_days_max</span></code>, which is at most 365.</p>
+<p>A freeze takes none.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-retry_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><strong>retry_timeout</strong></p>
+<a class="ansibleOptionLink" href="#parameter-retry_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Seconds to keep retrying a request that is safe to resend, after a lost connection or an HTTP 502, 503 or 504.</p>
+<p>It bounds the whole request. The identity read and the login that a request makes first share it with the request itself, and each is still sent once when the time is used up.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_RETRY_TIMEOUT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">300</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-reuse_existing"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-reuse-existing"><strong>reuse_existing</strong></p>
+<a class="ansibleOptionLink" href="#parameter-reuse_existing" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Whether a matching job counts as done, so that no job starts and the job is returned with <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-return-reused"><span class="std std-ref"><span class="pre">reused</span></span></a></code> true. With <code class="ansible-value docutils literal notranslate"><span class="pre">false</span></code> no job counts, and a job starts unless one of the same kind, paths, exclusions and settings still runs. It applies to <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code> only.</p>
+<p>A job matches when its kind, its set of paths and its set of exclusions equal the task’s and, for a thaw, its priority (<code class="ansible-value docutils literal notranslate"><span class="pre">STANDARD</span></code> when the task gives none), its tier where the thaw takes one (<code class="ansible-value docutils literal notranslate"><span class="pre">HOT</span></code> when none) and its restore days on AWS equal the task’s.</p>
+<p>A matching job counts while it runs and after it has finished. A CANCELED or FAILED job never counts, so a job starts. A job of the other kind that has a higher ID and covers every path of the match, each path equal to or under one of its paths and none under one of its exclusions, can end the count. While that job runs, the match does not count and the start is refused (see the notes). Once it has finished, a finished match no longer counts and a job starts, and a running match still counts.</p>
+<p>On AWS a freeze, running or finished, counts whatever thaw follows, since a thaw leaves the file archived. A finished thaw counts only until its <code class="docutils literal notranslate"><span class="pre">copies_readable_until</span></code>, judged by the controller’s clock, and a finished thaw without that time does not count.</p>
+<p>When several matches count, the one with the highest ID is returned.</p>
+<p>With <code class="ansible-value docutils literal notranslate"><span class="pre">false</span></code>, a finished job does not count as done, and the task starts a job again once the last one has ended. While a job of the same kind, paths, exclusions and settings still runs, the start is refused, before any write and in check mode too (see the notes).</p>
+<p>A counting finished freeze means that a freeze ran over those paths, not that every file under them is frozen now. Files added after it ended stay online. A standing archive task sets this option to <code class="ansible-value docutils literal notranslate"><span class="pre">false</span></code>, so that it walks its tree on each run after its last freeze has ended, which also freezes again, and so ends any thaw of a file under it. A run while that freeze still runs fails, as the notes say.</p>
+<p>Likewise a counting finished thaw means that a thaw ran over those paths, not that every file under them is readable now. A later freeze of part of the paths, or an AWS copy that expires before its <code class="docutils literal notranslate"><span class="pre">copies_readable_until</span></code>, leaves files offline. <code class="ansible-value docutils literal notranslate"><span class="pre">false</span></code> thaws again once the last thaw has ended, and that is billed.</p>
+<p>The returned job’s <code class="docutils literal notranslate"><span class="pre">end_time</span></code> lets a play decide for itself.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">true</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-state"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><strong>state</strong></p>
+<a class="ansibleOptionLink" href="#parameter-state" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code> starts the job that <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><span class="std std-ref"><span class="pre">kind</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> describe, or returns a matching job that counts as done.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code> cancels each running job that <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><span class="std std-ref"><span class="pre">job_id</span></span></a></strong></code>, or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><span class="std std-ref"><span class="pre">kind</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>, names. A job that has ended, that the bridge does not list, or that is named by a mount path that holds no Frozen bridge, or by paths none of which lies on one, is no change.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code> removes the record of each ended job that <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><span class="std std-ref"><span class="pre">job_id</span></span></a></strong></code>, or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><span class="std std-ref"><span class="pre">kind</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>, names. It deletes no file and undoes no job. A job that is still running is refused, so cancel it first. A job the bridge does not list, or that is named where no Frozen bridge is, as for a cancel, is no change.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">&quot;started&quot;</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;canceled&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;absent&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-tier"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-tier"><strong>tier</strong></p>
+<a class="ansibleOptionLink" href="#parameter-tier" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The online tier a thaw on Azure brings files back to; Qumulo Core’s default is <code class="ansible-value docutils literal notranslate"><span class="pre">HOT</span></code>. A thaw on AWS takes no tier, and the module refuses one before any write, once it has read the Frozen bridge list that names the bridge’s cloud.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;HOT&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;COOL&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;COLD&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-validate_certs"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-parameter-validate-certs"><strong>validate_certs</strong></p>
+<a class="ansibleOptionLink" href="#parameter-validate_certs" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Verify the cluster’s TLS certificate.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">true</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+</ul>
+</div></td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="attributes">
+<h2><a class="toc-backref" href="#id3" role="doc-backlink">Attributes</a><a class="headerlink" href="#attributes" title="Link to this heading"></a></h2>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Attribute</p></th>
+<th class="head"><p>Support</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-action_group"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-attribute-action-group"><strong>action_group</strong></p>
+<a class="ansibleOptionLink" href="#attribute-action_group" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-property">Action group:</strong> <strong class="ansible-attribute-support-full">qumulo.cluster.qumulo</strong></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Use <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> in <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> to set the connection options for this module.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-check_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-attribute-check-mode"><strong>check_mode</strong></p>
+<a class="ansibleOptionLink" href="#attribute-check_mode" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>Check mode sends no write. It reads the version, the Frozen bridges, the bridge’s jobs and, before a start that would start a job, its running Frozen deletes. It fails every refusal that a real run makes before its write, and for a start that would start a job it reads each path’s and exclusion’s attributes and notes one that does not exist, since an earlier task may create it. It reports the change and returns the job it predicts, with a null <code class="docutils literal notranslate"><span class="pre">id</span></code>.</p>
+<p>Check mode cannot see a freeze, thaw or Frozen delete that is canceled or failed and still stopping, a job’s or a Frozen delete’s root that was renamed since it started, or a job that another client starts after the module’s reads. A real run reports what Qumulo Core refuses as Qumulo Core’s message.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Can run in check mode and return a changed status prediction without modifying the cluster.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-diff_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-attribute-diff-mode"><strong>diff_mode</strong></p>
+<a class="ansibleOptionLink" href="#attribute-diff_mode" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>For <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code>, when a job counts, before and after are both that job. When a job starts, before is an empty dict and after is the job as the task asks for it, with <code class="docutils literal notranslate"><span class="pre">id</span></code>, <code class="docutils literal notranslate"><span class="pre">state</span></code> and the counts null.</p>
+<p>For <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=canceled</span></span></a></code>, before and after list each job whose cancel landed by its ID, with its <code class="docutils literal notranslate"><span class="pre">state</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">IN_PROGRESS</span></code> before and <code class="ansible-value docutils literal notranslate"><span class="pre">CANCELED</span></code> after. In a real run a job that ended, or whose record went, before the cancel arrived shows no cancel. Check mode lists each running job that it would cancel.</p>
+<p>For <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code>, before lists, by ID, each job whose record the task removed, with the job, and after has an empty dict for each. In a real run a record another client removed first shows no removal. Check mode lists each record that it would remove.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Will return details on what has changed, or would change in check mode, when in diff mode.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-idempotent"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-attribute-idempotent"><strong>idempotent</strong></p>
+<a class="ansibleOptionLink" href="#attribute-idempotent" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-partial">partial</strong></p>
+<p>A matching job counts as done (G-ACTIONS), so a second run of a start reports no change while the first job counts. A job is an action, and each start that finds no counting job makes another. With <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing=false</span></span></a></code> no job counts, so each run starts a job, and is refused while the last one still runs.</p>
+<p>A second client can start a job between this task’s list of the jobs and its start, which the task cannot see.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>When run twice in a row outside check mode with the same arguments, the second run reports no change.</p>
+<p>This assumes that nothing else changed the cluster in between.</p>
+</div></td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="notes">
+<h2><a class="toc-backref" href="#id4" role="doc-backlink">Notes</a><a class="headerlink" href="#notes" title="Link to this heading"></a></h2>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<ul class="simple">
+<li><p>API: GET /v1/frozen/bridges/; GET and POST /v1/frozen/bridges/{filesystem_uuid}/jobs/; GET and DELETE /v1/frozen/bridges/{filesystem_uuid}/jobs/{id}; POST /v1/frozen/bridges/{filesystem_uuid}/jobs/{id}/cancel. Before a start that would start a job, GET /v1/frozen/bridges/{filesystem_uuid}/deletes/ with state=IN_PROGRESS, page after page. In check mode, for such a start, GET /v1/files/{ref}/info/attributes of each path and exclusion.</p></li>
+<li><p>Registers: G-ACTIONS.</p></li>
+<li><p>Reads need the PORTAL_SPOKE_READ privilege. A start, a cancel and a removal need PORTAL_SPOKE_WRITE, which of the built-in roles only Administrators hold. The reads of the paths’ attributes in check mode follow the permissions of the paths they read.</p></li>
+<li><p>Below Qumulo Core 7.11.0 the module refuses before any request but the version read, in every state and in check mode, with <code class="docutils literal notranslate"><span class="pre">managing</span> <span class="pre">bridges</span> <span class="pre">requires</span> <span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">7.11.0</span> <span class="pre">or</span> <span class="pre">later;</span> <span class="pre">&lt;host&gt;</span> <span class="pre">runs</span> <span class="pre">&lt;version&gt;</span></code>.</p></li>
+<li><p>A start over a path on no Frozen bridge fails the task with <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">on</span> <span class="pre">any</span> <span class="pre">Frozen</span> <span class="pre">bridge</span></code>. Paths on two Frozen bridges fail it in every state with <code class="docutils literal notranslate"><span class="pre">&lt;a&gt;</span> <span class="pre">and</span> <span class="pre">&lt;b&gt;</span> <span class="pre">lie</span> <span class="pre">on</span> <span class="pre">two</span> <span class="pre">Frozen</span> <span class="pre">bridges;</span> <span class="pre">give</span> <span class="pre">paths</span> <span class="pre">on</span> <span class="pre">one</span></code>, and so does a path on another bridge than <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> names, with <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">lies</span> <span class="pre">on</span> <span class="pre">the</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;other&gt;,</span> <span class="pre">not</span> <span class="pre">at</span> <span class="pre">&lt;mount_path&gt;</span></code>.</p></li>
+<li><p>A cancel or a removal named by <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><span class="std std-ref"><span class="pre">job_id</span></span></a></strong></code> whose <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> holds no Frozen bridge, or by <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> none of which lies on a Frozen bridge, is no change, with the note <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">is</span> <span class="pre">at</span> <span class="pre">&lt;mount_path&gt;,</span> <span class="pre">so</span> <span class="pre">there</span> <span class="pre">is</span> <span class="pre">no</span> <span class="pre">job</span> <span class="pre">to</span> <span class="pre">cancel</span></code> or <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">holds</span> <span class="pre">&lt;path&gt;,</span> <span class="pre">so</span> <span class="pre">there</span> <span class="pre">is</span> <span class="pre">no</span> <span class="pre">job</span> <span class="pre">to</span> <span class="pre">cancel</span></code>, and <code class="docutils literal notranslate"><span class="pre">remove</span></code> in place of <code class="docutils literal notranslate"><span class="pre">cancel</span></code> for <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code>. A Frozen bridge’s delete takes its jobs’ records with it, so a play that deletes a bridge and then tidies its job records can run again. <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> only some of which lie on no Frozen bridge are a mistake, and fail the task in every state with <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">on</span> <span class="pre">any</span> <span class="pre">Frozen</span> <span class="pre">bridge</span></code>, whatever their order.</p></li>
+<li><p>An empty <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> list is refused before any request but the version read. For <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code> it is Qumulo Core’s <code class="docutils literal notranslate"><span class="pre">Give</span> <span class="pre">1</span> <span class="pre">to</span> <span class="pre">256</span> <span class="pre">paths</span> <span class="pre">to</span> <span class="pre">cover,</span> <span class="pre">not</span> <span class="pre">0</span></code>, and for <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=canceled</span></span></a></code> and <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code> it is <code class="docutils literal notranslate"><span class="pre">give</span> <span class="pre">at</span> <span class="pre">least</span> <span class="pre">one</span> <span class="pre">path,</span> <span class="pre">or</span> <span class="pre">job_id,</span> <span class="pre">to</span> <span class="pre">name</span> <span class="pre">the</span> <span class="pre">jobs</span></code>.</p></li>
+<li><p>The module refuses before any write, in check mode too, the bodies that Qumulo Core refuses, in Qumulo Core’s words, in two groups, the first before the second. The first, before any request but the version read, holds the number of paths or exclusions, a path or exclusion given twice or inside another, and an exclusion not inside a path the job covers. The second, after it has read the Frozen bridge list, holds the settings that the job’s kind or the bridge’s cloud does not take and a path too long. Qumulo Core’s own order differs between these groups, since it checks the settings first and each path’s length beside its repeat check, so a task with two faults can get a different message from the one Qumulo Core would give. For a freeze that gives a tier, a priority or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-restore-days"><span class="std std-ref"><span class="pre">restore_days</span></span></a></strong></code>, the module refuses in Qumulo Core’s words, on AWS <code class="docutils literal notranslate"><span class="pre">A</span> <span class="pre">freeze</span> <span class="pre">always</span> <span class="pre">puts</span> <span class="pre">files</span> <span class="pre">in</span> <span class="pre">the</span> <span class="pre">bridge's</span> <span class="pre">archive</span> <span class="pre">class,</span> <span class="pre">so</span> <span class="pre">it</span> <span class="pre">takes</span> <span class="pre">no</span> <span class="pre">tier,</span> <span class="pre">priority</span> <span class="pre">or</span> <span class="pre">restore_days</span></code>. For a thaw on AWS it refuses a tier, a missing <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-restore-days"><span class="std std-ref"><span class="pre">restore_days</span></span></a></strong></code>, a <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-restore-days"><span class="std std-ref"><span class="pre">restore_days</span></span></a></strong></code> outside 1 to the bridge’s <code class="docutils literal notranslate"><span class="pre">restore_days_max</span></code>, and <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-priority"><span class="std std-ref"><span class="pre">priority=HIGH</span></span></a></code> on a bridge whose archive class is <code class="ansible-value docutils literal notranslate"><span class="pre">DEEP_ARCHIVE</span></code>, with <code class="docutils literal notranslate"><span class="pre">AWS</span> <span class="pre">restores</span> <span class="pre">nothing</span> <span class="pre">from</span> <span class="pre">DEEP_ARCHIVE</span> <span class="pre">at</span> <span class="pre">HIGH</span> <span class="pre">priority;</span> <span class="pre">give</span> <span class="pre">STANDARD</span> <span class="pre">or</span> <span class="pre">LOW</span></code>.</p></li>
+<li><p>With <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing=false</span></span></a></code>, a start is refused, before any write and in check mode too, while a job of the same kind, paths, exclusions and settings is still running, with <code class="docutils literal notranslate"><span class="pre">&lt;Kind&gt;</span> <span class="pre">job</span> <span class="pre">&lt;id&gt;</span> <span class="pre">over</span> <span class="pre">these</span> <span class="pre">paths</span> <span class="pre">is</span> <span class="pre">still</span> <span class="pre">in</span> <span class="pre">progress,</span> <span class="pre">and</span> <span class="pre">reuse_existing=false</span> <span class="pre">starts</span> <span class="pre">a</span> <span class="pre">job</span> <span class="pre">again</span> <span class="pre">only</span> <span class="pre">once</span> <span class="pre">it</span> <span class="pre">has</span> <span class="pre">ended.</span> <span class="pre">Wait</span> <span class="pre">for</span> <span class="pre">it</span> <span class="pre">to</span> <span class="pre">end,</span> <span class="pre">or</span> <span class="pre">cancel</span> <span class="pre">it</span> <span class="pre">with</span> <span class="pre">state=canceled</span></code>.</p></li>
+<li><p>A start is refused, before any write and in check mode too, while a job that does not match it, of either kind, runs over paths that overlap its paths, one equal to or above the other, with <code class="docutils literal notranslate"><span class="pre">&lt;Kind&gt;</span> <span class="pre">job</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">in</span> <span class="pre">progress</span> <span class="pre">over</span> <span class="pre">&lt;paths&gt;;</span> <span class="pre">a</span> <span class="pre">second</span> <span class="pre">job</span> <span class="pre">would</span> <span class="pre">skip</span> <span class="pre">as</span> <span class="pre">busy</span> <span class="pre">the</span> <span class="pre">files</span> <span class="pre">it</span> <span class="pre">has</span> <span class="pre">not</span> <span class="pre">finished,</span> <span class="pre">and</span> <span class="pre">act</span> <span class="pre">on</span> <span class="pre">those</span> <span class="pre">it</span> <span class="pre">has.</span> <span class="pre">Wait</span> <span class="pre">for</span> <span class="pre">it</span> <span class="pre">to</span> <span class="pre">end,</span> <span class="pre">or</span> <span class="pre">cancel</span> <span class="pre">it</span> <span class="pre">with</span> <span class="pre">state=canceled</span></code>. It is refused too while a Frozen delete, which <a class="reference internal" href="frozen_delete_module.html#ansible-collections-qumulo-cluster-frozen-delete-module"><span class="std std-ref">qumulo.cluster.frozen_delete</span></a> starts, runs over a path equal to, under or above one of its paths, unless the deleted path lies at or under one of its <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-exclude"><span class="std std-ref"><span class="pre">exclude</span></span></a></strong></code> paths, with <code class="docutils literal notranslate"><span class="pre">Frozen</span> <span class="pre">delete</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">deleting</span> <span class="pre">&lt;path&gt;;</span> <span class="pre">wait</span> <span class="pre">for</span> <span class="pre">it</span> <span class="pre">to</span> <span class="pre">end</span></code>, and, when the deleted path lies under one of the paths, <code class="docutils literal notranslate"><span class="pre">,</span> <span class="pre">or</span> <span class="pre">leave</span> <span class="pre">&lt;path&gt;</span> <span class="pre">out</span> <span class="pre">of</span> <span class="pre">the</span> <span class="pre">job</span> <span class="pre">with</span> <span class="pre">exclude</span></code> after it. A job that counts under <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing</span></span></a></strong></code> is returned without these reads. A Frozen delete that started after the module’s reads, or whose root was renamed after it started, can still be refused by Qumulo Core with its HTTP 409 <code class="docutils literal notranslate"><span class="pre">frozen_api_conflict_error</span></code>, which reaches the task with Qumulo Core’s message.</p></li>
+<li><p>A start is sent once. Qumulo Core answers a start on a bridge it does not serve yet, as just after the bridge’s create, with HTTP 404 <code class="docutils literal notranslate"><span class="pre">frozen_api_not_found_error</span></code> before it starts anything, and the module then sends the start again every 5 seconds while <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, counted from the first send, lasts. It then notes that the start waited and was sent again. When the next wait would pass <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, the task fails with Qumulo Core’s message and no change.</p></li>
+<li><p>A start whose answer was lost is never sent again. The module lists the jobs every 5 seconds until <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> from the loss ends, for a job with an ID above the highest one listed before the start that matches the task. It takes one as the task’s and reports <code class="docutils literal notranslate"><span class="pre">write</span> <span class="pre">reconciled</span> <span class="pre">after</span> <span class="pre">a</span> <span class="pre">lost</span> <span class="pre">connection</span></code>. Of several, the newest is taken, and a warning names the others. With none, the task fails with <code class="docutils literal notranslate"><span class="pre">changed</span></code> true, <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code> true and <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">new</span> <span class="pre">job</span> <span class="pre">over</span> <span class="pre">these</span> <span class="pre">paths</span> <span class="pre">was</span> <span class="pre">listed;</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">may</span> <span class="pre">not</span> <span class="pre">have</span> <span class="pre">reached</span> <span class="pre">the</span> <span class="pre">cluster.</span> <span class="pre">Run</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">again:</span> <span class="pre">it</span> <span class="pre">lists</span> <span class="pre">first</span></code>.</p></li>
+<li><p>A cancel is sent for each running job named, and is safe to send again, since Qumulo Core answers a canceled job’s cancel with 200, so a lost cancel is sent again and reports a change. An answer that the job has already ended is read back by ID, and reported as no change with <code class="docutils literal notranslate"><span class="pre">job</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">&lt;state&gt;,</span> <span class="pre">so</span> <span class="pre">there</span> <span class="pre">is</span> <span class="pre">nothing</span> <span class="pre">to</span> <span class="pre">cancel</span></code> for a job that is FINISHED or FAILED, and with <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">lists</span> <span class="pre">no</span> <span class="pre">job</span> <span class="pre">&lt;id&gt;</span></code> for a job whose record is gone.</p></li>
+<li><p>A removal is refused for a running job with <code class="docutils literal notranslate"><span class="pre">job</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">in</span> <span class="pre">progress;</span> <span class="pre">cancel</span> <span class="pre">it</span> <span class="pre">first</span> <span class="pre">with</span> <span class="pre">state=canceled</span></code>, before any removal, so a task that names a running job removes nothing. Qumulo Core refuses the removal of a job that it is still stopping, which can take hours, with HTTP 409 <code class="docutils literal notranslate"><span class="pre">frozen_api_conflict_error</span></code>, and the module passes that on, carrying <code class="docutils literal notranslate"><span class="pre">changed</span></code> when an earlier removal of the task landed, for the play to retry. An answer that no such job exists reads as another client’s removal, no change of this task’s, with <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">lists</span> <span class="pre">no</span> <span class="pre">job</span> <span class="pre">&lt;id&gt;</span></code>. A removal whose answer was lost is read back by listing every 5 seconds until the job is gone, which is reported as a change with <code class="docutils literal notranslate"><span class="pre">write</span> <span class="pre">reconciled</span> <span class="pre">after</span> <span class="pre">a</span> <span class="pre">lost</span> <span class="pre">connection</span></code>, or until <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, counted from the loss, ends. A job still listed then fails the task with <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code> true and a message that ends <code class="docutils literal notranslate"><span class="pre">reading</span> <span class="pre">back</span> <span class="pre">shows</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">still</span> <span class="pre">lists</span> <span class="pre">job</span> <span class="pre">&lt;id&gt;</span></code>.</p></li>
+<li><p>A task that fails after an earlier start, cancel or removal of the same task landed fails with <code class="docutils literal notranslate"><span class="pre">changed</span></code> true and a message that ends with what the task had already done.</p></li>
+</ul>
+</div>
+</section>
+<section id="examples">
+<h2><a class="toc-backref" href="#id5" role="doc-backlink">Examples</a><a class="headerlink" href="#examples" title="Link to this heading"></a></h2>
+<div class="highlight-yaml+jinja notranslate"><div class="highlight"><pre><span></span><span class="c1"># These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a</span>
+<span class="c1"># module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of</span>
+<span class="c1"># the variables, from the QUMULO_* environment variables.</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Freeze a finished project</span>
+<span class="w">  </span><span class="c1"># The paths are cluster paths on the Frozen bridge at /archive. The task returns the job as soon as Qumulo Core has</span>
+<span class="w">  </span><span class="c1"># accepted it. A second run finds the finished job as a match and changes nothing, even when files were added under</span>
+<span class="w">  </span><span class="c1"># the path since: a standing archive task sets reuse_existing to false to freeze them too. A run while its last</span>
+<span class="w">  </span><span class="c1"># freeze still runs then fails, so the play waits for that freeze with bridge_info first, or retries the task.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_job</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">FREEZE</span>
+<span class="w">    </span><span class="nt">paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">/archive/projects/2024</span><span class="p p-Indicator">]</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_freeze</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Wait for the project's freeze to end</span>
+<span class="w">  </span><span class="c1"># The module never waits, so a play waits with bridge_info and the job's ID. job_id reads that job alone instead of</span>
+<span class="w">  </span><span class="c1"># paging through the bridge's job history.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.bridge_info</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">gather_subset</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">frozen_jobs</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">project_freeze.job.mount_path</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="nt">job_id</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">project_freeze.job.id</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_freeze_job</span>
+<span class="w">  </span><span class="nt">until</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">&gt;-</span>
+<span class="w">    </span><span class="no">project_freeze_job.bridges.frozen_jobs | rejectattr('state', 'equalto', 'IN_PROGRESS') | list | length == 1</span>
+<span class="w">  </span><span class="nt">retries</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">120</span>
+<span class="w">  </span><span class="nt">delay</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Stop unless the project's freeze finished</span>
+<span class="w">  </span><span class="nt">ansible.builtin.assert</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">that</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_freeze_job.bridges.frozen_jobs[0].state == "FINISHED"</span>
+<span class="w">    </span><span class="nt">fail_msg</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">&gt;-</span>
+<span class="w">      </span><span class="no">The freeze ended </span><span class="cp">{{</span> <span class="nv">project_freeze_job.bridges.frozen_jobs</span><span class="o">[</span><span class="m">0</span><span class="o">]</span><span class="nv">.state</span> <span class="cp">}}</span><span class="no">:</span>
+<span class="w">      </span><span class="cp">{{</span> <span class="nv">project_freeze_job.bridges.frozen_jobs</span><span class="o">[</span><span class="m">0</span><span class="o">]</span><span class="nv">.failure_message</span> <span class="cp">}}</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Bring one archived report back online for a week</span>
+<span class="w">  </span><span class="c1"># On AWS a thaw makes a temporary copy of the file that stays readable for restore_days, from 1 to the bridge's</span>
+<span class="w">  </span><span class="c1"># restore_days_max. AWS bills the retrieval, and each day the copy stays. A second run while the copy is readable</span>
+<span class="w">  </span><span class="c1"># finds the finished thaw and changes nothing; reuse_existing false thaws again, billed again, and extends the copy</span>
+<span class="w">  </span><span class="c1"># to restore_days from now.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_job</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">THAW</span>
+<span class="w">    </span><span class="nt">paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">/archive/projects/2024/report.pdf</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">restore_days</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">7</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">report_thaw</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Cancel the report's thaw</span>
+<span class="w">  </span><span class="c1"># The job is matched by kind and paths, whatever its priority, since the task gives none. A thaw that finished or</span>
+<span class="w">  </span><span class="c1"># failed, or that no job matches, or a task where no Frozen bridge is, is no change with a note; one already canceled</span>
+<span class="w">  </span><span class="c1"># is no change. Canceling keeps paying for the files AWS had already accepted.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_job</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">canceled</span>
+<span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">THAW</span>
+<span class="w">    </span><span class="nt">paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">/archive/projects/2024/report.pdf</span><span class="p p-Indicator">]</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Remove the record of a finished or canceled job</span>
+<span class="w">  </span><span class="c1"># Only a job that has ended can be removed, and its files stay as they are. Qumulo Core refuses the removal of a job</span>
+<span class="w">  </span><span class="c1"># that it is still stopping, which can take hours, so the task retries on that refusal.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_job</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/archive</span>
+<span class="w">    </span><span class="nt">job_id</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">report_thaw.job.id</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">report_thaw_removed</span>
+<span class="w">  </span><span class="nt">until</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">&gt;-</span>
+<span class="w">    </span><span class="no">report_thaw_removed is not failed or report_thaw_removed.error_class | default('') != 'frozen_api_conflict_error'</span>
+<span class="w">  </span><span class="nt">retries</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">24</span>
+<span class="w">  </span><span class="nt">delay</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">600</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Preview the freeze of the project</span>
+<span class="w">  </span><span class="c1"># Check mode reads the bridge, its jobs, its running Frozen deletes and each path, and fails what a real run would</span>
+<span class="w">  </span><span class="c1"># refuse. For a job that would start, the diff shows the job as asked for, with a null id and null counts.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_job</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">FREEZE</span>
+<span class="w">    </span><span class="nt">paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">/archive/projects/2024</span><span class="p p-Indicator">]</span>
+<span class="w">  </span><span class="nt">check_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">diff</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_freeze_preview</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Show whether a freeze would start</span>
+<span class="w">  </span><span class="nt">ansible.builtin.debug</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">msg</span><span class="p">:</span><span class="w"> </span><span class="s">"a</span><span class="nv"> </span><span class="s">freeze</span><span class="nv"> </span><span class="s">would</span><span class="nv"> </span><span class="s">start:</span><span class="nv"> </span><span class="cp">{{</span> <span class="nv">project_freeze_preview.changed</span> <span class="cp">}}</span><span class="s">"</span>
+</pre></div>
+</div>
+</section>
+<section id="return-values">
+<h2><a class="toc-backref" href="#id6" role="doc-backlink">Return Values</a><a class="headerlink" href="#return-values" title="Link to this heading"></a></h2>
+<p>Common return values are documented <a class="reference external" href="https://docs.ansible.com/projects/ansible/devel/reference_appendices/common_return_values.html#common-return-values" title="(in Ansible devel)"><span class="xref std std-ref">here</span></a>, the following are the fields unique to this module:</p>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Key</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-cluster_not_ready"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-cluster-not-ready"><strong>cluster_not_ready</strong></p>
+<a class="ansibleOptionLink" href="#return-cluster_not_ready" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the client took the failure for a cluster that is not ready, as for a gateway’s 404 while a node restarts, or a name the controller’s resolver could not resolve for now. A wait polls on past it, and it tells a cluster that is not ready from one that refused. Poll past it through the <a class="reference internal" href="polled_past_test.html#ansible-collections-qumulo-cluster-polled-past-test"><span class="std std-ref">qumulo.cluster.polled_past</span></a> test.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the client takes for a cluster that is not ready</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-cluster_unanswered"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-cluster-unanswered"><strong>cluster_unanswered</strong></p>
+<a class="ansibleOptionLink" href="#return-cluster_unanswered" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused. Poll past it through the <a class="reference internal" href="polled_past_test.html#ansible-collections-qumulo-cluster-polled-past-test"><span class="std std-ref">qumulo.cluster.polled_past</span></a> test.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure because the cluster did not answer</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-error_class"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-error-class"><strong>error_class</strong></p>
+<a class="ansibleOptionLink" href="#return-error_class" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The error class the cluster named for that request, or <code class="ansible-value docutils literal notranslate"><span class="pre">unknown</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the cluster answered with an HTTP error</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">&quot;frozen_api_conflict_error&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job"><strong>job</strong></p>
+<a class="ansibleOptionLink" href="#return-job" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The job the task started, or found when it counted as done, in the same shape as the jobs of <a class="reference internal" href="bridge_info_module.html#ansible-collections-qumulo-cluster-bridge-info-module"><span class="std std-ref">qumulo.cluster.bridge_info</span></a>.</p>
+<p>In check mode, for a job the task would start, it is the job as the task asks for it. Its <code class="docutils literal notranslate"><span class="pre">id</span></code> and <code class="docutils literal notranslate"><span class="pre">state</span></code> are null, and so are <code class="docutils literal notranslate"><span class="pre">all_files_started</span></code>, <code class="docutils literal notranslate"><span class="pre">estimate</span></code>, <code class="docutils literal notranslate"><span class="pre">counts</span></code>, <code class="docutils literal notranslate"><span class="pre">skipped</span></code>, <code class="docutils literal notranslate"><span class="pre">failure_message</span></code>, <code class="docutils literal notranslate"><span class="pre">failure_reason</span></code>, <code class="docutils literal notranslate"><span class="pre">start_time</span></code>, <code class="docutils literal notranslate"><span class="pre">end_time</span></code> and <code class="docutils literal notranslate"><span class="pre">copies_readable_until</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">{&quot;all_files_started&quot;:</span> <span class="pre">false,</span> <span class="pre">&quot;copies_readable_until&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;counts&quot;:</span> <span class="pre">{&quot;bytes_deleted&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;bytes_done&quot;:</span> <span class="pre">536870912,</span> <span class="pre">&quot;bytes_started&quot;:</span> <span class="pre">1342177280,</span> <span class="pre">&quot;files_deleted&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;files_done&quot;:</span> <span class="pre">120,</span> <span class="pre">&quot;files_started&quot;:</span> <span class="pre">300},</span> <span class="pre">&quot;end_time&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;estimate&quot;:</span> <span class="pre">{&quot;bucket_bytes&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;cluster_bytes&quot;:</span> <span class="pre">5368709120,</span> <span class="pre">&quot;files&quot;:</span> <span class="pre">1200},</span> <span class="pre">&quot;exclude&quot;:</span> <span class="pre">[],</span> <span class="pre">&quot;failure_message&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;failure_reason&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;id&quot;:</span> <span class="pre">&quot;21&quot;,</span> <span class="pre">&quot;kind&quot;:</span> <span class="pre">&quot;FREEZE&quot;,</span> <span class="pre">&quot;mount_path&quot;:</span> <span class="pre">&quot;/archive&quot;,</span> <span class="pre">&quot;paths&quot;:</span> <span class="pre">[&quot;/archive/projects/2024&quot;],</span> <span class="pre">&quot;priority&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;restore_days&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;skipped&quot;:</span> <span class="pre">{&quot;already_frozen&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;busy&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;changed_while_archived&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;key_holds_archive&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;key_holds_online_object&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;key_too_long&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;not_frozen&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;symlinks&quot;:</span> <span class="pre">0},</span> <span class="pre">&quot;start_time&quot;:</span> <span class="pre">&quot;2026-12-09T10:00:00Z&quot;,</span> <span class="pre">&quot;state&quot;:</span> <span class="pre">&quot;IN_PROGRESS&quot;,</span> <span class="pre">&quot;tier&quot;:</span> <span class="pre">null}</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/all_files_started"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-all-files-started"><strong>all_files_started</strong></p>
+<a class="ansibleOptionLink" href="#return-job/all_files_started" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>Whether the job has started work on every file it covers.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/copies_readable_until"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-copies-readable-until"><strong>copies_readable_until</strong></p>
+<a class="ansibleOptionLink" href="#return-job/copies_readable_until" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>For a thaw on AWS that has ended, the time until which the restored copies stay readable. <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> otherwise.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/counts"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-counts"><strong>counts</strong></p>
+<a class="ansibleOptionLink" href="#return-job/counts" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The work the job has done, as the integers <code class="docutils literal notranslate"><span class="pre">files_started</span></code>, <code class="docutils literal notranslate"><span class="pre">bytes_started</span></code>, <code class="docutils literal notranslate"><span class="pre">files_done</span></code>, <code class="docutils literal notranslate"><span class="pre">bytes_done</span></code>, <code class="docutils literal notranslate"><span class="pre">files_deleted</span></code> and <code class="docutils literal notranslate"><span class="pre">bytes_deleted</span></code>. <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> in check mode, for a job the task would start.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/end_time"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-end-time"><strong>end_time</strong></p>
+<a class="ansibleOptionLink" href="#return-job/end_time" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>When the job ended, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> while it runs.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/estimate"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-estimate"><strong>estimate</strong></p>
+<a class="ansibleOptionLink" href="#return-job/estimate" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The size the job expects, with the integers <code class="docutils literal notranslate"><span class="pre">files</span></code>, <code class="docutils literal notranslate"><span class="pre">cluster_bytes</span></code> and <code class="docutils literal notranslate"><span class="pre">bucket_bytes</span></code>.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> when the cluster gives no estimate.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/exclude"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-exclude"><strong>exclude</strong></p>
+<a class="ansibleOptionLink" href="#return-job/exclude" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The cluster paths the job leaves out.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/failure_message"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-failure-message"><strong>failure_message</strong></p>
+<a class="ansibleOptionLink" href="#return-job/failure_message" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The cluster’s message for a job that failed, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/failure_reason"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-failure-reason"><strong>failure_reason</strong></p>
+<a class="ansibleOptionLink" href="#return-job/failure_reason" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The reason a job failed, <code class="ansible-value docutils literal notranslate"><span class="pre">CAPACITY_UNAVAILABLE</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">OTHER</span></code>, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> for a job that has not failed.</p>
+<p>A reason this collection does not know reads as <code class="ansible-value docutils literal notranslate"><span class="pre">OTHER</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/id"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-id"><strong>id</strong></p>
+<a class="ansibleOptionLink" href="#return-job/id" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The ID of the job, as a string. <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> in check mode, for a job the task would start.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/kind"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-kind"><strong>kind</strong></p>
+<a class="ansibleOptionLink" href="#return-job/kind" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">FREEZE</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">THAW</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/mount_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-mount-path"><strong>mount_path</strong></p>
+<a class="ansibleOptionLink" href="#return-job/mount_path" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The path of the Frozen bridge the job runs on.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/paths"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-paths"><strong>paths</strong></p>
+<a class="ansibleOptionLink" href="#return-job/paths" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The cluster paths the job works on.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/priority"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-priority"><strong>priority</strong></p>
+<a class="ansibleOptionLink" href="#return-job/priority" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The priority of the job as the cluster reports it, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/restore_days"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-restore-days"><strong>restore_days</strong></p>
+<a class="ansibleOptionLink" href="#return-job/restore_days" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The days a thaw on AWS keeps the restored copies readable, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/skipped"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-skipped"><strong>skipped</strong></p>
+<a class="ansibleOptionLink" href="#return-job/skipped" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The files the job skipped, by reason, as the integers <code class="docutils literal notranslate"><span class="pre">symlinks</span></code>, <code class="docutils literal notranslate"><span class="pre">busy</span></code>, <code class="docutils literal notranslate"><span class="pre">already_frozen</span></code>, <code class="docutils literal notranslate"><span class="pre">not_frozen</span></code>, <code class="docutils literal notranslate"><span class="pre">key_too_long</span></code>, <code class="docutils literal notranslate"><span class="pre">key_holds_archive</span></code>, <code class="docutils literal notranslate"><span class="pre">changed_while_archived</span></code> and <code class="docutils literal notranslate"><span class="pre">key_holds_online_object</span></code>. <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> in check mode, for a job the task would start.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/start_time"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-start-time"><strong>start_time</strong></p>
+<a class="ansibleOptionLink" href="#return-job/start_time" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>When the job started, as the cluster reports it.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/state"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-state"><strong>state</strong></p>
+<a class="ansibleOptionLink" href="#return-job/state" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The state of the job, <code class="ansible-value docutils literal notranslate"><span class="pre">IN_PROGRESS</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">FINISHED</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">CANCELED</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">FAILED</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-job/tier"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-job-tier"><strong>tier</strong></p>
+<a class="ansibleOptionLink" href="#return-job/tier" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The online tier a thaw on Azure brings files back to. <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> for a freeze and for a thaw on AWS.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-jobs"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-jobs"><strong>jobs</strong></p>
+<a class="ansibleOptionLink" href="#return-jobs" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The jobs the task named, each in the shape of <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-return-job"><span class="std std-ref"><span class="pre">job</span></span></a></code>, in the order the bridge listed them. An empty list when no job matched.</p>
+<p>For <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=canceled</span></span></a></code>, a job that the task canceled is as Qumulo Core reports it after the cancel, with <code class="docutils literal notranslate"><span class="pre">state</span></code> <code class="ansible-value docutils literal notranslate"><span class="pre">CANCELED</span></code>. A job that ended before the cancel arrived is as the module read it back, with its <code class="docutils literal notranslate"><span class="pre">state</span></code> <code class="ansible-value docutils literal notranslate"><span class="pre">FINISHED</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">FAILED</span></code>. Every other job is as it was listed. In check mode, no job has been canceled yet, so each is as it was listed.</p>
+<p>For <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code>, each job whose record the task removed, as it was listed before. In check mode, each whose record it would remove.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=canceled</span></span></a></code> or <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[{&quot;all_files_started&quot;:</span> <span class="pre">false,</span> <span class="pre">&quot;copies_readable_until&quot;:</span> <span class="pre">&quot;2026-12-17T00:00:00Z&quot;,</span> <span class="pre">&quot;counts&quot;:</span> <span class="pre">{&quot;bytes_deleted&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;bytes_done&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;bytes_started&quot;:</span> <span class="pre">4096,</span> <span class="pre">&quot;files_deleted&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;files_done&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;files_started&quot;:</span> <span class="pre">1},</span> <span class="pre">&quot;end_time&quot;:</span> <span class="pre">&quot;2026-12-09T10:06:00Z&quot;,</span> <span class="pre">&quot;estimate&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;exclude&quot;:</span> <span class="pre">[],</span> <span class="pre">&quot;failure_message&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;failure_reason&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;id&quot;:</span> <span class="pre">&quot;22&quot;,</span> <span class="pre">&quot;kind&quot;:</span> <span class="pre">&quot;THAW&quot;,</span> <span class="pre">&quot;mount_path&quot;:</span> <span class="pre">&quot;/archive&quot;,</span> <span class="pre">&quot;paths&quot;:</span> <span class="pre">[&quot;/archive/projects/2024/report.pdf&quot;],</span> <span class="pre">&quot;priority&quot;:</span> <span class="pre">&quot;STANDARD&quot;,</span> <span class="pre">&quot;restore_days&quot;:</span> <span class="pre">7,</span> <span class="pre">&quot;skipped&quot;:</span> <span class="pre">{&quot;already_frozen&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;busy&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;changed_while_archived&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;key_holds_archive&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;key_holds_online_object&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;key_too_long&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;not_frozen&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;symlinks&quot;:</span> <span class="pre">0},</span> <span class="pre">&quot;start_time&quot;:</span> <span class="pre">&quot;2026-12-09T10:05:00Z&quot;,</span> <span class="pre">&quot;state&quot;:</span> <span class="pre">&quot;CANCELED&quot;,</span> <span class="pre">&quot;tier&quot;:</span> <span class="pre">null}]</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-maybe_applied"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-maybe-applied"><strong>maybe_applied</strong></p>
+<a class="ansibleOptionLink" href="#return-maybe_applied" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the connection was lost after a start or a removal was sent, and reading back did not confirm the outcome. The module never sends a start again after such a loss, and fails with <code class="docutils literal notranslate"><span class="pre">changed</span></code> true.</p>
+<p>After a lost start, when no new matching job was listed within <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, or when a read made to read it back failed.</p>
+<p>After a lost removal, when the job was still listed when <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> ended, or when a read made to read it back failed.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on such a failure</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-notes"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-notes"><strong>notes</strong></p>
+<a class="ansibleOptionLink" href="#return-notes" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>What the module noticed.</p>
+<p><code class="docutils literal notranslate"><span class="pre">nothing</span> <span class="pre">exists</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">yet,</span> <span class="pre">so</span> <span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">will</span> <span class="pre">refuse</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">unless</span> <span class="pre">an</span> <span class="pre">earlier</span> <span class="pre">task</span> <span class="pre">creates</span> <span class="pre">it</span></code>, in check mode, for each path or exclusion of a start that does not exist.</p>
+<p><code class="docutils literal notranslate"><span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">did</span> <span class="pre">not</span> <span class="pre">serve</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">yet,</span> <span class="pre">as</span> <span class="pre">just</span> <span class="pre">after</span> <span class="pre">its</span> <span class="pre">create,</span> <span class="pre">so</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">waited</span> <span class="pre">and</span> <span class="pre">was</span> <span class="pre">sent</span> <span class="pre">again</span> <span class="pre">&lt;n&gt;</span> <span class="pre">time</span></code>, with <code class="docutils literal notranslate"><span class="pre">times</span></code> for more than one.</p>
+<p><code class="docutils literal notranslate"><span class="pre">write</span> <span class="pre">reconciled</span> <span class="pre">after</span> <span class="pre">a</span> <span class="pre">lost</span> <span class="pre">connection</span></code> when a read showed that a start or a removal whose answer was lost took effect.</p>
+<p><code class="docutils literal notranslate"><span class="pre">job</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">&lt;state&gt;,</span> <span class="pre">so</span> <span class="pre">there</span> <span class="pre">is</span> <span class="pre">nothing</span> <span class="pre">to</span> <span class="pre">cancel</span></code> for a job that is FINISHED or FAILED.</p>
+<p><code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">lists</span> <span class="pre">no</span> <span class="pre">job</span> <span class="pre">&lt;id&gt;</span></code> for a <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><span class="std std-ref"><span class="pre">job_id</span></span></a></strong></code> the bridge does not list, or whose record was removed before the cancel or the removal reached it, and <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">lists</span> <span class="pre">no</span> <span class="pre">&lt;kind&gt;</span> <span class="pre">job</span> <span class="pre">over</span> <span class="pre">&lt;paths&gt;</span></code> when <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-kind"><span class="std std-ref"><span class="pre">kind</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> match no job.</p>
+<p><code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">is</span> <span class="pre">at</span> <span class="pre">&lt;mount_path&gt;,</span> <span class="pre">so</span> <span class="pre">there</span> <span class="pre">is</span> <span class="pre">no</span> <span class="pre">job</span> <span class="pre">to</span> <span class="pre">cancel</span></code> for a cancel by <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-job-id"><span class="std std-ref"><span class="pre">job_id</span></span></a></strong></code> whose <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> holds no Frozen bridge, and <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">holds</span> <span class="pre">&lt;path&gt;,</span> <span class="pre">so</span> <span class="pre">there</span> <span class="pre">is</span> <span class="pre">no</span> <span class="pre">job</span> <span class="pre">to</span> <span class="pre">cancel</span></code> for a cancel by <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> none of which lies on a Frozen bridge, with <code class="docutils literal notranslate"><span class="pre">remove</span></code> in place of <code class="docutils literal notranslate"><span class="pre">cancel</span></code> for <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when there is something to note</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[&quot;the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">/archive</span> <span class="pre">lists</span> <span class="pre">no</span> <span class="pre">THAW</span> <span class="pre">job</span> <span class="pre">over</span> <span class="pre">/archive/projects/2024/report.pdf&quot;]</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-reused"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-reused"><strong>reused</strong></p>
+<a class="ansibleOptionLink" href="#return-reused" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when a matching job counted as done, so no job started and <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-return-job"><span class="std std-ref"><span class="pre">job</span></span></a></code> is that job.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">false</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-status"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-job-module-return-status"><strong>status</strong></p>
+<a class="ansibleOptionLink" href="#return-status" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The HTTP status of a request answered with an error, by the cluster or by a reverse proxy or a load balancer at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, such as a refused start.</p>
+<p>After a write whose answer was lost, it is the status of the request that failed after it, usually the read-back.</p>
+<p>The collection-wide return keys are listed in <code class="docutils literal notranslate"><span class="pre">docs/reference/README.md</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the cluster, or a proxy at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-job-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, answered with an HTTP error</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">409</span></code></p>
+</div></td>
+</tr>
+</tbody>
+</table>
+<section id="authors">
+<h3>Authors<a class="headerlink" href="#authors" title="Link to this heading"></a></h3>
+<ul class="simple">
+<li><p>Qumulo, Inc. (&#64;Qumulo)</p></li>
+</ul>
+</section>
+<section id="collection-links">
+<h3>Collection links<a class="headerlink" href="#collection-links" title="Link to this heading"></a></h3>
+<ul class="ansible-links">
+<li><span><a aria-role="button" class="ansible-link reference external" href="https://github.com/Qumulo/qumulo-ansible/issues" rel="noopener external" target="_blank">Issue Tracker</a></span></li>
+<li><span><a aria-role="button" class="ansible-link reference external" href="https://github.com/Qumulo/qumulo-ansible" rel="noopener external" target="_blank">Repository (Sources)</a></span></li>
+</ul>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          
+
+<footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="frozen_delete_module.html" class="btn btn-neutral float-left" title="qumulo.cluster.frozen_delete module – Start, cancel or remove a Frozen delete, which deletes files and folders on a Frozen bridge" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="ftp_info_module.html" class="btn btn-neutral float-right" title="qumulo.cluster.ftp_info module – Read a Qumulo cluster’s FTP settings and each node’s FTP server status" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright Qumulo, Inc..</p>
+  </div>
+
+  
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script><!-- extra footer elements for Ansible beyond RTD Sphinx Theme -->
+
+</body>
+</html>

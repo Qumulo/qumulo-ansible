@@ -1,0 +1,660 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>qumulo.cluster.object_portal_refresh module – Refresh one file or directory of an object portal bridge from its bucket now &mdash; qumulo.cluster  documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=41de9001" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/css/ansible.css?v=b54c304f" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/antsibull-minimal.css" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/css/rtd-ethical-ads.css?v=289b023e" />
+
+  
+    <link rel="shortcut icon" href="../../../_static/images/Ansible-Mark-RGB_Black.png"/>
+      <script src="../../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../../_static/documentation_options.js?v=7f41d439"></script>
+      <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../_static/js/theme.js"></script>
+    <link rel="search" title="Search" href="../../../search.html" />
+    <link rel="next" title="qumulo.cluster.portal_eviction_settings module – Manage the free-capacity threshold at which a cluster evicts cached spoke data" href="portal_eviction_settings_module.html" />
+    <link rel="prev" title="qumulo.cluster.object_portal_bridge module – Manage an object portal bridge, a directory that shows a bucket’s objects as files" href="object_portal_bridge_module.html" /><!-- extra head elements for Ansible beyond RTD Sphinx Theme -->
+
+
+
+
+</head>
+
+<body class="wy-body-for-nav"><!-- extra body elements for Ansible beyond RTD Sphinx Theme -->
+
+<div class="DocSite-globalNav ansibleNav">
+  <ul>
+    <li><a href="https://www.ansible.com/blog" target="_blank">Blog</a></li>
+    <li><a href="https://forum.ansible.com/" target="_blank">Ansible community forum</a></li>
+    <li><a href="https://docs.ansible.com/" target="_blank">Documentation</a></li>
+  </ul>
+</div>
+
+<a class="DocSite-nav" href="../../../index.html" style="padding-bottom: 30px;">
+
+  <img class="DocSiteNav-logo"
+    src="../../../_static/images/Ansible-Mark-RGB_White.png"
+    alt="Ansible Logo">
+  <div class="DocSiteNav-title">qumulo.cluster documentation</div>
+</a>
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../../index.html" class="icon icon-home">
+            qumulo.cluster
+          </a><!--- Based on https://github.com/rtfd/sphinx_rtd_theme/pull/438/files -->
+
+<div class="version">
+  
+    
+  
+</div>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../../search.html" method="get">
+    <label class="sr-only" for="q">Search docs:</label>
+    <input type="text" class="st-default-search-input" id="q" name="q" placeholder="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+  
+              <p class="caption" role="heading"><span class="caption-text">Tutorials</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../tutorials/first-cluster.html">Your first cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../tutorials/first-fleet.html">Your first fleet</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">How-to guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/install-the-collection.html">Install and pin the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/set-up-inventory.html">Set up an inventory for your clusters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/store-secrets.html">Keep secrets out of the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/adopt-a-cluster.html">Adopt a cluster you already run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/terraform.html">Use a Terraform root’s output as the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/respond-to-a-refusal.html">Respond to a refusal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/inventory-recipes.html">Declare common settings in the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/tenants.html">Manage tenants</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/active-directory.html">Join a cluster to Active Directory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/nexus.html">Register a cluster with Nexus</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/replicate-a-directory.html">Replicate a directory to another cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/licensing.html">License an edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/edge-sizing.html">Size and resize an edge’s cache</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/clone-edge.html">Clone an edge’s configuration onto a new edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/edge-rebuild.html">Rebuild an unprotected edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/restore-replica.html">Restore a rebuilt edge’s data from its replica</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/fail-over-replication.html">Fail over to a replica, and fail back</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/upgrade.html">Upgrade a fleet</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/resume-an-upgrade.html">Recover an upgrade that stopped</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-admin-password.html">Rotate the admin password</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-access-token.html">Rotate the access token a host connects with</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-encryption-key.html">Rotate the encryption key</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/snapshot-before-a-change.html">Take a snapshot before a change</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-lock-keys.html">Manage the keys that lock snapshots</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/pipeline.html">Run the playbooks from a pipeline</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/README.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/variables.html">Inventory variables</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/terraform-inventory.html">The Terraform inventory plugin</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/capture-and-clone.html">What capture and clone read and write</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/upgrade.html">The upgrade: variables, steps and files</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/playbooks-and-roles.html">Playbooks and roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/tested-versions.html">Tested Qumulo Core versions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/gaps.html">Gap register</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/quirks.html">Quirk register</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Explanation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/architecture.html">Architecture of the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/authentication.html">Authentication, trust and secrets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/state-management.html">State management</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/refusals-and-guards.html">Refusals and guards</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/edges-and-portals.html">Edges, hubs and portals</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/licensing-and-capacity.html">Licensing and capacity</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/rebuilds.html">Rebuilds</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/replication.html">Replication</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/upgrades.html">How upgrades work</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/terraform-ownership.html">Terraform ownership</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/multitenancy.html">Tenants and the continuity rule</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/identity.html">Identity and Active Directory</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Plugin reference</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="../../index.html">Collection Index</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="../index.html">Collections in the Qumulo Namespace</a><ul class="current">
+<li class="toctree-l3 current"><a class="reference internal" href="index.html">Qumulo.Cluster</a><ul class="current">
+<li class="toctree-l4"><a class="reference internal" href="index.html#description">Description</a></li>
+<li class="toctree-l4 current"><a class="reference internal" href="index.html#plugin-index">Plugin Index</a></li>
+<li class="toctree-l4"><a class="reference internal" href="index.html#role-index">Role Index</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_filter.html">Index of all Filter Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
+</ul>
+<!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../../index.html">qumulo.cluster</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../../index.html">Collection Index</a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Collections in the Qumulo Namespace</a></li>
+          <li class="breadcrumb-item"><a href="index.html">Qumulo.Cluster</a></li>
+      <li class="breadcrumb-item active">qumulo.cluster.object_portal_refresh module – Refresh one file or directory of an object portal bridge from its bucket now</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+
+  
+           <div itemprop="articleBody">
+             
+  <span class="target" id="ansible-collections-qumulo-cluster-object-portal-refresh-module"></span><section id="qumulo-cluster-object-portal-refresh-module-refresh-one-file-or-directory-of-an-object-portal-bridge-from-its-bucket-now">
+<h1>qumulo.cluster.object_portal_refresh module – Refresh one file or directory of an object portal bridge from its bucket now<a class="headerlink" href="#qumulo-cluster-object-portal-refresh-module-refresh-one-file-or-directory-of-an-object-portal-bridge-from-its-bucket-now" title="Link to this heading"></a></h1>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.3.0).</p>
+<p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
+To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
+<p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
+<p>To use it in a playbook, specify: <code class="code docutils literal notranslate"><span class="pre">qumulo.cluster.object_portal_refresh</span></code>.</p>
+</div>
+<p class="ansible-version-added">New in qumulo.cluster 0.3.0</p>
+<nav class="contents local" id="contents">
+<ul class="simple">
+<li><p><a class="reference internal" href="#synopsis" id="id1">Synopsis</a></p></li>
+<li><p><a class="reference internal" href="#parameters" id="id2">Parameters</a></p></li>
+<li><p><a class="reference internal" href="#attributes" id="id3">Attributes</a></p></li>
+<li><p><a class="reference internal" href="#notes" id="id4">Notes</a></p></li>
+<li><p><a class="reference internal" href="#examples" id="id5">Examples</a></p></li>
+<li><p><a class="reference internal" href="#return-values" id="id6">Return Values</a></p></li>
+</ul>
+</nav>
+<section id="synopsis">
+<h2><a class="toc-backref" href="#id1" role="doc-backlink">Synopsis</a><a class="headerlink" href="#synopsis" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>Brings one file or directory of the bridge at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> up to date with its object in the bucket now, rather than when the bucket’s change notification arrives, creating or updating the file to match the object. It works on a bridge that has no notification queue.</p></li>
+<li><p>Bridges are a preview feature of Qumulo Core: they may change in later releases, and a cluster can create one only when its license includes bridges or Qumulo has set the cluster up for them.</p></li>
+<li><p>The bridge is named by <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code>. The module sends the bucket URI as the bridge stores it, so the task never gives a bucket.</p></li>
+<li><p>A refresh of an object that is no longer in the bucket deletes the file. A refresh of a directory’s marker key whose object is gone removes the directory only when no file or directory is left under it, and then any parents left empty. A file a client changed on the cluster is kept, as long as the bucket still holds the object version the file was read from.</p></li>
+<li><p>On a bridge created with <code class="docutils literal notranslate"><span class="pre">metadata_import</span></code> <code class="ansible-value docutils literal notranslate"><span class="pre">OFF</span></code>, a refresh changes no metadata, whatever <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><span class="std std-ref"><span class="pre">mode</span></span></a></strong></code>. <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><span class="std std-ref"><span class="pre">mode=OVERWRITE</span></span></a></code> discards the owners, permissions, times and DOS attributes changed on the cluster that the object carries, and leaves alone those it does not carry. It cannot be undone, and it does so again on every rerun of the task.</p></li>
+<li><p>A refresh is an action, not a state. Qumulo Core’s answer does not say whether the file changed, so every run reports a change (G-ACTIONS).</p></li>
+<li><p>A refresh does not pause file access.</p></li>
+<li><p>The module needs Qumulo Core 7.11.0 or later, on an object-backed cluster, such as Cloud Native Qumulo.</p></li>
+</ul>
+</section>
+<section id="parameters">
+<h2><a class="toc-backref" href="#id2" role="doc-backlink">Parameters</a><a class="headerlink" href="#parameters" title="Link to this heading"></a></h2>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Parameter</p></th>
+<th class="head"><p>Comments</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><strong>api_host</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_host" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Address or name of the Qumulo cluster’s REST API.</p>
+<p>An IPv6 address is given bare, as <code class="ansible-value docutils literal notranslate"><span class="pre">fd00::5</span></code>; the URL puts it in brackets.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_password"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-password"><strong>api_password</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_password" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Password of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>.</p>
+<p>Set exactly one of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>. An empty string counts as unset.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_port"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-port"><strong>api_port</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_port" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>TCP port of the REST API.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_PORT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">8000</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_token"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-token"><strong>api_token</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_token" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>An access token, sent in place of logging in.</p>
+<p>An access token is bound to one cluster and does not survive a rebuild.</p>
+<p>Set exactly one of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>. An empty string counts as unset.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_username"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-username"><strong>api_username</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_username" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>User that logs in with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code>.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_USERNAME</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">&quot;admin&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-ca_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-ca-path"><strong>ca_path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-ca_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">path</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>PEM file of the certificate authority that signed the cluster’s certificate.</p>
+<p>On Python 3.13 and later this must be a CA certificate, with basic constraints.</p>
+<p>A bare self-signed leaf certificate cannot be pinned here on Python 3.13 and later; such a cluster is reached only with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs=false</span></span></a></code>.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-cluster"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><strong>cluster</strong></p>
+<a class="ansibleOptionLink" href="#parameter-cluster" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+<p><em class="ansible-option-versionadded">added in qumulo.cluster 0.2.0</em></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The name of an inventory host. The task connects with that host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables.</p>
+<p>The collection’s action plugin reads it on the controller before the module runs. It fills the connection options from the host’s variables, removes <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, and runs the module, which never receives it. A module that receives it fails before it sends a request.</p>
+<p>When <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> names the play’s own host (<code class="docutils literal notranslate"><span class="pre">inventory_hostname</span></code>), the variables are the task’s own, which are inventory, group, play, <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, role, block and include variables, facts set earlier with <code class="docutils literal notranslate"><span class="pre">set_fact</span></code>, and extra variables.</p>
+<p>When it names any other host, the variables are that host’s inventory and group variables, its facts, variables from <code class="docutils literal notranslate"><span class="pre">include_vars</span></code>, and the extra variables, rendered in that host’s own variables. That host’s play variables, <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, role variables and role defaults are not seen, nor are <code class="docutils literal notranslate"><span class="pre">hostvars</span></code> and <code class="docutils literal notranslate"><span class="pre">vars</span></code>, so a variable of that host that reads either is refused as naming an undefined variable. A name that is not in the inventory is refused, <code class="docutils literal notranslate"><span class="pre">localhost</span></code> included unless it is the play’s own host.</p>
+<p><code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_port</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-port"><span class="std std-ref"><span class="pre">api_port</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_username</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_token</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_validate_certs</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_ca_path</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-ca-path"><span class="std std-ref"><span class="pre">ca_path</span></span></a></strong></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-expected-cluster-uuid"><span class="std std-ref"><span class="pre">expected_cluster_uuid</span></span></a></strong></code>. The option of a variable that is missing, null, empty or renders to <code class="docutils literal notranslate"><span class="pre">omit</span></code> is left out, so the module reads its <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variable, or takes its default, as for a task that does not give it, when the run can reach one cluster, one host whose <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_api_host</span></code> is set, every host of the play counting too for a host whose address in use a play or task variable gives. With more than one, the controller’s <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PORT</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_USERNAME</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS</span></code> and <code class="docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> fill no host. A host that leaves one of those settings unset while its variable is exported, and its connection would use it, fails the task, a token login never using the user, and one whose variable is not exported, or is empty, takes the module’s default. <code class="docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> and the timeouts apply in any inventory. A host that sets one of <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_api_token</span></code> gets the other as an empty value, which keeps its environment variable out. A host with no <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>, or an empty one, fails the task; <code class="docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> never stands in for it.</p>
+<p>Of the connection options, only <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> may be given beside <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, whichever host it names. Any other connection option beside it fails the task, even when <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> names the play’s own host, and so does one that <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> adds. A connection option given as null or an empty string counts as not given.</p>
+<p>No environment variable sets <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>. Every host of the inventory counts toward its clusters, whatever the play’s hosts and <code class="docutils literal notranslate"><span class="pre">--limit</span></code>, a host added with <code class="docutils literal notranslate"><span class="pre">add_host</span></code> included, and two hosts are two clusters whatever their addresses.</p>
+<p>A task without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> that gives no <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> takes the connection from the play host’s own variables, as above, when that host has any of the <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> connection variables. An <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-port"><span class="std std-ref"><span class="pre">api_port</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-ca-path"><span class="std std-ref"><span class="pre">ca_path</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-expected-cluster-uuid"><span class="std std-ref"><span class="pre">expected_cluster_uuid</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> that the task gives, or that <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> adds, wins over the host’s. A task that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code> with a value fails instead, and an option given as null or an empty string counts as not given. A task that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> as null or an empty string fails whatever the play host has. Any other task without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, one that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> with a value or whose play host has none of those variables, runs with the options the task and its <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> give, and the module reads the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variables for the rest. A task of one of this collection’s roles that gives neither <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> nor <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, on a play host with none of those variables, fails instead.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-expected_cluster_uuid"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-expected-cluster-uuid"><strong>expected_cluster_uuid</strong></p>
+<a class="ansibleOptionLink" href="#parameter-expected_cluster_uuid" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The UUID the cluster at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> must have.</p>
+<p>Before the first credentials are sent, the module reads the cluster’s UUID from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/node/state</span></code>, which needs no login, and fails when it differs, so that no credentials are sent to the wrong cluster. On a mismatch the task fails with <code class="docutils literal notranslate"><span class="pre">live_cluster_uuid</span></code> and <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code> in its result.</p>
+<p>A module given a password reads the UUID again before each later login, after a 401 or after a login that got no session token, and logs in only when it still matches.</p>
+<p>An empty value disables this identity guard, and a module that logs in warns.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-key"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-key"><strong>key</strong></p>
+<a class="ansibleOptionLink" href="#parameter-key" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The object’s full name in the bucket, its key prefix included, such as <code class="ansible-value docutils literal notranslate"><span class="pre">results/run-17.csv</span></code> for a bridge whose key prefix is <code class="ansible-value docutils literal notranslate"><span class="pre">results/</span></code>.</p>
+<p>A directory is named by its marker key, which ends with the bridge’s delimiter.</p>
+<p>It must lie under the bridge’s key prefix, compared exactly, case included. A bridge with no key prefix covers the whole bucket. It is refused when empty.</p>
+<p>It is refused when it is the key prefix itself, which names the bridge’s own directory, and when the delimiter follows the key prefix at once, such as <code class="ansible-value docutils literal notranslate"><span class="pre">results//run-17.csv</span></code>, which names no file or directory. On a bridge with no key prefix, that is a key that begins with the delimiter, such as <code class="ansible-value docutils literal notranslate"><span class="pre">/run-17.csv</span></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><strong>mode</strong></p>
+<a class="ansibleOptionLink" href="#parameter-mode" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>How the file’s attributes are brought up to date. Either mode brings the file’s content up to date with the object.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">MERGE</span></code> keeps the attributes that were changed on the cluster.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">OVERWRITE</span></code> replaces every attribute the object carries with the object’s, and cannot be undone.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">&quot;MERGE&quot;</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;OVERWRITE&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-mount_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mount-path"><strong>mount_path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-mount_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The bridge’s directory, an absolute path. It names the bridge.</p>
+<p>A path inside a bridge is not a bridge, so the task fails with <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">bridge</span> <span class="pre">is</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-request_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-request-timeout"><strong>request_timeout</strong></p>
+<a class="ansibleOptionLink" href="#parameter-request_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Seconds to wait for one HTTP response.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_REQUEST_TIMEOUT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">60</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-retry_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-retry-timeout"><strong>retry_timeout</strong></p>
+<a class="ansibleOptionLink" href="#parameter-retry_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Seconds to keep retrying a request that is safe to resend, after a lost connection or an HTTP 502, 503 or 504.</p>
+<p>It bounds the whole request. The identity read and the login that a request makes first share it with the request itself, and each is still sent once when the time is used up.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_RETRY_TIMEOUT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">300</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-validate_certs"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-validate-certs"><strong>validate_certs</strong></p>
+<a class="ansibleOptionLink" href="#parameter-validate_certs" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Verify the cluster’s TLS certificate.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">true</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+</ul>
+</div></td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="attributes">
+<h2><a class="toc-backref" href="#id3" role="doc-backlink">Attributes</a><a class="headerlink" href="#attributes" title="Link to this heading"></a></h2>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Attribute</p></th>
+<th class="head"><p>Support</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-action_group"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-attribute-action-group"><strong>action_group</strong></p>
+<a class="ansibleOptionLink" href="#attribute-action_group" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-property">Action group:</strong> <strong class="ansible-attribute-support-full">qumulo.cluster.qumulo</strong></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Use <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> in <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> to set the connection options for this module.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-check_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-attribute-check-mode"><strong>check_mode</strong></p>
+<a class="ansibleOptionLink" href="#attribute-check_mode" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>Check mode reads the version and the bridges, and fails every refusal that a real run makes before it sends the refresh: a release below Qumulo Core 7.11.0, an <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> that is not absolute or that has an empty, <code class="docutils literal notranslate"><span class="pre">.</span></code> or <code class="docutils literal notranslate"><span class="pre">..</span></code> component, an empty <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-key"><span class="std std-ref"><span class="pre">key</span></span></a></strong></code>, no bridge at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code>, and, on a bridge that is not Frozen, an <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-key"><span class="std std-ref"><span class="pre">key</span></span></a></strong></code> outside the bridge’s key prefix, an <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-key"><span class="std std-ref"><span class="pre">key</span></span></a></strong></code> that is the key prefix itself, and an <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-key"><span class="std std-ref"><span class="pre">key</span></span></a></strong></code> with an empty name right after the key prefix. It sends no refresh, and reports the change and the plan.</p>
+<p>Check mode cannot see Qumulo Core’s own refusals, such as its 503 when the bucket refuses or fails the read, and its 404 when no bridge serves the bucket. A real run reports each as Qumulo Core’s message.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Can run in check mode and return a changed status prediction without modifying the cluster.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-diff_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-attribute-diff-mode"><strong>diff_mode</strong></p>
+<a class="ansibleOptionLink" href="#attribute-diff_mode" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>Before is empty, and after is the plan.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Will return details on what has changed, or would change in check mode, when in diff mode.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-idempotent"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-attribute-idempotent"><strong>idempotent</strong></p>
+<a class="ansibleOptionLink" href="#attribute-idempotent" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-none">none</strong></p>
+<p>Every run refreshes the file again, and reports a change (G-ACTIONS).</p>
+<p>Running it again after <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><span class="std std-ref"><span class="pre">mode=OVERWRITE</span></span></a></code> discards, once more, the attributes changed on the cluster since.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>When run twice in a row outside check mode with the same arguments, the second run reports no change.</p>
+<p>This assumes that nothing else changed the cluster in between.</p>
+</div></td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="notes">
+<h2><a class="toc-backref" href="#id4" role="doc-backlink">Notes</a><a class="headerlink" href="#notes" title="Link to this heading"></a></h2>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<ul class="simple">
+<li><p>API: GET /v1/object-portal/bridges/; POST /v1/object-portal/refresh.</p></li>
+<li><p>Registers: G-ACTIONS.</p></li>
+<li><p>Reading the bridges needs the PORTAL_SPOKE_READ privilege. A refresh needs PORTAL_SPOKE_WRITE, which of the built-in roles only Administrators hold.</p></li>
+<li><p>The refresh runs inside its request, so it is sent with a request timeout of at least 300 seconds, which is <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> raised to 300 when it is lower.</p></li>
+<li><p>Below Qumulo Core 7.11.0 the module refuses before any request but the version read.</p></li>
+<li><p>Qumulo Core strips the key prefix from <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-key"><span class="std std-ref"><span class="pre">key</span></span></a></strong></code> and drops a key that is the key prefix itself or that has an empty name right after it, answering 200 having done nothing. The refusals are <code class="docutils literal notranslate"><span class="pre">key</span> <span class="pre">'&lt;key&gt;'</span> <span class="pre">is</span> <span class="pre">the</span> <span class="pre">bridge's</span> <span class="pre">key</span> <span class="pre">prefix,</span> <span class="pre">which</span> <span class="pre">names</span> <span class="pre">the</span> <span class="pre">bridge's</span> <span class="pre">own</span> <span class="pre">directory;</span> <span class="pre">a</span> <span class="pre">refresh</span> <span class="pre">of</span> <span class="pre">it</span> <span class="pre">changes</span> <span class="pre">nothing</span></code> and <code class="docutils literal notranslate"><span class="pre">key</span> <span class="pre">'&lt;key&gt;'</span> <span class="pre">has</span> <span class="pre">an</span> <span class="pre">empty</span> <span class="pre">name</span> <span class="pre">where</span> <span class="pre">the</span> <span class="pre">bridge's</span> <span class="pre">key</span> <span class="pre">prefix</span> <span class="pre">ends,</span> <span class="pre">so</span> <span class="pre">it</span> <span class="pre">names</span> <span class="pre">no</span> <span class="pre">file</span> <span class="pre">or</span> <span class="pre">directory</span> <span class="pre">on</span> <span class="pre">the</span> <span class="pre">bridge;</span> <span class="pre">a</span> <span class="pre">refresh</span> <span class="pre">of</span> <span class="pre">it</span> <span class="pre">changes</span> <span class="pre">nothing</span></code>, and on a bridge with no key prefix <code class="docutils literal notranslate"><span class="pre">key</span> <span class="pre">'&lt;key&gt;'</span> <span class="pre">begins</span> <span class="pre">with</span> <span class="pre">the</span> <span class="pre">delimiter</span> <span class="pre">'&lt;delimiter&gt;',</span> <span class="pre">so</span> <span class="pre">its</span> <span class="pre">first</span> <span class="pre">name</span> <span class="pre">is</span> <span class="pre">empty</span> <span class="pre">and</span> <span class="pre">it</span> <span class="pre">names</span> <span class="pre">no</span> <span class="pre">file</span> <span class="pre">or</span> <span class="pre">directory</span> <span class="pre">on</span> <span class="pre">the</span> <span class="pre">bridge;</span> <span class="pre">a</span> <span class="pre">refresh</span> <span class="pre">of</span> <span class="pre">it</span> <span class="pre">changes</span> <span class="pre">nothing</span></code>.</p></li>
+<li><p>A Frozen bridge at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> is passed to Qumulo Core, which decides what a refresh there does. None of the checks of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-key"><span class="std std-ref"><span class="pre">key</span></span></a></strong></code> against the key prefix applies to it, whatever key prefix it lists.</p></li>
+<li><p>A refresh’s answer is lost when the connection drops after it is sent, or when a gateway answers 502 or 504, since the gateway may have forwarded it. A lost <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><span class="std std-ref"><span class="pre">mode=MERGE</span></span></a></code> refresh is sent once more, since a second MERGE leaves the file as the first does. When that send succeeds, <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-return-notes"><span class="std std-ref"><span class="pre">notes</span></span></a></code> holds <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">refresh's</span> <span class="pre">answer</span> <span class="pre">was</span> <span class="pre">lost,</span> <span class="pre">so</span> <span class="pre">the</span> <span class="pre">MERGE</span> <span class="pre">refresh</span> <span class="pre">was</span> <span class="pre">sent</span> <span class="pre">once</span> <span class="pre">more</span></code>. When it fails in any way (lost again, refused by Qumulo Core, or not answered), the task fails with <code class="docutils literal notranslate"><span class="pre">changed</span></code> and <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code> true, and running it again is safe. When the second send’s answer was lost too, the message is the client’s and ends with <code class="docutils literal notranslate"><span class="pre">;</span> <span class="pre">this</span> <span class="pre">was</span> <span class="pre">the</span> <span class="pre">MERGE</span> <span class="pre">refresh's</span> <span class="pre">second</span> <span class="pre">send,</span> <span class="pre">after</span> <span class="pre">the</span> <span class="pre">first</span> <span class="pre">answer</span> <span class="pre">was</span> <span class="pre">lost</span> <span class="pre">too;</span> <span class="pre">running</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">again</span> <span class="pre">is</span> <span class="pre">safe</span></code>. Otherwise it is Qumulo Core’s or the client’s and ends with <code class="docutils literal notranslate"><span class="pre">;</span> <span class="pre">this</span> <span class="pre">was</span> <span class="pre">the</span> <span class="pre">MERGE</span> <span class="pre">refresh's</span> <span class="pre">second</span> <span class="pre">send,</span> <span class="pre">after</span> <span class="pre">the</span> <span class="pre">first</span> <span class="pre">answer</span> <span class="pre">was</span> <span class="pre">lost,</span> <span class="pre">so</span> <span class="pre">it</span> <span class="pre">may</span> <span class="pre">have</span> <span class="pre">been</span> <span class="pre">applied;</span> <span class="pre">running</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">again</span> <span class="pre">is</span> <span class="pre">safe</span></code>.</p></li>
+<li><p>A lost <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><span class="std std-ref"><span class="pre">mode=OVERWRITE</span></span></a></code> refresh is never sent again, since running it again would discard attribute edits made since. The task fails with <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code> true and the message <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">OVERWRITE</span> <span class="pre">refresh</span> <span class="pre">may</span> <span class="pre">have</span> <span class="pre">been</span> <span class="pre">applied;</span> <span class="pre">running</span> <span class="pre">it</span> <span class="pre">again</span> <span class="pre">discards</span> <span class="pre">any</span> <span class="pre">attribute</span> <span class="pre">edit</span> <span class="pre">made</span> <span class="pre">since</span></code>.</p></li>
+<li><p>A refresh that Qumulo Core answers with 503, as when the bucket refuses or fails the read, or with 404, as when no bridge serves the bucket, such as a bridge deleted after the module read the list, is not sent again. On the first send the task fails at once with Qumulo Core’s message and no change. On a MERGE’s second send it fails as the note on a lost <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><span class="std std-ref"><span class="pre">mode=MERGE</span></span></a></code> refresh says.</p></li>
+</ul>
+</div>
+</section>
+<section id="examples">
+<h2><a class="toc-backref" href="#id5" role="doc-backlink">Examples</a><a class="headerlink" href="#examples" title="Link to this heading"></a></h2>
+<div class="highlight-yaml+jinja notranslate"><div class="highlight"><pre><span></span><span class="c1"># These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a</span>
+<span class="c1"># module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of</span>
+<span class="c1"># the variables, from the QUMULO_* environment variables.</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Bring one result file up to date after a pipeline step rewrote it in the bucket</span>
+<span class="w">  </span><span class="c1"># A bridge over an AWS bucket with no notification queue is not told of the change, so this refresh brings the file</span>
+<span class="w">  </span><span class="c1"># up to date. MERGE keeps the owners, permissions and times changed on the cluster. Every run reports a change, and a</span>
+<span class="w">  </span><span class="c1"># second run refreshes the file again.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_refresh</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/run-17.csv</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Bring a directory's own entry up to date from its marker object</span>
+<span class="w">  </span><span class="c1"># A directory is named by its marker key, which ends with the delimiter. The refresh brings the directory's own entry</span>
+<span class="w">  </span><span class="c1"># up to date, not the files under it; each file under it needs a refresh of its own. When the marker object is gone</span>
+<span class="w">  </span><span class="c1"># from the bucket, the directory is removed only when no file or directory is left under it.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_refresh</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/2024/</span>
+
+<span class="c1"># OVERWRITE replaces every attribute the object carries with the object's, so it discards the owners, permissions, times</span>
+<span class="c1"># and DOS attributes changed on the cluster that the object carries. It cannot be undone, and a rerun discards them</span>
+<span class="c1"># again. Only a bridge created with metadata_import AUTO takes attributes from its objects; on one created with OFF,</span>
+<span class="c1"># OVERWRITE does what MERGE does.</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Make the file on the cluster match the object's attributes as well as its data</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_refresh</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/run-17.csv</span>
+<span class="w">    </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">OVERWRITE</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Preview a refresh of one result file</span>
+<span class="w">  </span><span class="c1"># Check mode sends no refresh. It fails when no bridge is at the path or the key is one the bridge refuses, such as a</span>
+<span class="w">  </span><span class="c1"># key outside its key prefix, as a real run does, and shows the plan, with the bucket as the bridge stores it.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_refresh</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/run-17.csv</span>
+<span class="w">  </span><span class="nt">check_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">diff</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">refresh_preview</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Show what would be refreshed</span>
+<span class="w">  </span><span class="nt">ansible.builtin.debug</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">msg</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">refresh_preview.plan.key</span> <span class="cp">}}</span><span class="nv"> </span><span class="s">would</span><span class="nv"> </span><span class="s">be</span><span class="nv"> </span><span class="s">refreshed</span><span class="nv"> </span><span class="s">in</span><span class="nv"> </span><span class="cp">{{</span> <span class="nv">refresh_preview.plan.mode</span> <span class="cp">}}</span><span class="nv"> </span><span class="s">mode"</span>
+</pre></div>
+</div>
+</section>
+<section id="return-values">
+<h2><a class="toc-backref" href="#id6" role="doc-backlink">Return Values</a><a class="headerlink" href="#return-values" title="Link to this heading"></a></h2>
+<p>Common return values are documented <a class="reference external" href="https://docs.ansible.com/projects/ansible/devel/reference_appendices/common_return_values.html#common-return-values" title="(in Ansible devel)"><span class="xref std std-ref">here</span></a>, the following are the fields unique to this module:</p>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Key</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-cluster_not_ready"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-cluster-not-ready"><strong>cluster_not_ready</strong></p>
+<a class="ansibleOptionLink" href="#return-cluster_not_ready" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the client took the failure for a cluster that is not ready, as for a gateway’s 404 while a node restarts, or a name the controller’s resolver could not resolve for now. A wait polls on past it, and it tells a cluster that is not ready from one that refused. Poll past it through the <a class="reference internal" href="polled_past_test.html#ansible-collections-qumulo-cluster-polled-past-test"><span class="std std-ref">qumulo.cluster.polled_past</span></a> test.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the client takes for a cluster that is not ready</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-cluster_unanswered"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-cluster-unanswered"><strong>cluster_unanswered</strong></p>
+<a class="ansibleOptionLink" href="#return-cluster_unanswered" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused. Poll past it through the <a class="reference internal" href="polled_past_test.html#ansible-collections-qumulo-cluster-polled-past-test"><span class="std std-ref">qumulo.cluster.polled_past</span></a> test.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure because the cluster did not answer</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-error_class"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-error-class"><strong>error_class</strong></p>
+<a class="ansibleOptionLink" href="#return-error_class" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The error class the cluster named for that request, or <code class="ansible-value docutils literal notranslate"><span class="pre">unknown</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the cluster answered with an HTTP error</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">&quot;object_bridges_api_not_found_error&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-maybe_applied"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-maybe-applied"><strong>maybe_applied</strong></p>
+<a class="ansibleOptionLink" href="#return-maybe_applied" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the answer to a refresh was lost, through a dropped connection or a gateway’s 502 or 504, and the refresh may have been applied. The task fails with <code class="docutils literal notranslate"><span class="pre">changed</span></code> true.</p>
+<p>After a lost <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><span class="std std-ref"><span class="pre">mode=OVERWRITE</span></span></a></code>, which the module never sends again.</p>
+<p>After a lost <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-mode"><span class="std std-ref"><span class="pre">mode=MERGE</span></span></a></code> whose second send failed in any way, lost too, refused by Qumulo Core, or not answered before <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>. Running the task again is safe.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on such a failure</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-notes"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-notes"><strong>notes</strong></p>
+<a class="ansibleOptionLink" href="#return-notes" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">refresh's</span> <span class="pre">answer</span> <span class="pre">was</span> <span class="pre">lost,</span> <span class="pre">so</span> <span class="pre">the</span> <span class="pre">MERGE</span> <span class="pre">refresh</span> <span class="pre">was</span> <span class="pre">sent</span> <span class="pre">once</span> <span class="pre">more</span></code> when the first send’s answer was lost and the second send succeeded.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when there is something to note</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[&quot;the</span> <span class="pre">refresh's</span> <span class="pre">answer</span> <span class="pre">was</span> <span class="pre">lost,</span> <span class="pre">so</span> <span class="pre">the</span> <span class="pre">MERGE</span> <span class="pre">refresh</span> <span class="pre">was</span> <span class="pre">sent</span> <span class="pre">once</span> <span class="pre">more&quot;]</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-plan"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-plan"><strong>plan</strong></p>
+<a class="ansibleOptionLink" href="#return-plan" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>What the module does, or in check mode would do.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> always</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">{&quot;bucket_uri&quot;:</span> <span class="pre">&quot;https://example-bucket.s3.us-east-1.amazonaws.com/&quot;,</span> <span class="pre">&quot;key&quot;:</span> <span class="pre">&quot;results/run-17.csv&quot;,</span> <span class="pre">&quot;mode&quot;:</span> <span class="pre">&quot;MERGE&quot;,</span> <span class="pre">&quot;mount_path&quot;:</span> <span class="pre">&quot;/data/instruments&quot;}</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-plan/bucket_uri"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-plan-bucket-uri"><strong>bucket_uri</strong></p>
+<a class="ansibleOptionLink" href="#return-plan/bucket_uri" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The bucket URI as the cluster stores it for the bridge.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-plan/key"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-plan-key"><strong>key</strong></p>
+<a class="ansibleOptionLink" href="#return-plan/key" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The object’s full name in the bucket, as given in <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-key"><span class="std std-ref"><span class="pre">key</span></span></a></strong></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-plan/mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-plan-mode"><strong>mode</strong></p>
+<a class="ansibleOptionLink" href="#return-plan/mode" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The refresh mode, <code class="ansible-value docutils literal notranslate"><span class="pre">MERGE</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">OVERWRITE</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-plan/mount_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-plan-mount-path"><strong>mount_path</strong></p>
+<a class="ansibleOptionLink" href="#return-plan/mount_path" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The path on the cluster where the bridge is mounted.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-status"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-refresh-module-return-status"><strong>status</strong></p>
+<a class="ansibleOptionLink" href="#return-status" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The HTTP status of a request answered with an error, by the cluster or by a reverse proxy or a load balancer at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, such as a refresh answered with 503 or 404.</p>
+<p>A refresh answered by a gateway with 502 or 504 carries no status, since the module takes it for a lost answer, as <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code> says.</p>
+<p>The collection-wide return keys are listed in <code class="docutils literal notranslate"><span class="pre">docs/reference/README.md</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the cluster, or a proxy at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-refresh-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, answered with an HTTP error</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">503</span></code></p>
+</div></td>
+</tr>
+</tbody>
+</table>
+<section id="authors">
+<h3>Authors<a class="headerlink" href="#authors" title="Link to this heading"></a></h3>
+<ul class="simple">
+<li><p>Qumulo, Inc. (&#64;Qumulo)</p></li>
+</ul>
+</section>
+<section id="collection-links">
+<h3>Collection links<a class="headerlink" href="#collection-links" title="Link to this heading"></a></h3>
+<ul class="ansible-links">
+<li><span><a aria-role="button" class="ansible-link reference external" href="https://github.com/Qumulo/qumulo-ansible/issues" rel="noopener external" target="_blank">Issue Tracker</a></span></li>
+<li><span><a aria-role="button" class="ansible-link reference external" href="https://github.com/Qumulo/qumulo-ansible" rel="noopener external" target="_blank">Repository (Sources)</a></span></li>
+</ul>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          
+
+<footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="object_portal_bridge_module.html" class="btn btn-neutral float-left" title="qumulo.cluster.object_portal_bridge module – Manage an object portal bridge, a directory that shows a bucket’s objects as files" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="portal_eviction_settings_module.html" class="btn btn-neutral float-right" title="qumulo.cluster.portal_eviction_settings module – Manage the free-capacity threshold at which a cluster evicts cached spoke data" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright Qumulo, Inc..</p>
+  </div>
+
+  
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script><!-- extra footer elements for Ansible beyond RTD Sphinx Theme -->
+
+</body>
+</html>

@@ -105,6 +105,8 @@
 <li class="toctree-l1"><a class="reference internal" href="manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -302,6 +304,13 @@ The run prints the values left out, or how many there are
 <li><p>If the admin password came from the environment, encrypt it into <code class="docutils literal notranslate"><span class="pre">host_vars/cluster01.yml</span></code> as
 <code class="docutils literal notranslate"><span class="pre">vault_qumulo_api_password</span></code> and point <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> at it in <code class="docutils literal notranslate"><span class="pre">group_vars</span></code>, as
 <a class="reference internal" href="store-secrets.html#encrypt-a-password-and-refer-to-it"><span class="std std-ref">Encrypt a password and refer to it</span></a> shows.</p></li>
+<li><p>From Qumulo Core 7.11.0 every capture lists the cluster’s bridges, one <code class="docutils literal notranslate"><span class="pre">left_out</span></code> line each, among the values the
+file’s comments say were read but left out.
+Capture never writes a bridge: bridges have their own modules, which <a class="reference internal" href="bridges.html"><span class="std std-doc">Serve a bucket’s objects through a
+bridge</span></a> shows.
+Listing them needs <code class="docutils literal notranslate"><span class="pre">PRIVILEGE_PORTAL_SPOKE_READ</span></code>; without it the capture writes one line saying the bridges are not
+named, and goes on.
+<a class="reference internal" href="../reference/capture-and-clone.html#what-capture-leaves-out"><span class="std std-ref">What capture leaves out</span></a> has the detail.</p></li>
 </ul>
 </li>
 <li><p>Check that the inventory and the cluster agree:</p>
@@ -367,8 +376,8 @@ tenant’s network and an unbound one also fails the check run;
 <li><p>A tenant that uses an identity configuration of its own is written in full, and the comments note its identity, which
 the collection does not manage yet.</p></li>
 </ul>
-<p>Run the check as above, and then see <a class="reference internal" href="tenants.html"><span class="std std-doc">Manage tenants</span></a> to change them. An inventory that uses <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> on
-its flat shares, exports or networks converges, with one warning for each entry, until release 0.3.0 removes the option;
+<p>Run the check as above, and then see <a class="reference internal" href="tenants.html"><span class="std std-doc">Manage tenants</span></a> to change them. An inventory that sets <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> on
+its flat shares, exports or networks is refused, because release 0.3.0 removed the option;
 <a class="reference internal" href="tenants.html#update-an-inventory-that-names-tenant-id"><span class="std std-ref">Update an inventory that names tenant_id</span></a> says how to move it.</p>
 </section>
 <section id="adopt-a-hub-and-its-peers-together">

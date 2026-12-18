@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -147,6 +149,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#why-the-hub-goes-first">Why the hub goes first</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#one-release-one-writer-at-a-time-on-the-hub">One release, one writer at a time on the hub</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#removing-a-portal-drain-then-delete">Removing a portal: drain, then delete</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#bridges-are-not-portals">Bridges are not portals</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#what-the-collection-leaves-alone">What the collection leaves alone</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#learn-more">Learn more</a></li>
 </ul>
@@ -204,7 +207,8 @@ SPDX-License-Identifier: MIT
 <h1>Edges, hubs and portals<a class="headerlink" href="#edges-hubs-and-portals" title="Link to this heading"></a></h1>
 <p>An edge holds a cache of data that lives on a hub, and a portal is what connects the two. This page explains the model
 the collection implements: what a portal carries, why some paths on an edge are not the edge’s to manage, how the cache
-is sized, why the inventory declares every address by hand, and why a portal is drained before it is deleted.</p>
+is sized, why the inventory declares every address by hand, and why a portal is drained before it is deleted. It also says why a
+bridge, which shows a bucket’s objects as files, is not a portal.</p>
 <p>To pair an edge with its hub, see <a class="reference internal" href="../how-to/pair-edge-with-hub.html"><span class="std std-doc">Pair an edge with its hub through a portal</span></a>. To
 bring a hub and an edge you already run under one inventory first, see <a class="reference internal" href="../tutorials/first-fleet.html"><span class="std std-doc">Your first fleet</span></a>.</p>
 <section id="the-model-a-hub-its-spokes-and-the-roots-between-them">
@@ -661,6 +665,20 @@ exception. It reads ACCEPTED, suspended and INACTIVE whether the old edge is up 
 replay deletes it whatever its status, says that it cannot tell a lost old edge from a live one, and says that a live
 one drops its own record once it next reaches the hub. The check that the old edge is gone is the reader’s.
 <a class="reference internal" href="rebuilds.html"><span class="std std-doc">Rebuilds</span></a> has the whole sequence.</p>
+</section>
+<section id="bridges-are-not-portals">
+<h2>Bridges are not portals<a class="headerlink" href="#bridges-are-not-portals" title="Link to this heading"></a></h2>
+<p>A bridge is a directory on a cluster that shows the objects of a cloud bucket as files. No second cluster takes part, so
+a bridge has nothing to do with <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code>, <code class="docutils literal notranslate"><span class="pre">portal_spoke</span></code> or an edge. No portal module reads or writes a bridge, and
+no bridge module reads a portal. Bridges are a preview feature of Qumulo Core, and
+<a class="reference internal" href="../how-to/bridges.html"><span class="std std-doc">Serve a bucket’s objects through a bridge</span></a> says what that means for your cluster.</p>
+<p>The two share the privileges PORTAL_SPOKE_READ and PORTAL_SPOKE_WRITE, which Qumulo Core’s bridge routes check, and
+machinery that Qumulo Core built for spokes. That machinery is why a bridge, like a spoke root, moves when a directory
+above it is renamed, and the bridge’s path then differs from the one an inventory lists (<a class="reference internal" href="#a-root-moves-when-a-directory-above-it-is-renamed">A root moves when a directory
+above it is renamed</a> describes what the portal modules do about a
+moved root). It is also why creating or deleting a bridge pauses file access across the whole cluster briefly.</p>
+<p>An edge cannot hold a bridge. A bridge needs an object-backed cluster, such as Cloud Native Qumulo, and an unprotected
+edge is not one.</p>
 </section>
 <section id="what-the-collection-leaves-alone">
 <h2>What the collection leaves alone<a class="headerlink" href="#what-the-collection-leaves-alone" title="Link to this heading"></a></h2>

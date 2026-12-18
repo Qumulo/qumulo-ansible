@@ -1,0 +1,879 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>qumulo.cluster.frozen_delete module – Start, cancel or remove a Frozen delete, which deletes files and folders on a Frozen bridge &mdash; qumulo.cluster  documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=41de9001" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/css/ansible.css?v=b54c304f" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/antsibull-minimal.css" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/css/rtd-ethical-ads.css?v=289b023e" />
+
+  
+    <link rel="shortcut icon" href="../../../_static/images/Ansible-Mark-RGB_Black.png"/>
+      <script src="../../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../../_static/documentation_options.js?v=7f41d439"></script>
+      <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../_static/js/theme.js"></script>
+    <link rel="search" title="Search" href="../../../search.html" />
+    <link rel="next" title="qumulo.cluster.frozen_job module – Start, cancel or remove a freeze or thaw job on a Frozen bridge" href="frozen_job_module.html" />
+    <link rel="prev" title="qumulo.cluster.frozen_bridge module – Manage a Frozen bridge, a directory whose files can be archived to the cloud’s offline storage" href="frozen_bridge_module.html" /><!-- extra head elements for Ansible beyond RTD Sphinx Theme -->
+
+
+
+
+</head>
+
+<body class="wy-body-for-nav"><!-- extra body elements for Ansible beyond RTD Sphinx Theme -->
+
+<div class="DocSite-globalNav ansibleNav">
+  <ul>
+    <li><a href="https://www.ansible.com/blog" target="_blank">Blog</a></li>
+    <li><a href="https://forum.ansible.com/" target="_blank">Ansible community forum</a></li>
+    <li><a href="https://docs.ansible.com/" target="_blank">Documentation</a></li>
+  </ul>
+</div>
+
+<a class="DocSite-nav" href="../../../index.html" style="padding-bottom: 30px;">
+
+  <img class="DocSiteNav-logo"
+    src="../../../_static/images/Ansible-Mark-RGB_White.png"
+    alt="Ansible Logo">
+  <div class="DocSiteNav-title">qumulo.cluster documentation</div>
+</a>
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../../index.html" class="icon icon-home">
+            qumulo.cluster
+          </a><!--- Based on https://github.com/rtfd/sphinx_rtd_theme/pull/438/files -->
+
+<div class="version">
+  
+    
+  
+</div>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../../search.html" method="get">
+    <label class="sr-only" for="q">Search docs:</label>
+    <input type="text" class="st-default-search-input" id="q" name="q" placeholder="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+  
+              <p class="caption" role="heading"><span class="caption-text">Tutorials</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../tutorials/first-cluster.html">Your first cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../tutorials/first-fleet.html">Your first fleet</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">How-to guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/install-the-collection.html">Install and pin the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/set-up-inventory.html">Set up an inventory for your clusters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/store-secrets.html">Keep secrets out of the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/adopt-a-cluster.html">Adopt a cluster you already run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/terraform.html">Use a Terraform root’s output as the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/respond-to-a-refusal.html">Respond to a refusal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/inventory-recipes.html">Declare common settings in the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/tenants.html">Manage tenants</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/active-directory.html">Join a cluster to Active Directory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/nexus.html">Register a cluster with Nexus</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/replicate-a-directory.html">Replicate a directory to another cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/licensing.html">License an edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/edge-sizing.html">Size and resize an edge’s cache</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/clone-edge.html">Clone an edge’s configuration onto a new edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/edge-rebuild.html">Rebuild an unprotected edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/restore-replica.html">Restore a rebuilt edge’s data from its replica</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/fail-over-replication.html">Fail over to a replica, and fail back</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/upgrade.html">Upgrade a fleet</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/resume-an-upgrade.html">Recover an upgrade that stopped</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-admin-password.html">Rotate the admin password</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-access-token.html">Rotate the access token a host connects with</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-encryption-key.html">Rotate the encryption key</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/snapshot-before-a-change.html">Take a snapshot before a change</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-lock-keys.html">Manage the keys that lock snapshots</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/pipeline.html">Run the playbooks from a pipeline</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/README.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/variables.html">Inventory variables</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/terraform-inventory.html">The Terraform inventory plugin</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/capture-and-clone.html">What capture and clone read and write</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/upgrade.html">The upgrade: variables, steps and files</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/playbooks-and-roles.html">Playbooks and roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/tested-versions.html">Tested Qumulo Core versions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/gaps.html">Gap register</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/quirks.html">Quirk register</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Explanation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/architecture.html">Architecture of the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/authentication.html">Authentication, trust and secrets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/state-management.html">State management</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/refusals-and-guards.html">Refusals and guards</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/edges-and-portals.html">Edges, hubs and portals</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/licensing-and-capacity.html">Licensing and capacity</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/rebuilds.html">Rebuilds</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/replication.html">Replication</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/upgrades.html">How upgrades work</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/terraform-ownership.html">Terraform ownership</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/multitenancy.html">Tenants and the continuity rule</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/identity.html">Identity and Active Directory</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Plugin reference</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="../../index.html">Collection Index</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="../index.html">Collections in the Qumulo Namespace</a><ul class="current">
+<li class="toctree-l3 current"><a class="reference internal" href="index.html">Qumulo.Cluster</a><ul class="current">
+<li class="toctree-l4"><a class="reference internal" href="index.html#description">Description</a></li>
+<li class="toctree-l4 current"><a class="reference internal" href="index.html#plugin-index">Plugin Index</a></li>
+<li class="toctree-l4"><a class="reference internal" href="index.html#role-index">Role Index</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_filter.html">Index of all Filter Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
+</ul>
+<!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../../index.html">qumulo.cluster</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../../index.html">Collection Index</a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Collections in the Qumulo Namespace</a></li>
+          <li class="breadcrumb-item"><a href="index.html">Qumulo.Cluster</a></li>
+      <li class="breadcrumb-item active">qumulo.cluster.frozen_delete module – Start, cancel or remove a Frozen delete, which deletes files and folders on a Frozen bridge</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+
+  
+           <div itemprop="articleBody">
+             
+  <span class="target" id="ansible-collections-qumulo-cluster-frozen-delete-module"></span><section id="qumulo-cluster-frozen-delete-module-start-cancel-or-remove-a-frozen-delete-which-deletes-files-and-folders-on-a-frozen-bridge">
+<h1>qumulo.cluster.frozen_delete module – Start, cancel or remove a Frozen delete, which deletes files and folders on a Frozen bridge<a class="headerlink" href="#qumulo-cluster-frozen-delete-module-start-cancel-or-remove-a-frozen-delete-which-deletes-files-and-folders-on-a-frozen-bridge" title="Link to this heading"></a></h1>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.3.0).</p>
+<p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
+To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
+<p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
+<p>To use it in a playbook, specify: <code class="code docutils literal notranslate"><span class="pre">qumulo.cluster.frozen_delete</span></code>.</p>
+</div>
+<p class="ansible-version-added">New in qumulo.cluster 0.3.0</p>
+<nav class="contents local" id="contents">
+<ul class="simple">
+<li><p><a class="reference internal" href="#synopsis" id="id1">Synopsis</a></p></li>
+<li><p><a class="reference internal" href="#parameters" id="id2">Parameters</a></p></li>
+<li><p><a class="reference internal" href="#attributes" id="id3">Attributes</a></p></li>
+<li><p><a class="reference internal" href="#notes" id="id4">Notes</a></p></li>
+<li><p><a class="reference internal" href="#examples" id="id5">Examples</a></p></li>
+<li><p><a class="reference internal" href="#return-values" id="id6">Return Values</a></p></li>
+</ul>
+</nav>
+<section id="synopsis">
+<h2><a class="toc-backref" href="#id1" role="doc-backlink">Synopsis</a><a class="headerlink" href="#synopsis" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>Manages the Frozen deletes of a Frozen bridge, which delete files and folders from it. With <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code> the module starts one Frozen delete over the paths of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> that are not done. With <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=canceled</span></span></a></code> it cancels the running deletes the task names. With <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code> it removes the records of the ended deletes the task names, and deletes no file.</p></li>
+<li><p>Frozen bridges are a preview feature of Qumulo Core: they may change in later releases, a cluster can create one only when its license includes bridges, and they are not yet supported on Cloud Native Qumulo on Azure.</p></li>
+<li><p>A Frozen delete removes the files and folders at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> and everything under them, whether their data is online or archived, without checking file permissions. It cannot be undone. A file created in a folder the delete is still emptying is deleted too, and a cancel does not bring back what the delete already removed.</p></li>
+<li><p>A delete follows each file and folder it covers from the moment it starts. One renamed or moved after the start is still deleted where it now lies, and something made at its old path afterwards is not. Cancel the delete to keep it.</p></li>
+<li><p>Qumulo Core starts no delete over files a freeze or thaw, which <a class="reference internal" href="frozen_job_module.html#ansible-collections-qumulo-cluster-frozen-job-module"><span class="std std-ref">qumulo.cluster.frozen_job</span></a> starts and cancels, is working on, and no freeze or thaw over a delete’s paths until the delete ends. A delete removes a file that a canceled or failed freeze left short of its goal, though an upload of that freeze may still reach the bucket, and such an object stays there, still billed.</p></li>
+<li><p>The cluster removes deleted files’ objects from the bucket later, by default within about an hour and sometimes a few hours, and for a file a client holds open only after its last close. Until then <a class="reference internal" href="frozen_bridge_module.html#ansible-collections-qumulo-cluster-frozen-bridge-module"><span class="std std-ref">qumulo.cluster.frozen_bridge</span></a> cannot delete the bridge without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="frozen_bridge_module.html#ansible-collections-qumulo-cluster-frozen-bridge-module-parameter-allow-data-loss"><span class="std std-ref"><span class="pre">allow_data_loss</span></span></a></strong></code>.</p></li>
+<li><p>On AWS the removal leaves each archived object in the bucket as a noncurrent version, still billed at its archive class until a lifecycle rule on the bucket or the account’s owner removes it. AWS bills GLACIER for at least 90 days and DEEP_ARCHIVE for at least 180, however soon the file is deleted.</p></li>
+<li><p>A path is done, and a start sends nothing for it, when nothing exists there, when a running delete covers it, or, with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing=true</span></span></a></code>, when a finished delete covers it. A canceled or failed delete does not count, so a rerun deletes what remains. A delete covers a path that is one of its paths or lies under one.</p></li>
+<li><p>A finished delete keeps counting while its record stands, so a path made again after it is not deleted unless <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing=false</span></span></a></code>. Removing a finished delete’s record, with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code>, makes every task over those paths with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing=true</span></span></a></code> delete what is there on its next run. Named by <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code> removes the records of the deletes other tasks started too.</p></li>
+<li><p>Qumulo Core deletes whatever is at each path when the start arrives. The module compares each path’s file ID at its first read with the ID it reads just before each send of the start, the first and any resend. When they differ, something replaced the path while the task read it, and the task fails with nothing deleted: before any write, in check mode too, or, before a resend, with no resend. The module cannot see a replacement in the moment between its last read and the send.</p></li>
+<li><p>The counts in <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-estimate"><span class="std std-ref"><span class="pre">estimate</span></span></a></code> come from the aggregates Qumulo Core keeps for each path, a file or a folder, which can trail very recent changes. They describe what the module read.</p></li>
+<li><p>The module needs Qumulo Core 7.11.0 or later.</p></li>
+</ul>
+</section>
+<section id="parameters">
+<h2><a class="toc-backref" href="#id2" role="doc-backlink">Parameters</a><a class="headerlink" href="#parameters" title="Link to this heading"></a></h2>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Parameter</p></th>
+<th class="head"><p>Comments</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-allow_data_loss"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-allow-data-loss"><strong>allow_data_loss</strong></p>
+<a class="ansibleOptionLink" href="#parameter-allow_data_loss" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The consent that every <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code> task needs. Without it the task fails before any request, in check mode too.</p>
+<p>Ignored for <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code> and <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">false</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">true</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><strong>api_host</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_host" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Address or name of the Qumulo cluster’s REST API.</p>
+<p>An IPv6 address is given bare, as <code class="ansible-value docutils literal notranslate"><span class="pre">fd00::5</span></code>; the URL puts it in brackets.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_password"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-password"><strong>api_password</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_password" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Password of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>.</p>
+<p>Set exactly one of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>. An empty string counts as unset.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_port"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-port"><strong>api_port</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_port" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>TCP port of the REST API.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_PORT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">8000</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_token"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-token"><strong>api_token</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_token" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>An access token, sent in place of logging in.</p>
+<p>An access token is bound to one cluster and does not survive a rebuild.</p>
+<p>Set exactly one of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>. An empty string counts as unset.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_username"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-username"><strong>api_username</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_username" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>User that logs in with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code>.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_USERNAME</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">&quot;admin&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-ca_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-ca-path"><strong>ca_path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-ca_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">path</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>PEM file of the certificate authority that signed the cluster’s certificate.</p>
+<p>On Python 3.13 and later this must be a CA certificate, with basic constraints.</p>
+<p>A bare self-signed leaf certificate cannot be pinned here on Python 3.13 and later; such a cluster is reached only with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs=false</span></span></a></code>.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-cluster"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><strong>cluster</strong></p>
+<a class="ansibleOptionLink" href="#parameter-cluster" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+<p><em class="ansible-option-versionadded">added in qumulo.cluster 0.2.0</em></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The name of an inventory host. The task connects with that host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables.</p>
+<p>The collection’s action plugin reads it on the controller before the module runs. It fills the connection options from the host’s variables, removes <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, and runs the module, which never receives it. A module that receives it fails before it sends a request.</p>
+<p>When <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> names the play’s own host (<code class="docutils literal notranslate"><span class="pre">inventory_hostname</span></code>), the variables are the task’s own, which are inventory, group, play, <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, role, block and include variables, facts set earlier with <code class="docutils literal notranslate"><span class="pre">set_fact</span></code>, and extra variables.</p>
+<p>When it names any other host, the variables are that host’s inventory and group variables, its facts, variables from <code class="docutils literal notranslate"><span class="pre">include_vars</span></code>, and the extra variables, rendered in that host’s own variables. That host’s play variables, <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, role variables and role defaults are not seen, nor are <code class="docutils literal notranslate"><span class="pre">hostvars</span></code> and <code class="docutils literal notranslate"><span class="pre">vars</span></code>, so a variable of that host that reads either is refused as naming an undefined variable. A name that is not in the inventory is refused, <code class="docutils literal notranslate"><span class="pre">localhost</span></code> included unless it is the play’s own host.</p>
+<p><code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_port</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-port"><span class="std std-ref"><span class="pre">api_port</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_username</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_token</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_validate_certs</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_ca_path</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-ca-path"><span class="std std-ref"><span class="pre">ca_path</span></span></a></strong></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-expected-cluster-uuid"><span class="std std-ref"><span class="pre">expected_cluster_uuid</span></span></a></strong></code>. The option of a variable that is missing, null, empty or renders to <code class="docutils literal notranslate"><span class="pre">omit</span></code> is left out, so the module reads its <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variable, or takes its default, as for a task that does not give it, when the run can reach one cluster, one host whose <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_api_host</span></code> is set, every host of the play counting too for a host whose address in use a play or task variable gives. With more than one, the controller’s <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PORT</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_USERNAME</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS</span></code> and <code class="docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> fill no host. A host that leaves one of those settings unset while its variable is exported, and its connection would use it, fails the task, a token login never using the user, and one whose variable is not exported, or is empty, takes the module’s default. <code class="docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> and the timeouts apply in any inventory. A host that sets one of <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_api_token</span></code> gets the other as an empty value, which keeps its environment variable out. A host with no <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>, or an empty one, fails the task; <code class="docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> never stands in for it.</p>
+<p>Of the connection options, only <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> may be given beside <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, whichever host it names. Any other connection option beside it fails the task, even when <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> names the play’s own host, and so does one that <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> adds. A connection option given as null or an empty string counts as not given.</p>
+<p>No environment variable sets <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>. Every host of the inventory counts toward its clusters, whatever the play’s hosts and <code class="docutils literal notranslate"><span class="pre">--limit</span></code>, a host added with <code class="docutils literal notranslate"><span class="pre">add_host</span></code> included, and two hosts are two clusters whatever their addresses.</p>
+<p>A task without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> that gives no <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> takes the connection from the play host’s own variables, as above, when that host has any of the <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> connection variables. An <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-port"><span class="std std-ref"><span class="pre">api_port</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-ca-path"><span class="std std-ref"><span class="pre">ca_path</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-expected-cluster-uuid"><span class="std std-ref"><span class="pre">expected_cluster_uuid</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> that the task gives, or that <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> adds, wins over the host’s. A task that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code> with a value fails instead, and an option given as null or an empty string counts as not given. A task that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> as null or an empty string fails whatever the play host has. Any other task without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, one that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> with a value or whose play host has none of those variables, runs with the options the task and its <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> give, and the module reads the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variables for the rest. A task of one of this collection’s roles that gives neither <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> nor <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, on a play host with none of those variables, fails instead.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-delete_id"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-delete-id"><strong>delete_id</strong></p>
+<a class="ansibleOptionLink" href="#parameter-delete_id" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The ID of one delete, as a string, such as <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-id"><span class="std std-ref"><span class="pre">delete.id</span></span></a></code>. It is compared as a number.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code> and <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code> only, with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code>. A bridge that lists no delete of that ID is no change, with a note.</p>
+<p>Excludes <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-expected_cluster_uuid"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-expected-cluster-uuid"><strong>expected_cluster_uuid</strong></p>
+<a class="ansibleOptionLink" href="#parameter-expected_cluster_uuid" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The UUID the cluster at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> must have.</p>
+<p>Before the first credentials are sent, the module reads the cluster’s UUID from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/node/state</span></code>, which needs no login, and fails when it differs, so that no credentials are sent to the wrong cluster. On a mismatch the task fails with <code class="docutils literal notranslate"><span class="pre">live_cluster_uuid</span></code> and <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code> in its result.</p>
+<p>A module given a password reads the UUID again before each later login, after a 401 or after a login that got no session token, and logs in only when it still matches.</p>
+<p>An empty value disables this identity guard, and a module that logs in warns.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-mount_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-mount-path"><strong>mount_path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-mount_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The Frozen bridge’s directory, an absolute path.</p>
+<p>Required with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-delete-id"><span class="std std-ref"><span class="pre">delete_id</span></span></a></strong></code>, since each Frozen bridge numbers its own deletes.</p>
+<p>With <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code>, a path on a Frozen bridge other than the one at this path fails the task; a path on no Frozen bridge is handled as <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> says. For <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code> and <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code>, a <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> where no Frozen bridge lies is no change, with a note.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-paths"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><strong>paths</strong></p>
+<a class="ansibleOptionLink" href="#parameter-paths" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>One to 256 cluster paths on one Frozen bridge. None may be given twice, lie under another path in the list, or lie on a different Frozen bridge from the others. Required for <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code>.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code>, no path is the bridge’s own path, since a Frozen delete cannot cover the whole bridge; the refusal points to <a class="reference internal" href="frozen_bridge_module.html#ansible-collections-qumulo-cluster-frozen-bridge-module"><span class="std std-ref">qumulo.cluster.frozen_bridge</span></a> with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="frozen_bridge_module.html#ansible-collections-qumulo-cluster-frozen-bridge-module-parameter-allow-data-loss"><span class="std std-ref"><span class="pre">allow_data_loss</span></span></a></strong></code>, and each path is at most 2008 bytes long from the bridge’s root, counted without its leading slash.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code>, a path on no Frozen bridge where nothing exists counts as gone, which is how a rerun after the bridge’s own delete reports no change. Where something exists, the task fails.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code> and <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code>, an alternative to <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-delete-id"><span class="std std-ref"><span class="pre">delete_id</span></span></a></strong></code>. A delete matches when each of its paths is one of these paths or lies under one, so a delete started over the rest of a task’s paths still matches that task, and a delete over more than the task names does not. A path on no Frozen bridge is no change, with a note.</p>
+<p>Excludes <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-delete-id"><span class="std std-ref"><span class="pre">delete_id</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-request_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-request-timeout"><strong>request_timeout</strong></p>
+<a class="ansibleOptionLink" href="#parameter-request_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Seconds to wait for one HTTP response.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_REQUEST_TIMEOUT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">60</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-retry_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><strong>retry_timeout</strong></p>
+<a class="ansibleOptionLink" href="#parameter-retry_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Seconds to keep retrying a request that is safe to resend, after a lost connection or an HTTP 502, 503 or 504.</p>
+<p>It bounds the whole request. The identity read and the login that a request makes first share it with the request itself, and each is still sent once when the time is used up.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_RETRY_TIMEOUT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">300</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-reuse_existing"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-reuse-existing"><strong>reuse_existing</strong></p>
+<a class="ansibleOptionLink" href="#parameter-reuse_existing" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Whether a finished delete that covers a path counts as done, for <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code>.</p>
+<p>With <code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code>, a standing task never deletes what was made again at its paths while the finished delete’s record stands; a note names each such path. With <code class="ansible-value docutils literal notranslate"><span class="pre">false</span></code>, only a running delete counts, and each run deletes what is at the paths that no running delete covers.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">true</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-state"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><strong>state</strong></p>
+<a class="ansibleOptionLink" href="#parameter-state" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code> starts one Frozen delete over the paths of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> that are not done.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code> cancels the running deletes that <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-delete-id"><span class="std std-ref"><span class="pre">delete_id</span></span></a></strong></code> names. It needs no <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-allow-data-loss"><span class="std std-ref"><span class="pre">allow_data_loss</span></span></a></strong></code>, since a cancel stops deleting. A delete that already ended is no change. One that FINISHED or FAILED gets a note naming its state.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code> removes the records of the ended deletes that <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-delete-id"><span class="std std-ref"><span class="pre">delete_id</span></span></a></strong></code> names, and deletes no file. A matching delete that is still running fails the task before any record is removed; cancel it first.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">&quot;started&quot;</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;canceled&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;absent&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-validate_certs"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-parameter-validate-certs"><strong>validate_certs</strong></p>
+<a class="ansibleOptionLink" href="#parameter-validate_certs" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Verify the cluster’s TLS certificate.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">true</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+</ul>
+</div></td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="attributes">
+<h2><a class="toc-backref" href="#id3" role="doc-backlink">Attributes</a><a class="headerlink" href="#attributes" title="Link to this heading"></a></h2>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Attribute</p></th>
+<th class="head"><p>Support</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-action_group"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-attribute-action-group"><strong>action_group</strong></p>
+<a class="ansibleOptionLink" href="#attribute-action_group" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-property">Action group:</strong> <strong class="ansible-attribute-support-full">qumulo.cluster.qumulo</strong></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Use <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> in <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> to set the connection options for this module.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-check_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-attribute-check-mode"><strong>check_mode</strong></p>
+<a class="ansibleOptionLink" href="#attribute-check_mode" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>Check mode makes every read and every refusal that a real run makes before its first write, and sends no write. For <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code> it predicts <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-delete"><span class="std std-ref"><span class="pre">delete</span></span></a></code>, with <code class="docutils literal notranslate"><span class="pre">id</span></code> and <code class="docutils literal notranslate"><span class="pre">state</span></code> null and <code class="docutils literal notranslate"><span class="pre">paths</span></code> the paths it would send, and <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-estimate"><span class="std std-ref"><span class="pre">estimate</span></span></a></code>. For <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code> and <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code> it predicts each cancel or removal.</p>
+<p>Check mode also refuses a path replaced while the task read it, and a path whose aggregates read answers fs_not_a_directory_error, with the messages the notes quote.</p>
+<p>Check mode cannot see a canceled or failed freeze or thaw that is still stopping, a job’s or a delete’s root that was renamed since it started, or a path made or deleted between the check and the run. A real run passes on Qumulo Core’s 409 when it sends a start that a stopping job blocks, or that a renamed root makes Qumulo Core refuse.</p>
+<p>A path made again at a running delete’s path reads as covered by that delete, in check mode and in a real run.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Can run in check mode and return a changed status prediction without modifying the cluster.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-diff_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-attribute-diff-mode"><strong>diff_mode</strong></p>
+<a class="ansibleOptionLink" href="#attribute-diff_mode" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code>, before holds <code class="docutils literal notranslate"><span class="pre">present</span></code> with the paths to delete and after holds <code class="docutils literal notranslate"><span class="pre">present</span></code> with an empty list. Both hold an empty list when nothing is to be deleted.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code>, each delete’s ID maps from the state <code class="ansible-value docutils literal notranslate"><span class="pre">IN_PROGRESS</span></code> to the state <code class="ansible-value docutils literal notranslate"><span class="pre">CANCELED</span></code>.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code>, each delete’s ID maps from the delete’s record to an empty dict.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Will return details on what has changed, or would change in check mode, when in diff mode.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-idempotent"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-attribute-idempotent"><strong>idempotent</strong></p>
+<a class="ansibleOptionLink" href="#attribute-idempotent" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-partial">partial</strong></p>
+<p>A path that is gone, or that a running delete covers, or that a finished delete covers with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing=true</span></span></a></code>, counts as done, so a rerun starts nothing and reports no change (G-ACTIONS).</p>
+<p>A second client that starts a delete over the same paths between this task’s list of the deletes and its start is not seen, since Qumulo Core runs both deletes beside each other.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>When run twice in a row outside check mode with the same arguments, the second run reports no change.</p>
+<p>This assumes that nothing else changed the cluster in between.</p>
+</div></td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="notes">
+<h2><a class="toc-backref" href="#id4" role="doc-backlink">Notes</a><a class="headerlink" href="#notes" title="Link to this heading"></a></h2>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<ul class="simple">
+<li><p>API: GET /v1/frozen/bridges/; GET /v1/files/{ref}/info/attributes; GET /v1/files/{ref}/aggregates/; GET and POST /v1/frozen/bridges/{filesystem_uuid}/deletes/; GET /v1/frozen/bridges/{filesystem_uuid}/jobs/; GET and DELETE /v1/frozen/bridges/{filesystem_uuid}/deletes/{id}; POST /v1/frozen/bridges/{filesystem_uuid}/deletes/{id}/cancel.</p></li>
+<li><p>Registers: G-ACTIONS.</p></li>
+<li><p>A start needs the FS_DELETE_TREE_WRITE and PORTAL_SPOKE_WRITE privileges, which of the built-in roles only Administrators hold together. A cancel and a removal need PORTAL_SPOKE_WRITE, and the lists of bridges, deletes and jobs need PORTAL_SPOKE_READ. The reads of a path’s attributes and aggregates carry no privilege of their own and follow the path’s file permissions, which FILE_READ_ACCESS or FILE_FULL_ACCESS reads past. Among the built-in roles, Administrators hold both, and Data-Administrators hold FILE_FULL_ACCESS.</p></li>
+<li><p>Below Qumulo Core 7.11.0 the module refuses before any request but the version read.</p></li>
+<li><p>A start is sent over the paths that are not done, and the module reads the delete back by its ID. Before it, the module refuses, in check mode too, a running freeze or thaw any of whose paths is equal to, under or above a path to delete, unless that path lies at or under one of the job’s excluded paths, as Qumulo Core refuses the start.</p></li>
+<li><p>A start whose answer was lost is never sent again. The module lists the bridge’s deletes until one with a higher ID than any listed before the start, over the same paths, appears, or until <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, counted from the loss, ends. A delete it finds is reported as changed with the note <code class="docutils literal notranslate"><span class="pre">write</span> <span class="pre">reconciled</span> <span class="pre">after</span> <span class="pre">a</span> <span class="pre">lost</span> <span class="pre">connection</span></code>. When several appear, the newest is reported and a warning names the others. When none appears the task fails with <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code> true, and the message tells you to run the task again.</p></li>
+<li><p>The message for a start whose answer was lost and found no delete is <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">delete's</span> <span class="pre">start</span> <span class="pre">answer</span> <span class="pre">was</span> <span class="pre">lost,</span> <span class="pre">and</span> <span class="pre">no</span> <span class="pre">new</span> <span class="pre">Frozen</span> <span class="pre">delete</span> <span class="pre">over</span> <span class="pre">these</span> <span class="pre">paths</span> <span class="pre">was</span> <span class="pre">listed</span> <span class="pre">within</span> <span class="pre">retry_timeout;</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">may</span> <span class="pre">not</span> <span class="pre">have</span> <span class="pre">reached</span> <span class="pre">the</span> <span class="pre">cluster.</span> <span class="pre">Run</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">again:</span> <span class="pre">it</span> <span class="pre">lists</span> <span class="pre">first,</span> <span class="pre">and</span> <span class="pre">starts</span> <span class="pre">no</span> <span class="pre">delete</span> <span class="pre">over</span> <span class="pre">paths</span> <span class="pre">that</span> <span class="pre">are</span> <span class="pre">gone</span> <span class="pre">or</span> <span class="pre">that</span> <span class="pre">a</span> <span class="pre">running</span> <span class="pre">delete</span> <span class="pre">covers</span></code>.</p></li>
+<li><p>The message for a start refused because a path was replaced while the task read it is <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">was</span> <span class="pre">replaced</span> <span class="pre">while</span> <span class="pre">this</span> <span class="pre">task</span> <span class="pre">read</span> <span class="pre">it:</span> <span class="pre">its</span> <span class="pre">first</span> <span class="pre">read</span> <span class="pre">found</span> <span class="pre">file</span> <span class="pre">ID</span> <span class="pre">&lt;first&gt;,</span> <span class="pre">and</span> <span class="pre">its</span> <span class="pre">last</span> <span class="pre">read</span> <span class="pre">before</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">found</span> <span class="pre">file</span> <span class="pre">ID</span> <span class="pre">&lt;last&gt;.</span> <span class="pre">Nothing</span> <span class="pre">was</span> <span class="pre">deleted;</span> <span class="pre">look</span> <span class="pre">at</span> <span class="pre">what</span> <span class="pre">is</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">now</span> <span class="pre">and</span> <span class="pre">run</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">again</span></code>.</p></li>
+<li><p>The message for a start refused because a path’s aggregates read answered fs_not_a_directory_error is <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">could</span> <span class="pre">not</span> <span class="pre">be</span> <span class="pre">read</span> <span class="pre">as</span> <span class="pre">its</span> <span class="pre">first</span> <span class="pre">read</span> <span class="pre">found</span> <span class="pre">it:</span> <span class="pre">its</span> <span class="pre">aggregates</span> <span class="pre">read</span> <span class="pre">answered</span> <span class="pre">fs_not_a_directory_error,</span> <span class="pre">so</span> <span class="pre">something</span> <span class="pre">at</span> <span class="pre">or</span> <span class="pre">above</span> <span class="pre">it</span> <span class="pre">may</span> <span class="pre">have</span> <span class="pre">changed</span> <span class="pre">while</span> <span class="pre">this</span> <span class="pre">task</span> <span class="pre">read</span> <span class="pre">it.</span> <span class="pre">Nothing</span> <span class="pre">was</span> <span class="pre">deleted;</span> <span class="pre">look</span> <span class="pre">at</span> <span class="pre">what</span> <span class="pre">is</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">now</span> <span class="pre">and</span> <span class="pre">run</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">again</span></code>.</p></li>
+<li><p>A start answered 404 for a bridge that Qumulo Core does not serve yet, as just after the bridge’s create, is sent again every 5 seconds within <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, each time after the paths are read again, a path found gone left out. A start that Qumulo Core answers 400 because a path was gone by the time it arrived is sent once more, over the paths still not done (the re-read also drops paths that a delete now covers), or reports no change when none are left. Qumulo Core answers both before it starts anything, so neither can start a second delete. A removal answered 409 because Qumulo Core is still ending a stopped delete is sent again every 5 seconds within <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>.</p></li>
+<li><p>Any other 400, a 409 such as a freeze or thaw that is still stopping, and a 403 are passed on with Qumulo Core’s message and no change. A cancel answered 409 is read back by the delete’s ID, and is no change when the delete ended, or Qumulo Core’s 409 when it did not. A lost cancel is sent again, since Qumulo Core answers 200 for a delete already canceled. A lost removal is read back by listing, until the record is gone or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> ends.</p></li>
+<li><p>A failure after an earlier write of the task carries <code class="docutils literal notranslate"><span class="pre">changed</span></code> true and ends with what the task had already done, such as <code class="docutils literal notranslate"><span class="pre">this</span> <span class="pre">task</span> <span class="pre">had</span> <span class="pre">already</span> <span class="pre">canceled</span> <span class="pre">Frozen</span> <span class="pre">delete</span> <span class="pre">11</span></code>.</p></li>
+</ul>
+</div>
+</section>
+<section id="examples">
+<h2><a class="toc-backref" href="#id5" role="doc-backlink">Examples</a><a class="headerlink" href="#examples" title="Link to this heading"></a></h2>
+<div class="highlight-yaml+jinja notranslate"><div class="highlight"><pre><span></span><span class="c1"># These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a</span>
+<span class="c1"># module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of</span>
+<span class="c1"># the variables, from the QUMULO_* environment variables.</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Preview what a delete of the project's folder would remove</span>
+<span class="w">  </span><span class="c1"># Check mode makes the reads and refusals of a real run, including the refusal of a start without allow_data_loss, and</span>
+<span class="w">  </span><span class="c1"># sends nothing. The diff lists the paths it would send.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_delete</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">/archive/projects/2019</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">allow_data_loss</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">check_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">diff</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_preview</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Show how many files the delete would remove</span>
+<span class="w">  </span><span class="nt">ansible.builtin.debug</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">msg</span><span class="p">:</span><span class="w"> </span><span class="s">"the</span><span class="nv"> </span><span class="s">delete</span><span class="nv"> </span><span class="s">would</span><span class="nv"> </span><span class="s">remove</span><span class="nv"> </span><span class="cp">{{</span> <span class="nv">project_preview.estimate.files</span> <span class="cp">}}</span><span class="nv"> </span><span class="s">files"</span>
+<span class="w">  </span><span class="nt">when</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_preview.estimate is not none</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Delete a finished project from a Frozen bridge, its archived files included</span>
+<span class="w">  </span><span class="c1"># The delete removes the folder and everything under it, whether the data is online or archived, without checking file</span>
+<span class="w">  </span><span class="c1"># permissions, and it cannot be undone, so every start needs allow_data_loss. The task starts the delete and returns;</span>
+<span class="w">  </span><span class="c1"># the delete runs on the cluster. A run while the delete runs, or after it finished, starts nothing and reports no</span>
+<span class="w">  </span><span class="c1"># change.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_delete</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">/archive/projects/2019</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">allow_data_loss</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_delete</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Stop the project's delete before it removes more</span>
+<span class="w">  </span><span class="c1"># An alternative to the wait below, run only when the play sets stop_project_delete: it stops the delete the first</span>
+<span class="w">  </span><span class="c1"># task started or found running. A cancel does not bring back what the delete already removed, and it needs no</span>
+<span class="w">  </span><span class="c1"># allow_data_loss. A delete that already ended is no change, and one that finished or failed gets a note naming its</span>
+<span class="w">  </span><span class="c1"># state.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_delete</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">canceled</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/archive</span>
+<span class="w">    </span><span class="nt">delete_id</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">project_delete.delete.id</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">  </span><span class="nt">when</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_delete.delete.id is defined and stop_project_delete | default(false) | bool</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Wait for the project's delete to end</span>
+<span class="w">  </span><span class="c1"># Run only when the start made a delete or found one running, so a rerun after the bridge is gone passes. The delete</span>
+<span class="w">  </span><span class="c1"># can end FAILED or CANCELED; read its state and failure_message from project_delete_state.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.bridge_info</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">gather_subset</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">frozen_deletes</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/archive</span>
+<span class="w">    </span><span class="nt">job_id</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">project_delete.delete.id</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_delete_state</span>
+<span class="w">  </span><span class="nt">until</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_delete_state.bridges.frozen_deletes[0].state != 'IN_PROGRESS'</span>
+<span class="w">  </span><span class="nt">retries</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">120</span>
+<span class="w">  </span><span class="nt">delay</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30</span>
+<span class="w">  </span><span class="nt">when</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_delete.changed or (project_delete.delete.state | default('')) == 'IN_PROGRESS'</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Remove the record of the project's ended delete</span>
+<span class="w">  </span><span class="c1"># This removes the record of the delete that ended, which the wait above saw, and deletes no file. A canceled or</span>
+<span class="w">  </span><span class="c1"># failed delete already counts for no path; a finished delete's record keeps its paths done, so removing it makes</span>
+<span class="w">  </span><span class="c1"># every task over those paths with reuse_existing true delete what is there on its next run. A delete that still runs</span>
+<span class="w">  </span><span class="c1"># fails the task: cancel it first.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_delete</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/archive</span>
+<span class="w">    </span><span class="nt">delete_id</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">project_delete.delete.id</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">  </span><span class="nt">when</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">project_delete.delete.id is defined</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Empty the archive bridge before removing it</span>
+<span class="w">  </span><span class="c1"># A Frozen delete cannot cover the whole bridge, so name its top-level files and folders, up to 256. Files made in</span>
+<span class="w">  </span><span class="c1"># them while the delete runs are deleted too. The cluster removes the deleted files' objects from the bucket later.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_delete</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">paths</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">/archive/projects</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">/archive/notes.txt</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">allow_data_loss</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">archive_emptied</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Wait for the emptying delete to end</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.bridge_info</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">gather_subset</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">frozen_deletes</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/archive</span>
+<span class="w">    </span><span class="nt">job_id</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">archive_emptied.delete.id</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">archive_emptied_state</span>
+<span class="w">  </span><span class="nt">until</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">archive_emptied_state.bridges.frozen_deletes[0].state != 'IN_PROGRESS'</span>
+<span class="w">  </span><span class="nt">retries</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">120</span>
+<span class="w">  </span><span class="nt">delay</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30</span>
+<span class="w">  </span><span class="nt">when</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">archive_emptied.changed or (archive_emptied.delete.state | default('')) == 'IN_PROGRESS'</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Remove the emptied archive bridge</span>
+<span class="w">  </span><span class="c1"># Without allow_data_loss the bridge's delete works only on an empty bridge. While the cluster still removes the</span>
+<span class="w">  </span><span class="c1"># deleted files' data, which takes up to a few hours, Qumulo Core refuses the delete, so the task is tried again.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.frozen_bridge</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/archive</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">archive_removed</span>
+<span class="w">  </span><span class="nt">until</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">archive_removed is not failed or archive_removed.error_class | default('') != 'frozen_api_conflict_error'</span>
+<span class="w">  </span><span class="nt">retries</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">24</span>
+<span class="w">  </span><span class="nt">delay</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">600</span>
+</pre></div>
+</div>
+</section>
+<section id="return-values">
+<h2><a class="toc-backref" href="#id6" role="doc-backlink">Return Values</a><a class="headerlink" href="#return-values" title="Link to this heading"></a></h2>
+<p>Common return values are documented <a class="reference external" href="https://docs.ansible.com/projects/ansible/devel/reference_appendices/common_return_values.html#common-return-values" title="(in Ansible devel)"><span class="xref std std-ref">here</span></a>, the following are the fields unique to this module:</p>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Key</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-cluster_not_ready"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-cluster-not-ready"><strong>cluster_not_ready</strong></p>
+<a class="ansibleOptionLink" href="#return-cluster_not_ready" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the client took the failure for a cluster that is not ready, as for a gateway’s 404 while a node restarts, or a name the controller’s resolver could not resolve for now. A wait polls on past it, and it tells a cluster that is not ready from one that refused. Poll past it through the <a class="reference internal" href="polled_past_test.html#ansible-collections-qumulo-cluster-polled-past-test"><span class="std std-ref">qumulo.cluster.polled_past</span></a> test.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the client takes for a cluster that is not ready</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-cluster_unanswered"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-cluster-unanswered"><strong>cluster_unanswered</strong></p>
+<a class="ansibleOptionLink" href="#return-cluster_unanswered" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused. Poll past it through the <a class="reference internal" href="polled_past_test.html#ansible-collections-qumulo-cluster-polled-past-test"><span class="std std-ref">qumulo.cluster.polled_past</span></a> test.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure because the cluster did not answer</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete"><strong>delete</strong></p>
+<a class="ansibleOptionLink" href="#return-delete" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The delete the task started. In check mode, the delete it would start, with <code class="docutils literal notranslate"><span class="pre">id</span></code>, <code class="docutils literal notranslate"><span class="pre">state</span></code> and the other keys but <code class="docutils literal notranslate"><span class="pre">mount_path</span></code> and <code class="docutils literal notranslate"><span class="pre">paths</span></code> null.</p>
+<p>When nothing was started, the delete of highest ID that counts for a path, as <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-reused"><span class="std std-ref"><span class="pre">reused</span></span></a></code> says. An empty dict when nothing was started or counted.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">{&quot;bytes_deleted&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;end_time&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;failure_message&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;files_deleted&quot;:</span> <span class="pre">0,</span> <span class="pre">&quot;id&quot;:</span> <span class="pre">&quot;12&quot;,</span> <span class="pre">&quot;mount_path&quot;:</span> <span class="pre">&quot;/archive&quot;,</span> <span class="pre">&quot;paths&quot;:</span> <span class="pre">[&quot;/archive/projects/2019&quot;],</span> <span class="pre">&quot;start_time&quot;:</span> <span class="pre">&quot;2026-12-02T00:00:00Z&quot;,</span> <span class="pre">&quot;state&quot;:</span> <span class="pre">&quot;IN_PROGRESS&quot;}</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/bytes_deleted"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-bytes-deleted"><strong>bytes_deleted</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/bytes_deleted" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The number of bytes the delete has removed.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/end_time"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-end-time"><strong>end_time</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/end_time" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>When the delete ended, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> while it runs.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/failure_message"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-failure-message"><strong>failure_message</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/failure_message" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The cluster’s message for a delete that failed, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/files_deleted"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-files-deleted"><strong>files_deleted</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/files_deleted" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The number of files the delete has removed.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/id"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-id"><strong>id</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/id" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The ID of the delete, as a string.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/mount_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-mount-path"><strong>mount_path</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/mount_path" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The path of the Frozen bridge the delete runs on.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/paths"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-paths"><strong>paths</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/paths" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The cluster paths the delete removes.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/start_time"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-start-time"><strong>start_time</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/start_time" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>When the delete started, as the cluster reports it.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-delete/state"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-delete-state"><strong>state</strong></p>
+<a class="ansibleOptionLink" href="#return-delete/state" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The state of the delete, <code class="ansible-value docutils literal notranslate"><span class="pre">IN_PROGRESS</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">FINISHED</span></code>, <code class="ansible-value docutils literal notranslate"><span class="pre">CANCELED</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">FAILED</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-deletes"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-deletes"><strong>deletes</strong></p>
+<a class="ansibleOptionLink" href="#return-deletes" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>For <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code>, each matching delete as its cancel left it, or as listed when it was not running or in check mode. A delete whose record was removed before the cancel arrived is not in it.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code>, each matching delete as listed, before its record was removed.</p>
+<p>Each has the keys of <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-delete"><span class="std std-ref"><span class="pre">delete</span></span></a></code>. Empty when nothing matched.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=canceled</span></span></a></code> or <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[{&quot;bytes_deleted&quot;:</span> <span class="pre">8388608,</span> <span class="pre">&quot;end_time&quot;:</span> <span class="pre">&quot;2026-12-02T00:05:00Z&quot;,</span> <span class="pre">&quot;failure_message&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;files_deleted&quot;:</span> <span class="pre">310,</span> <span class="pre">&quot;id&quot;:</span> <span class="pre">&quot;12&quot;,</span> <span class="pre">&quot;mount_path&quot;:</span> <span class="pre">&quot;/archive&quot;,</span> <span class="pre">&quot;paths&quot;:</span> <span class="pre">[&quot;/archive/projects/2019&quot;],</span> <span class="pre">&quot;start_time&quot;:</span> <span class="pre">&quot;2026-12-02T00:00:00Z&quot;,</span> <span class="pre">&quot;state&quot;:</span> <span class="pre">&quot;CANCELED&quot;}]</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-error_class"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-error-class"><strong>error_class</strong></p>
+<a class="ansibleOptionLink" href="#return-error_class" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The error class the cluster named for that request, or <code class="ansible-value docutils literal notranslate"><span class="pre">unknown</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the cluster answered with an HTTP error</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">&quot;frozen_api_conflict_error&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-estimate"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-estimate"><strong>estimate</strong></p>
+<a class="ansibleOptionLink" href="#return-estimate" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>What the module read at the paths the delete was started with, summed, from the aggregates Qumulo Core keeps for each path, a file or a folder, which can trail very recent changes.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> when no path is left to delete, so no start is sent or predicted.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">{&quot;bucket_bytes&quot;:</span> <span class="pre">1073741824,</span> <span class="pre">&quot;cluster_bytes&quot;:</span> <span class="pre">52428800,</span> <span class="pre">&quot;directories&quot;:</span> <span class="pre">37,</span> <span class="pre">&quot;files&quot;:</span> <span class="pre">1204}</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-estimate/bucket_bytes"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-estimate-bucket-bytes"><strong>bucket_bytes</strong></p>
+<a class="ansibleOptionLink" href="#return-estimate/bucket_bytes" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The bytes of the paths’ files that objects in the bucket hold, over every tier. <code class="ansible-value docutils literal notranslate"><span class="pre">0</span></code> when none do.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-estimate/cluster_bytes"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-estimate-cluster-bytes"><strong>cluster_bytes</strong></p>
+<a class="ansibleOptionLink" href="#return-estimate/cluster_bytes" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The bytes the paths take on the cluster.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-estimate/directories"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-estimate-directories"><strong>directories</strong></p>
+<a class="ansibleOptionLink" href="#return-estimate/directories" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The number of directories under the paths.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-estimate/files"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-estimate-files"><strong>files</strong></p>
+<a class="ansibleOptionLink" href="#return-estimate/files" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The number of files at or under the paths.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-gone"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-gone"><strong>gone</strong></p>
+<a class="ansibleOptionLink" href="#return-gone" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The paths of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-paths"><span class="std std-ref"><span class="pre">paths</span></span></a></strong></code> where nothing exists, in the task’s order, including a path on no Frozen bridge.</p>
+<p>A path can be gone while <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-reused"><span class="std std-ref"><span class="pre">reused</span></span></a></code> is true, when a delete counts for it.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[&quot;/archive/projects/2018&quot;]</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-maybe_applied"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-maybe-applied"><strong>maybe_applied</strong></p>
+<a class="ansibleOptionLink" href="#return-maybe_applied" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the answer to a start or a removal was lost and reading back did not confirm the outcome. The module never sends a start again, and fails with <code class="docutils literal notranslate"><span class="pre">changed</span></code> true.</p>
+<p>After a lost start, when no delete over the same paths with a higher ID than any listed before the start appeared within <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, or when a read made to read it back failed.</p>
+<p>After a lost removal, when the bridge still listed the delete’s record when <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> ended, or when a read made to read it back failed. A lost cancel is sent again, so it sets no key.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on such a failure</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-notes"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-notes"><strong>notes</strong></p>
+<a class="ansibleOptionLink" href="#return-notes" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>What the module noticed.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code>, <code class="docutils literal notranslate"><span class="pre">nothing</span> <span class="pre">exists</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;,</span> <span class="pre">and</span> <span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">holds</span> <span class="pre">it</span></code> for a path that is gone and on no Frozen bridge.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code>, for a path left out of the start, <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">in</span> <span class="pre">the</span> <span class="pre">delete:</span> <span class="pre">nothing</span> <span class="pre">exists</span> <span class="pre">there</span></code> or <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">in</span> <span class="pre">the</span> <span class="pre">delete:</span> <span class="pre">delete</span> <span class="pre">&lt;id&gt;,</span> <span class="pre">&lt;state&gt;,</span> <span class="pre">covers</span> <span class="pre">it</span></code>.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">started</span></code> with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-reuse-existing"><span class="std std-ref"><span class="pre">reuse_existing=true</span></span></a></code>, <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">exists</span> <span class="pre">again</span> <span class="pre">after</span> <span class="pre">delete</span> <span class="pre">&lt;id&gt;</span> <span class="pre">FINISHED</span> <span class="pre">at</span> <span class="pre">&lt;end_time&gt;;</span> <span class="pre">the</span> <span class="pre">module</span> <span class="pre">does</span> <span class="pre">not</span> <span class="pre">delete</span> <span class="pre">what</span> <span class="pre">was</span> <span class="pre">made</span> <span class="pre">after</span> <span class="pre">a</span> <span class="pre">delete</span> <span class="pre">over</span> <span class="pre">it</span> <span class="pre">finished.</span> <span class="pre">Set</span> <span class="pre">reuse_existing=false,</span> <span class="pre">or</span> <span class="pre">remove</span> <span class="pre">that</span> <span class="pre">delete's</span> <span class="pre">record</span> <span class="pre">with</span> <span class="pre">state=absent,</span> <span class="pre">to</span> <span class="pre">delete</span> <span class="pre">it</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">write</span> <span class="pre">reconciled</span> <span class="pre">after</span> <span class="pre">a</span> <span class="pre">lost</span> <span class="pre">connection</span></code> when a read showed that a write whose answer was lost took effect.</p>
+<p><code class="docutils literal notranslate"><span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">answered</span> <span class="pre">that</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">was</span> <span class="pre">not</span> <span class="pre">found,</span> <span class="pre">as</span> <span class="pre">just</span> <span class="pre">after</span> <span class="pre">its</span> <span class="pre">create,</span> <span class="pre">so</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">was</span> <span class="pre">sent</span> <span class="pre">again</span> <span class="pre">&lt;n&gt;</span> <span class="pre">times</span></code>, with <code class="docutils literal notranslate"><span class="pre">time</span></code> for one resend.</p>
+<p>After a start that Qumulo Core answered 400, <code class="docutils literal notranslate"><span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">answered</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">400;</span> <span class="pre">read</span> <span class="pre">again,</span> <span class="pre">&lt;paths&gt;</span> <span class="pre">was</span> <span class="pre">gone</span> <span class="pre">or</span> <span class="pre">covered</span> <span class="pre">by</span> <span class="pre">another</span> <span class="pre">delete,</span> <span class="pre">so</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">was</span> <span class="pre">sent</span> <span class="pre">once</span> <span class="pre">more</span> <span class="pre">over</span> <span class="pre">the</span> <span class="pre">rest</span></code>, or, when that left no path, <code class="docutils literal notranslate"><span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">answered</span> <span class="pre">the</span> <span class="pre">start</span> <span class="pre">400;</span> <span class="pre">read</span> <span class="pre">again,</span> <span class="pre">&lt;paths&gt;</span> <span class="pre">was</span> <span class="pre">gone</span> <span class="pre">or</span> <span class="pre">covered</span> <span class="pre">by</span> <span class="pre">another</span> <span class="pre">delete,</span> <span class="pre">which</span> <span class="pre">left</span> <span class="pre">nothing</span> <span class="pre">to</span> <span class="pre">delete</span></code>.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code>, <code class="docutils literal notranslate"><span class="pre">Frozen</span> <span class="pre">delete</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">&lt;state&gt;,</span> <span class="pre">so</span> <span class="pre">there</span> <span class="pre">is</span> <span class="pre">nothing</span> <span class="pre">to</span> <span class="pre">cancel</span></code> for a delete that FINISHED or FAILED.</p>
+<p>For <code class="ansible-value docutils literal notranslate"><span class="pre">canceled</span></code> and <code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code>, <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">is</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">holds</span> <span class="pre">&lt;path&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">lists</span> <span class="pre">no</span> <span class="pre">delete</span> <span class="pre">&lt;id&gt;</span></code> and <code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">delete</span> <span class="pre">of</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">lies</span> <span class="pre">within</span> <span class="pre">&lt;paths&gt;</span></code> when nothing matched.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when there is something to note</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[&quot;nothing</span> <span class="pre">exists</span> <span class="pre">at</span> <span class="pre">/archive/projects/2018,</span> <span class="pre">and</span> <span class="pre">no</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">holds</span> <span class="pre">it&quot;]</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-reused"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-reused"><strong>reused</strong></p>
+<a class="ansibleOptionLink" href="#return-reused" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when nothing was started and <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-return-delete"><span class="std std-ref"><span class="pre">delete</span></span></a></code> is a delete that counts for a path, running or finished.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-state"><span class="std std-ref"><span class="pre">state=started</span></span></a></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">false</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-status"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-frozen-delete-module-return-status"><strong>status</strong></p>
+<a class="ansibleOptionLink" href="#return-status" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The HTTP status of a request answered with an error, by the cluster or by a reverse proxy or a load balancer at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, such as a refused start.</p>
+<p>After a write whose answer was lost, it is the status of the request that failed after it, usually the read-back.</p>
+<p>The collection-wide return keys are listed in <code class="docutils literal notranslate"><span class="pre">docs/reference/README.md</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the cluster, or a proxy at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-frozen-delete-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, answered with an HTTP error</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">409</span></code></p>
+</div></td>
+</tr>
+</tbody>
+</table>
+<section id="authors">
+<h3>Authors<a class="headerlink" href="#authors" title="Link to this heading"></a></h3>
+<ul class="simple">
+<li><p>Qumulo, Inc. (&#64;Qumulo)</p></li>
+</ul>
+</section>
+<section id="collection-links">
+<h3>Collection links<a class="headerlink" href="#collection-links" title="Link to this heading"></a></h3>
+<ul class="ansible-links">
+<li><span><a aria-role="button" class="ansible-link reference external" href="https://github.com/Qumulo/qumulo-ansible/issues" rel="noopener external" target="_blank">Issue Tracker</a></span></li>
+<li><span><a aria-role="button" class="ansible-link reference external" href="https://github.com/Qumulo/qumulo-ansible" rel="noopener external" target="_blank">Repository (Sources)</a></span></li>
+</ul>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          
+
+<footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="frozen_bridge_module.html" class="btn btn-neutral float-left" title="qumulo.cluster.frozen_bridge module – Manage a Frozen bridge, a directory whose files can be archived to the cloud’s offline storage" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="frozen_job_module.html" class="btn btn-neutral float-right" title="qumulo.cluster.frozen_job module – Start, cancel or remove a freeze or thaw job on a Frozen bridge" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright Qumulo, Inc..</p>
+  </div>
+
+  
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script><!-- extra footer elements for Ansible beyond RTD Sphinx Theme -->
+
+</body>
+</html>

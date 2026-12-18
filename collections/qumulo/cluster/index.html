@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -190,7 +192,7 @@
              
   <section id="qumulo-cluster">
 <span id="plugins-in-qumulo-cluster"></span><h1>Qumulo.Cluster<a class="headerlink" href="#qumulo-cluster" title="Link to this heading"></a></h1>
-<p>Collection version 0.2.2</p>
+<p>Collection version 0.3.0</p>
 <nav class="contents local" id="contents">
 <ul class="simple">
 <li><p><a class="reference internal" href="#description" id="id1">Description</a></p></li>
@@ -228,6 +230,7 @@
 <li><p><a class="reference internal" href="audit_destination_module.html#ansible-collections-qumulo-cluster-audit-destination-module"><span class="std std-ref">audit_destination module</span></a> – Manage a Qumulo cluster’s audit log destination</p></li>
 <li><p><a class="reference internal" href="auth_cache_clear_module.html#ansible-collections-qumulo-cluster-auth-cache-clear-module"><span class="std std-ref">auth_cache_clear module</span></a> – Clear a Qumulo cluster’s cache of identities and group memberships</p></li>
 <li><p><a class="reference internal" href="authoritative_dns_module.html#ansible-collections-qumulo-cluster-authoritative-dns-module"><span class="std std-ref">authoritative_dns module</span></a> – Manage the DNS server a Qumulo cluster runs for its own name</p></li>
+<li><p><a class="reference internal" href="bridge_info_module.html#ansible-collections-qumulo-cluster-bridge-info-module"><span class="std std-ref">bridge_info module</span></a> – Read a Qumulo cluster’s bridges, its bridge availability, and its Frozen jobs and deletes</p></li>
 <li><p><a class="reference internal" href="capacity_clamp_module.html#ansible-collections-qumulo-cluster-capacity-clamp-module"><span class="std std-ref">capacity_clamp module</span></a> – Set a Qumulo cluster’s capacity clamp, writing only when it must change</p></li>
 <li><p><a class="reference internal" href="capture_info_module.html#ansible-collections-qumulo-cluster-capture-info-module"><span class="std std-ref">capture_info module</span></a> – Read a Qumulo cluster’s configuration as the inventory variables that declare it</p></li>
 <li><p><a class="reference internal" href="clone_host_vars_module.html#ansible-collections-qumulo-cluster-clone-host-vars-module"><span class="std std-ref">clone_host_vars module</span></a> – Derive a fresh Qumulo cluster’s host_vars from another cluster’s capture</p></li>
@@ -245,6 +248,9 @@
 <li><p><a class="reference internal" href="file_acl_module.html#ansible-collections-qumulo-cluster-file-acl-module"><span class="std std-ref">file_acl module</span></a> – Declare the access control list of a file or directory on a Qumulo cluster</p></li>
 <li><p><a class="reference internal" href="filesystem_info_module.html#ansible-collections-qumulo-cluster-filesystem-info-module"><span class="std std-ref">filesystem_info module</span></a> – Read a Qumulo cluster’s file system capacity, root directory and quotas</p></li>
 <li><p><a class="reference internal" href="filesystem_settings_module.html#ansible-collections-qumulo-cluster-filesystem-settings-module"><span class="std std-ref">filesystem_settings module</span></a> – Manage a Qumulo cluster’s file system settings</p></li>
+<li><p><a class="reference internal" href="frozen_bridge_module.html#ansible-collections-qumulo-cluster-frozen-bridge-module"><span class="std std-ref">frozen_bridge module</span></a> – Manage a Frozen bridge, a directory whose files can be archived to the cloud’s offline storage</p></li>
+<li><p><a class="reference internal" href="frozen_delete_module.html#ansible-collections-qumulo-cluster-frozen-delete-module"><span class="std std-ref">frozen_delete module</span></a> – Start, cancel or remove a Frozen delete, which deletes files and folders on a Frozen bridge</p></li>
+<li><p><a class="reference internal" href="frozen_job_module.html#ansible-collections-qumulo-cluster-frozen-job-module"><span class="std std-ref">frozen_job module</span></a> – Start, cancel or remove a freeze or thaw job on a Frozen bridge</p></li>
 <li><p><a class="reference internal" href="ftp_info_module.html#ansible-collections-qumulo-cluster-ftp-info-module"><span class="std std-ref">ftp_info module</span></a> – Read a Qumulo cluster’s FTP settings and each node’s FTP server status</p></li>
 <li><p><a class="reference internal" href="ftp_settings_module.html#ansible-collections-qumulo-cluster-ftp-settings-module"><span class="std std-ref">ftp_settings module</span></a> – Manage a Qumulo cluster’s FTP server settings</p></li>
 <li><p><a class="reference internal" href="host_vars_text_module.html#ansible-collections-qumulo-cluster-host-vars-text-module"><span class="std std-ref">host_vars_text module</span></a> – Write variables read from a Qumulo cluster as a host_vars file Ansible never templates</p></li>
@@ -265,6 +271,8 @@
 <li><p><a class="reference internal" href="nfs_export_module.html#ansible-collections-qumulo-cluster-nfs-export-module"><span class="std std-ref">nfs_export module</span></a> – Manage an NFS export on a Qumulo cluster</p></li>
 <li><p><a class="reference internal" href="nfs_info_module.html#ansible-collections-qumulo-cluster-nfs-info-module"><span class="std std-ref">nfs_info module</span></a> – Read a Qumulo cluster’s NFS exports and NFS server settings</p></li>
 <li><p><a class="reference internal" href="nfs_settings_module.html#ansible-collections-qumulo-cluster-nfs-settings-module"><span class="std std-ref">nfs_settings module</span></a> – Manage a Qumulo cluster’s NFS server settings</p></li>
+<li><p><a class="reference internal" href="object_portal_bridge_module.html#ansible-collections-qumulo-cluster-object-portal-bridge-module"><span class="std std-ref">object_portal_bridge module</span></a> – Manage an object portal bridge, a directory that shows a bucket’s objects as files</p></li>
+<li><p><a class="reference internal" href="object_portal_refresh_module.html#ansible-collections-qumulo-cluster-object-portal-refresh-module"><span class="std std-ref">object_portal_refresh module</span></a> – Refresh one file or directory of an object portal bridge from its bucket now</p></li>
 <li><p><a class="reference internal" href="portal_eviction_settings_module.html#ansible-collections-qumulo-cluster-portal-eviction-settings-module"><span class="std std-ref">portal_eviction_settings module</span></a> – Manage the free-capacity threshold at which a cluster evicts cached spoke data</p></li>
 <li><p><a class="reference internal" href="portal_hub_module.html#ansible-collections-qumulo-cluster-portal-hub-module"><span class="std std-ref">portal_hub module</span></a> – Accept a spoke’s portal proposal on the hub, set its type and roots, or delete it</p></li>
 <li><p><a class="reference internal" href="portal_info_module.html#ansible-collections-qumulo-cluster-portal-info-module"><span class="std std-ref">portal_info module</span></a> – Read a Qumulo cluster’s spoke and hub portals, its eviction threshold and its cache size</p></li>

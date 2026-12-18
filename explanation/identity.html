@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -489,12 +491,13 @@ The keys are a secret that the cluster returns, so the module compares them thro
 (<a class="reference internal" href="authentication.html#where-secrets-live"><span class="std std-ref">why</span></a>).
 <a class="reference internal" href="../collections/qumulo/cluster/kerberos_settings_module.html"><span class="std std-doc">kerberos_settings</span></a> sets the one Kerberos setting, which maps a principal to
 an Active Directory user through the user’s <code class="docutils literal notranslate"><span class="pre">altSecurityIdentities</span></code> attribute.
-The keytab route needs four work-arounds. Its ETag is the same for any keytab, so the module sends no <code class="docutils literal notranslate"><span class="pre">If-Match</span></code>
-(QUIRK-160). A PUT keeps only the low 8 bits of a key version, so the module compares versions by them and warns about
-one above 255 (QUIRK-162). A PUT in the JSON form that GET returns, when the server cannot decode an entry, is refused
-with a message that quotes the entries, keys included, so the module sends the keytab file instead and reports a
-failure by its status and error class only (QUIRK-163). A DELETE also turns the setting above off, so the module turns
-it back on afterwards when it was on (QUIRK-161).</p>
+The module works around four behaviours of the keytab route. Before Qumulo Core 7.11.2, its ETag is the same for any
+keytab, so the module sends no <code class="docutils literal notranslate"><span class="pre">If-Match</span></code>, on every release it supports (QUIRK-160). A PUT keeps only the low 8 bits of
+a key version, so the module compares versions by them and warns about one above 255 (QUIRK-162). Before 7.11.2, a PUT
+in the JSON form that GET returns, when the server cannot decode an entry, is refused with a message that quotes the
+entries, keys included, so the module sends the keytab file instead and reports a failure by its status and error class
+only (QUIRK-163). Before 7.11.2, a DELETE also turns the setting above off, so the module turns it back on afterwards
+when it was on (QUIRK-161).</p>
 </section>
 <section id="saml-sign-in">
 <h2>SAML sign-in<a class="headerlink" href="#saml-sign-in" title="Link to this heading"></a></h2>

@@ -96,9 +96,15 @@
 <li class="toctree-l3"><a class="reference internal" href="#lower-a-clamp">Lower a clamp</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#a-consent-in-the-inventory">A consent in the inventory</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#replace-a-non-empty-replication-target">Replace a non-empty replication target</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#delete-a-bridge-that-holds-client-changes">Delete a bridge that holds client changes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#delete-a-frozen-bridge-that-holds-files-or-a-running-job">Delete a Frozen bridge that holds files or a running job</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#start-a-frozen-delete">Start a Frozen delete</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="#a-declaration">A declaration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#a-declaration">A declaration</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#a-bridge-s-fixed-configuration">A bridge’s fixed configuration</a></li>
+</ul>
+</li>
 <li class="toctree-l2"><a class="reference internal" href="#a-portal-that-cannot-take-its-type-yet">A portal that cannot take its type yet</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#a-key-the-variable-does-not-take">A key the variable does not take</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#a-held-record">A held record</a></li>
@@ -114,6 +120,8 @@
 <li class="toctree-l1"><a class="reference internal" href="manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -239,17 +247,17 @@ the <a class="reference internal" href="../reference/gaps.html"><span class="std
 <td><p><a class="reference internal" href="#the-wrong-cluster">The wrong cluster</a></p></td>
 <td><p>A fix to <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code>. No flag.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Names a flag to set: <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">allow_...</span></code>, <code class="docutils literal notranslate"><span class="pre">..._allow_data_loss</span></code>, <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">recreate=true</span></code>, <code class="docutils literal notranslate"><span class="pre">needs</span> <span class="pre">allow_decrease=true</span></code></p></td>
+<tr class="row-odd"><td><p>Names a flag to set: <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">allow_...</span></code>, <code class="docutils literal notranslate"><span class="pre">..._allow_data_loss</span></code>, <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">recreate=true</span></code>, <code class="docutils literal notranslate"><span class="pre">needs</span> <span class="pre">allow_decrease=true</span></code>; for a bridge, <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">allow_data_loss=true</span> <span class="pre">to</span> <span class="pre">delete</span> <span class="pre">it</span></code>, <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">allow_data_loss=true</span> <span class="pre">to</span> <span class="pre">start</span> <span class="pre">it</span></code> or <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">allow_data_loss=true</span> <span class="pre">to</span> <span class="pre">delete</span> <span class="pre">the</span> <span class="pre">bridge</span></code></p></td>
 <td><p><a class="reference internal" href="#a-consent-flag">A consent flag</a></p></td>
-<td><p>The named flag, for one run (for the clamp, see <a class="reference internal" href="#lower-a-clamp">Lower a clamp</a>).</p></td>
+<td><p>The named flag, for one run (for the clamp, see <a class="reference internal" href="#lower-a-clamp">Lower a clamp</a>; for bridges, see <a class="reference internal" href="#delete-a-bridge-that-holds-client-changes">Delete a bridge that holds client changes</a>, <a class="reference internal" href="#delete-a-frozen-bridge-that-holds-files-or-a-running-job">Delete a Frozen bridge that holds files or a running job</a> and <a class="reference internal" href="#start-a-frozen-delete">Start a Frozen delete</a>).</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">&lt;host&gt;:</span> <span class="pre">the</span> <span class="pre">inventory</span> <span class="pre">sets</span> <span class="pre">&lt;names&gt;,</span> <span class="pre">which</span> <span class="pre">this</span> <span class="pre">role</span> <span class="pre">reads</span> <span class="pre">only</span> <span class="pre">from</span> <span class="pre">the</span> <span class="pre">run</span> <span class="pre">that</span> <span class="pre">needs</span> <span class="pre">it:</span> <span class="pre">...</span></code></p></td>
 <td><p><a class="reference internal" href="#a-consent-in-the-inventory">A consent in the inventory</a></p></td>
 <td><p>A change to the inventory: remove each variable the message names, and pass the <code class="docutils literal notranslate"><span class="pre">-e</span></code> it gives on the run that needs it.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">needs</span> <span class="pre">-e</span> <span class="pre">qumulo_rebuild=true</span></code>, <code class="docutils literal notranslate"><span class="pre">belong</span> <span class="pre">to</span> <span class="pre">Terraform</span> <span class="pre">by</span> <span class="pre">qumulo_terraform_owned_areas</span></code>, <code class="docutils literal notranslate"><span class="pre">belong</span> <span class="pre">to</span> <span class="pre">Terraform</span> <span class="pre">by</span> <span class="pre">qumulo_managed_by:</span> <span class="pre">terraform_provider</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">needs</span> <span class="pre">-e</span> <span class="pre">qumulo_rebuild=true</span></code>, <code class="docutils literal notranslate"><span class="pre">belong</span> <span class="pre">to</span> <span class="pre">Terraform</span> <span class="pre">by</span> <span class="pre">qumulo_terraform_owned_areas</span></code>, <code class="docutils literal notranslate"><span class="pre">belong</span> <span class="pre">to</span> <span class="pre">Terraform</span> <span class="pre">by</span> <span class="pre">qumulo_managed_by:</span> <span class="pre">terraform_provider</span></code>, <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">was</span> <span class="pre">created</span> <span class="pre">with</span> <span class="pre">&lt;field&gt;</span> <span class="pre">...,</span> <span class="pre">and</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">gives</span> <span class="pre">...</span></code></p></td>
 <td><p><a class="reference internal" href="#a-declaration">A declaration</a></p></td>
-<td><p>The declaration, or a change to the inventory.</p></td>
+<td><p>The declaration, or a change to the inventory. For a bridge, <a class="reference internal" href="#a-bridge-s-fixed-configuration">a bridge’s fixed configuration</a>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">type</span> <span class="pre">paused</span> <span class="pre">requires</span> <span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">7.11.0</span> <span class="pre">or</span> <span class="pre">later</span></code>, <code class="docutils literal notranslate"><span class="pre">portal_pair_type</span> <span class="pre">is</span> <span class="pre">paused,</span> <span class="pre">which</span> <span class="pre">needs</span> <span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">7.11.0</span> <span class="pre">or</span> <span class="pre">later</span> <span class="pre">on</span> <span class="pre">the</span> <span class="pre">hub</span></code>, <code class="docutils literal notranslate"><span class="pre">its</span> <span class="pre">type</span> <span class="pre">can</span> <span class="pre">change</span> <span class="pre">to</span> <span class="pre">...</span> <span class="pre">only</span> <span class="pre">once</span> <span class="pre">it</span> <span class="pre">is</span> <span class="pre">ACCEPTED</span></code>, <code class="docutils literal notranslate"><span class="pre">is</span> <span class="pre">still</span> <span class="pre">PAUSING</span> <span class="pre">after</span> <span class="pre">...</span></code>, <code class="docutils literal notranslate"><span class="pre">is</span> <span class="pre">gone;</span> <span class="pre">the</span> <span class="pre">spoke</span> <span class="pre">deleted</span> <span class="pre">it</span> <span class="pre">while</span> <span class="pre">its</span> <span class="pre">type</span> <span class="pre">was</span> <span class="pre">changing</span></code>, <code class="docutils literal notranslate"><span class="pre">DISCONNECTED</span> <span class="pre">...,</span> <span class="pre">so</span> <span class="pre">the</span> <span class="pre">hub</span> <span class="pre">cannot</span> <span class="pre">reach</span> <span class="pre">the</span> <span class="pre">spoke</span></code></p></td>
 <td><p><a class="reference internal" href="#a-portal-that-cannot-take-its-type-yet">A portal that cannot take its type yet</a></p></td>
@@ -519,6 +527,89 @@ what you want. It counts only when the target host declares that directory in it
 <a class="reference internal" href="replicate-a-directory.html#replace-the-content-of-a-target-directory"><span class="std std-ref">Replace the content of a target directory</span></a> has
 the steps.</p>
 </section>
+<section id="delete-a-bridge-that-holds-client-changes">
+<h3>Delete a bridge that holds client changes<a class="headerlink" href="#delete-a-bridge-that-holds-client-changes" title="Link to this heading"></a></h3>
+<p><a class="reference internal" href="../collections/qumulo/cluster/object_portal_bridge_module.html"><span class="std std-doc">object_portal_bridge</span></a> with <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> deletes a READ_ONLY bridge
+without a flag: the delete loses only the owners, permissions and other metadata that were changed on the cluster, and
+the data stays in the bucket.
+A READ_WRITE_EXPORT bridge’s delete is refused until the task sets <code class="docutils literal notranslate"><span class="pre">allow_data_loss:</span> <span class="pre">true</span></code>, before any write and in
+check mode too:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>deleting the READ_WRITE_EXPORT bridge at &lt;path&gt; loses every change clients made on it that is not written back to the bucket, which without export to the bucket is every change; set allow_data_loss=true to delete it
+</pre></div>
+</div>
+<p>Export to the bucket is not released, so no change a client made through the bridge reaches the bucket, and the delete
+loses all of them.
+To keep them, leave the bridge in place: a task with <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">present</span></code> and the bridge’s own options changes nothing.
+Set the flag on the one task that deletes the bridge, and remove it afterwards.
+<a class="reference internal" href="bridges.html"><span class="std std-doc">Serve a bucket’s objects through a bridge</span></a> shows the delete.</p>
+</section>
+<section id="delete-a-frozen-bridge-that-holds-files-or-a-running-job">
+<h3>Delete a Frozen bridge that holds files or a running job<a class="headerlink" href="#delete-a-frozen-bridge-that-holds-files-or-a-running-job" title="Link to this heading"></a></h3>
+<p><a class="reference internal" href="../collections/qumulo/cluster/frozen_bridge_module.html"><span class="std std-doc">frozen_bridge</span></a> with <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> deletes only an empty bridge with no running
+job and no running Frozen delete.
+A bridge that holds anything is refused before any write, in check mode too, and the message names the first hold the
+module finds, in this order:</p>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>The message starts</p></th>
+<th class="head"><p>What holds the bridge</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Frozen</span> <span class="pre">delete</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">in</span> <span class="pre">progress</span> <span class="pre">on</span> <span class="pre">&lt;path&gt;</span></code></p></td>
+<td><p>A Frozen delete is running.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">Freeze</span> <span class="pre">job</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">in</span> <span class="pre">progress</span> <span class="pre">on</span> <span class="pre">&lt;path&gt;</span></code> or <code class="docutils literal notranslate"><span class="pre">Thaw</span> <span class="pre">job</span> <span class="pre">&lt;id&gt;</span> <span class="pre">is</span> <span class="pre">in</span> <span class="pre">progress</span> <span class="pre">on</span> <span class="pre">&lt;path&gt;</span></code></p></td>
+<td><p>A freeze or thaw job is running.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">Frozen</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">still</span> <span class="pre">holds</span> <span class="pre">files</span> <span class="pre">or</span> <span class="pre">folders</span></code></p></td>
+<td><p>The bridge holds files or folders.</p></td>
+</tr>
+</tbody>
+</table>
+<p>A fourth message is Qumulo Core’s own, followed by <code class="docutils literal notranslate"><span class="pre">.</span> <span class="pre">Run</span> <span class="pre">the</span> <span class="pre">task</span> <span class="pre">again</span> <span class="pre">later;</span> <span class="pre">allow_data_loss=true</span> <span class="pre">deletes</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">now,</span> <span class="pre">...</span></code>. Qumulo Core gives it when nothing is left on the bridge but the cluster is still deleting the data of
+files deleted from it, which usually takes up to a few hours.</p>
+<p>To delete the bridge without loss:</p>
+<ol class="arabic simple">
+<li><p>For a running Frozen delete or job, read it with <a class="reference internal" href="../collections/qumulo/cluster/bridge_info_module.html"><span class="std std-doc">bridge_info</span></a> and
+<code class="docutils literal notranslate"><span class="pre">gather_subset:</span> <span class="pre">[frozen_deletes]</span></code> or <code class="docutils literal notranslate"><span class="pre">[frozen_jobs]</span></code>, and wait until it ends.
+Instead of waiting for a freeze or thaw, cancel it with <a class="reference internal" href="../collections/qumulo/cluster/frozen_job_module.html"><span class="std std-doc">frozen_job</span></a> and
+<code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">canceled</span></code>, and wait until it stops.</p></li>
+<li><p>For files or folders, delete them with <a class="reference internal" href="../collections/qumulo/cluster/frozen_delete_module.html"><span class="std std-doc">frozen_delete</span></a>, which needs its own
+consent (<a class="reference internal" href="#start-a-frozen-delete">Start a Frozen delete</a>), and wait until the delete finishes.</p></li>
+<li><p>Run the bridge’s delete again, and again for as long as it is refused while the cluster removes the deleted files’
+data.
+Each refusal in the meantime says to run the task again.</p></li>
+</ol>
+<p>On AWS the removal leaves each archived object in the bucket as a noncurrent version, billed at its archive class until a
+lifecycle rule on the bucket or the account’s owner removes it.</p>
+<p><code class="docutils literal notranslate"><span class="pre">allow_data_loss:</span> <span class="pre">true</span></code> on the bridge’s task deletes the bridge now, whatever it holds. Each of the three messages above
+offers it, and names what it loses.
+It cannot be undone. In brief:</p>
+<ul class="simple">
+<li><p>it loses every file not yet frozen, with its data, since a Frozen bridge keeps that data only on the cluster;</p></li>
+<li><p>it loses the owners, permissions and other attributes of every frozen file, which the bucket does not keep;</p></li>
+<li><p>it leaves the frozen files’ objects in the bucket, still billed at their archive class, and no new Frozen bridge can
+take them back, since a Frozen create refuses a bucket that holds objects;</p></li>
+<li><p>it ends a running freeze, thaw or Frozen delete; a freeze can leave the objects it wrote in the bucket, and a restore
+AWS had already accepted can still be billed.</p></li>
+</ul>
+<p><a class="reference internal" href="frozen-bridges.html"><span class="std std-doc">Archive files with a Frozen bridge</span></a> lists the losses in full.
+In check mode, the task with the flag does not delete, and notes what the bridge holds.</p>
+</section>
+<section id="start-a-frozen-delete">
+<h3>Start a Frozen delete<a class="headerlink" href="#start-a-frozen-delete" title="Link to this heading"></a></h3>
+<p><a class="reference internal" href="../collections/qumulo/cluster/frozen_delete_module.html"><span class="std std-doc">frozen_delete</span></a> with <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">started</span></code> needs <code class="docutils literal notranslate"><span class="pre">allow_data_loss:</span> <span class="pre">true</span></code> on every
+start, and refuses without it before anything is sent:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>frozen_delete removes the files and folders at paths and everything under them, whether their data is online or archived, without checking file permissions, and the delete cannot be undone; set allow_data_loss=true to start it
+</pre></div>
+</div>
+<p>The flag stands for what the message says: the delete removes everything at and under each path, archived files included,
+whatever the files’ permissions, and a cancel does not bring back what it already removed.
+<code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">canceled</span></code> and <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code>, which remove no file, need no flag.
+A path cannot be the bridge’s own path: the refusal says to give its top-level files and folders in <code class="docutils literal notranslate"><span class="pre">paths</span></code>, up to 256,
+or to delete the bridge with its files by the bridge’s forced delete, whose losses the section above lists.</p>
+</section>
 </section>
 <section id="a-declaration">
 <h2>A declaration<a class="headerlink" href="#a-declaration" title="Link to this heading"></a></h2>
@@ -542,9 +633,45 @@ kind. A list that leaves <code class="docutils literal notranslate"><span class=
 does not arise.</p></li>
 <li><p>A provider-formed <code class="docutils literal notranslate"><span class="pre">cnq</span></code> host whose list leaves out <code class="docutils literal notranslate"><span class="pre">network.floating_ips</span></code> is refused, as the Terraform inventory
 plugin refuses the same output. Add the area to the list, or set <code class="docutils literal notranslate"><span class="pre">qumulo_managed_by:</span> <span class="pre">none</span></code> when the provider did not form the cluster.</p></li>
+<li><p>A bridge’s configuration is fixed when it is created, so <a class="reference internal" href="../collections/qumulo/cluster/object_portal_bridge_module.html"><span class="std std-doc">object_portal_bridge</span></a>
+and <a class="reference internal" href="../collections/qumulo/cluster/frozen_bridge_module.html"><span class="std std-doc">frozen_bridge</span></a> refuse a task whose options differ from the bridge’s.
+See <a class="reference internal" href="#a-bridge-s-fixed-configuration">A bridge’s fixed configuration</a>.</p></li>
 </ul>
 <p>The messages are in
 <a class="reference internal" href="../reference/troubleshooting.html#the-inventory-and-the-cluster-disagree"><span class="std std-ref">Troubleshooting</span></a>.</p>
+<section id="a-bridge-s-fixed-configuration">
+<span id="a-bridges-fixed-configuration"></span><h3>A bridge’s fixed configuration<a class="headerlink" href="#a-bridge-s-fixed-configuration" title="Link to this heading"></a></h3>
+<p>Every field of a bridge is fixed when the bridge is created, and no route changes one.
+<a class="reference internal" href="../collections/qumulo/cluster/object_portal_bridge_module.html"><span class="std std-doc">object_portal_bridge</span></a> and
+<a class="reference internal" href="../collections/qumulo/cluster/frozen_bridge_module.html"><span class="std std-doc">frozen_bridge</span></a> read the bridge at <code class="docutils literal notranslate"><span class="pre">mount_path</span></code> first, and a task that gives
+another value for a field fails before any write, in check mode too.
+The message names each field that differs, in the option order, with the bridge’s value and the task’s:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>the bridge at &lt;path&gt; was created with key_prefix 'results/', and the task gives 'archive/'; metadata_import 'OFF', and the task gives 'AUTO'; a bridge's configuration is fixed when it is created, and this module never deletes and recreates one: ...
+</pre></div>
+</div>
+<p>The text after the last field says which way out the module has, as below.
+A value the bridge holds none of reads <code class="docutils literal notranslate"><span class="pre">(none)</span></code>.
+A key the task leaves unset stands for the field’s absence, so leaving out a key prefix, a key vault or a queue that the
+bridge has is a changed field too.
+Read the bridge with <a class="reference internal" href="../collections/qumulo/cluster/bridge_info_module.html"><span class="std std-doc">bridge_info</span></a>, and either declare what it holds or take
+the way out for the configuration you want.</p>
+<p>When <code class="docutils literal notranslate"><span class="pre">bucket_uri</span></code> names the bucket the bridge has, in another spelling, such as a path-style AWS URI, the message adds
+<code class="docutils literal notranslate"><span class="pre">give</span> <span class="pre">bucket_uri</span> <span class="pre">as</span> <span class="pre">the</span> <span class="pre">cluster</span> <span class="pre">spells</span> <span class="pre">it,</span> <span class="pre">'&lt;stored&gt;'</span></code> before the last clause.
+Give the URI as the message quotes it; nothing else needs to change.</p>
+<p>The module never deletes a bridge and creates it again, since the delete can lose data.
+To change the configuration:</p>
+<ul class="simple">
+<li><p>For <code class="docutils literal notranslate"><span class="pre">object_portal_bridge</span></code>, delete the bridge with <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> (and <code class="docutils literal notranslate"><span class="pre">allow_data_loss:</span> <span class="pre">true</span></code> for a
+READ_WRITE_EXPORT bridge, which <a class="reference internal" href="#delete-a-bridge-that-holds-client-changes">Delete a bridge that holds client changes</a>
+explains), then create it again with the options you want.</p></li>
+<li><p>For <code class="docutils literal notranslate"><span class="pre">frozen_bridge</span></code>, create the changed Frozen bridge over a new empty bucket, since Qumulo Core refuses a Frozen
+create over a bucket that holds objects or that another bridge uses.
+Remove the old bridge with a Frozen delete of its files and then the empty delete, or with the forced delete and its
+losses, as <a class="reference internal" href="#delete-a-frozen-bridge-that-holds-files-or-a-running-job">Delete a Frozen bridge that holds files or a running job</a>
+shows.
+A forced delete leaves the frozen files’ objects in the old bucket, so the old bucket cannot take the changed bridge.</p></li>
+</ul>
+</section>
 </section>
 <section id="a-portal-that-cannot-take-its-type-yet">
 <h2>A portal that cannot take its type yet<a class="headerlink" href="#a-portal-that-cannot-take-its-type-yet" title="Link to this heading"></a></h2>
@@ -588,7 +715,10 @@ Restore the link and run again once both sides read the portal ACTIVE.
 If the spoke is gone for good, delete the portal, with <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code> <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> and <code class="docutils literal notranslate"><span class="pre">allow_data_loss:</span> <span class="pre">true</span></code>, or the <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> role; a forced delete of a paused portal loses no spoke writes.
 The failure has <code class="docutils literal notranslate"><span class="pre">drained:</span> <span class="pre">true</span></code>.
 The role does not fail on that: it takes the portal as paused and goes on to the deletes, as the <a class="reference internal" href="../collections/qumulo/cluster/portal_pair_role.html"><span class="std std-doc">portal_pair</span></a> role says.
-A pause that finished before the module’s first read gets no grace, and the wait runs to <code class="docutils literal notranslate"><span class="pre">portal_pair_wait_timeout</span></code>, and the role takes that failure the same way and goes on to the deletes.</p></li>
+A pause that finished before the module’s first read gets the same grace when the wait starts within 120 seconds of the time the role notes just before its read of the hub’s portal, which the role passes as <code class="docutils literal notranslate"><span class="pre">pause_seen_at</span></code>.
+A wait that starts later gets no grace and runs to <code class="docutils literal notranslate"><span class="pre">portal_pair_wait_timeout</span></code>, and <code class="docutils literal notranslate"><span class="pre">portal_hub</span></code>’s failure ends with <code class="docutils literal notranslate"><span class="pre">;</span> <span class="pre">pause_seen_at</span> <span class="pre">&lt;time&gt;</span> <span class="pre">is</span> <span class="pre">&lt;age&gt;s</span> <span class="pre">old,</span> <span class="pre">older</span> <span class="pre">than</span> <span class="pre">the</span> <span class="pre">120s</span> <span class="pre">the</span> <span class="pre">module</span> <span class="pre">trusts,</span> <span class="pre">...</span></code>, as the <code class="docutils literal notranslate"><span class="pre">pause_seen_at</span></code> option of <a class="reference internal" href="../collections/qumulo/cluster/portal_hub_module.html"><span class="std std-doc">portal_hub</span></a> says.
+The <a class="reference internal" href="../collections/qumulo/cluster/portal_pair_role.html"><span class="std std-doc">portal_pair</span></a> role says when the wait starts later.
+The role takes that failure the same way and goes on to the deletes; its note of the drained wait says why no grace was given, as the <a class="reference internal" href="../collections/qumulo/cluster/portal_pair_role.html"><span class="std std-doc">portal_pair</span></a> role says.</p></li>
 </ol>
 <p>The messages are in <a class="reference internal" href="../reference/troubleshooting.html#the-inventory-and-the-cluster-disagree"><span class="std std-ref">Troubleshooting</span></a>.</p>
 </section>

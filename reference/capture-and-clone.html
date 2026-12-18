@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -375,14 +377,14 @@ The <a class="reference internal" href="../collections/qumulo/cluster/host_vars_
 A network is the same one when its <code class="docutils literal notranslate"><span class="pre">id</span></code> is the same, whichever tenant holds it.
 A network under a tenant declared absent is not counted.</p></li>
 <li><p>A flat entry claims the tenants it names in <code class="docutils literal notranslate"><span class="pre">tenants</span></code>, every declared tenant for <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">all</span></code>, and, when it names
-none, the only present tenant.
-With <code class="docutils literal notranslate"><span class="pre">tenant_id:</span> <span class="pre">1</span></code> it claims tenant 1.</p></li>
-<li><p>Tenant 1 is the present entry renamed from <code class="docutils literal notranslate"><span class="pre">Default</span></code>, else the present entry named <code class="docutils literal notranslate"><span class="pre">Default</span></code>.
+none, the only present tenant.</p></li>
+<li><p>Tenant 1, which a factory removal claims, is the present entry renamed from <code class="docutils literal notranslate"><span class="pre">Default</span></code>, else the present entry named
+<code class="docutils literal notranslate"><span class="pre">Default</span></code>.
 The cluster has none when the capture notes it has no tenant 1, as it does when it declares <code class="docutils literal notranslate"><span class="pre">Default</span></code> with
 <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code>.
-Then <code class="docutils literal notranslate"><span class="pre">tenant_id:</span> <span class="pre">1</span></code> and a factory removal claim no tenant.</p></li>
-<li><p>With <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> unset or <code class="docutils literal notranslate"><span class="pre">[]</span></code>, the cluster’s one tenant is what a flat entry with no tenants, <code class="docutils literal notranslate"><span class="pre">tenant_id:</span> <span class="pre">1</span></code> and
-a factory removal claim.</p></li>
+Then a factory removal claims no tenant.</p></li>
+<li><p>With <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> unset or <code class="docutils literal notranslate"><span class="pre">[]</span></code>, the cluster’s one tenant is what a flat entry with no tenants and a factory
+removal claim.</p></li>
 <li><p>A <code class="docutils literal notranslate"><span class="pre">qumulo_factory_defaults</span></code> that sets <code class="docutils literal notranslate"><span class="pre">smb_files_share</span></code> or <code class="docutils literal notranslate"><span class="pre">nfs_root_export</span></code> to <code class="docutils literal notranslate"><span class="pre">absent</span></code> claims tenant 1’s factory
 <code class="docutils literal notranslate"><span class="pre">Files</span></code> share or <code class="docutils literal notranslate"><span class="pre">/</span></code> export.</p></li>
 </ul>
@@ -614,7 +616,8 @@ qumulo_smb_shares[0] and the file in qumulo_tenants[Default].smb_shares[1] with 
 The messages begin as <a class="reference internal" href="troubleshooting.html#adoption"><span class="std std-ref">Troubleshooting</span></a> quotes them.</p>
 <p>Two declarations both in the inventory, or both in the file, are not compared.
 A claim the baseline refuses for a reason of its own, such as an entry with no name, or with no tenant on a cluster of
-several, is left to the baseline, and so is a <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> other than 1, which only the cluster can resolve.</p>
+several, is left to the baseline, and so is an entry with a <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>, which release 0.3.0 removed, and no <code class="docutils literal notranslate"><span class="pre">tenants</span></code>,
+which the baseline refuses. An entry with both is compared by its <code class="docutils literal notranslate"><span class="pre">tenants</span></code>.</p>
 </section>
 </section>
 </section>
@@ -1045,7 +1048,10 @@ of the file, under “Read from the cluster but left out”.</p>
 <tr class="row-odd"><td><p>The floating IP ranges, the authoritative DNS name and whether it answers, a CloudWatch audit destination</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">leave_out</span></code> names <code class="docutils literal notranslate"><span class="pre">network.floating_ips</span></code>, <code class="docutils literal notranslate"><span class="pre">dns.fqdn</span></code> or <code class="docutils literal notranslate"><span class="pre">audit.cloudwatch</span></code> (see <a class="reference internal" href="#areas-terraform-owns">Areas Terraform owns</a>).</p></td>
 </tr>
-<tr class="row-even"><td><p>The separate lookup overrides of an address</p></td>
+<tr class="row-even"><td><p>A bridge, a Frozen one included</p></td>
+<td><p>Always, whatever <code class="docutils literal notranslate"><span class="pre">gather_subset</span></code> and <code class="docutils literal notranslate"><span class="pre">leave_out</span></code> name, from Qumulo Core 7.11.0. A bridge’s bucket, queue and node role grants live in the cloud account, and a clone’s target, an edge, cannot hold one, so bridges are outside <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code>. Capture lists each bridge as one <code class="docutils literal notranslate"><span class="pre">left_out</span></code> line, <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">(&lt;protocol_access&gt;)</span></code>, whose reason says so. Reading the list needs <code class="docutils literal notranslate"><span class="pre">PRIVILEGE_PORTAL_SPOKE_READ</span></code>. Without it the capture writes one line, <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridges</span></code>, saying that any bridges on the cluster are not named, and goes on. Below 7.11.0 no line is written. <a class="reference internal" href="../how-to/bridges.html"><span class="std std-doc">Serve a bucket’s objects through a bridge</span></a> manages them.</p></td>
+</tr>
+<tr class="row-odd"><td><p>The separate lookup overrides of an address</p></td>
 <td><p>The cluster lists the address in more than one entry. They are captured as one, with the names in table order.</p></td>
 </tr>
 </tbody>
@@ -1178,22 +1184,31 @@ unusable, or the peers record different values.</p>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">nexus_cluster</span></code></p></td>
 <td><p>It retires a cluster in Nexus.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replication_restore_lock</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">object_portal_bridge</span></code>, <code class="docutils literal notranslate"><span class="pre">frozen_bridge</span></code></p></td>
+<td><p>A bridge is outside <code class="docutils literal notranslate"><span class="pre">cluster_baseline</span></code>. Capture lists each one in <code class="docutils literal notranslate"><span class="pre">left_out</span></code> (<a class="reference internal" href="#what-capture-leaves-out">What capture leaves out</a>).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">object_portal_refresh</span></code></p></td>
+<td><p>It refreshes one file or directory of a bridge and leaves no configuration.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">frozen_job</span></code>, <code class="docutils literal notranslate"><span class="pre">frozen_delete</span></code></p></td>
+<td><p>They start, cancel or remove a freeze or thaw job, or a Frozen delete, which are one-shot actions. The files they moved or deleted are data.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">replication_restore_lock</span></code></p></td>
 <td><p>It holds a restore’s lock, a file on the controller.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">replication_reverse</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replication_reverse</span></code></p></td>
 <td><p>It sends a failover verb to one relationship. The records it leaves are what capture reads, as <code class="docutils literal notranslate"><span class="pre">replication</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">security_key</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">security_key</span></code></p></td>
 <td><p>The cluster registers a key only with its name signed by its private key, which it does not return. Capture lists each key in <code class="docutils literal notranslate"><span class="pre">left_out</span></code> by name and id.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">snapshot</span></code>, <code class="docutils literal notranslate"><span class="pre">snapshot_lock</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">snapshot</span></code>, <code class="docutils literal notranslate"><span class="pre">snapshot_lock</span></code></p></td>
 <td><p>A snapshot is taken by a one-shot action. Capture declares the policies that take snapshots.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">unprotected_edge_create</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">unprotected_edge_create</span></code></p></td>
 <td><p>It forms the cluster, which is what capture reads.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">upgrade</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">upgrade</span></code></p></td>
 <td><p>Its outcome is the running release, which <code class="docutils literal notranslate"><span class="pre">cluster_info</span></code> reads.</p></td>
 </tr>
 </tbody>

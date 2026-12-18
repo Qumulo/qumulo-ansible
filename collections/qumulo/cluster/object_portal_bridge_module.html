@@ -1,0 +1,813 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>qumulo.cluster.object_portal_bridge module – Manage an object portal bridge, a directory that shows a bucket’s objects as files &mdash; qumulo.cluster  documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=41de9001" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/css/ansible.css?v=b54c304f" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/antsibull-minimal.css" />
+      <link rel="stylesheet" type="text/css" href="../../../_static/css/rtd-ethical-ads.css?v=289b023e" />
+
+  
+    <link rel="shortcut icon" href="../../../_static/images/Ansible-Mark-RGB_Black.png"/>
+      <script src="../../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../../_static/documentation_options.js?v=7f41d439"></script>
+      <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../_static/js/theme.js"></script>
+    <link rel="search" title="Search" href="../../../search.html" />
+    <link rel="next" title="qumulo.cluster.object_portal_refresh module – Refresh one file or directory of an object portal bridge from its bucket now" href="object_portal_refresh_module.html" />
+    <link rel="prev" title="qumulo.cluster.nfs_settings module – Manage a Qumulo cluster’s NFS server settings" href="nfs_settings_module.html" /><!-- extra head elements for Ansible beyond RTD Sphinx Theme -->
+
+
+
+
+</head>
+
+<body class="wy-body-for-nav"><!-- extra body elements for Ansible beyond RTD Sphinx Theme -->
+
+<div class="DocSite-globalNav ansibleNav">
+  <ul>
+    <li><a href="https://www.ansible.com/blog" target="_blank">Blog</a></li>
+    <li><a href="https://forum.ansible.com/" target="_blank">Ansible community forum</a></li>
+    <li><a href="https://docs.ansible.com/" target="_blank">Documentation</a></li>
+  </ul>
+</div>
+
+<a class="DocSite-nav" href="../../../index.html" style="padding-bottom: 30px;">
+
+  <img class="DocSiteNav-logo"
+    src="../../../_static/images/Ansible-Mark-RGB_White.png"
+    alt="Ansible Logo">
+  <div class="DocSiteNav-title">qumulo.cluster documentation</div>
+</a>
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../../index.html" class="icon icon-home">
+            qumulo.cluster
+          </a><!--- Based on https://github.com/rtfd/sphinx_rtd_theme/pull/438/files -->
+
+<div class="version">
+  
+    
+  
+</div>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../../search.html" method="get">
+    <label class="sr-only" for="q">Search docs:</label>
+    <input type="text" class="st-default-search-input" id="q" name="q" placeholder="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+  
+              <p class="caption" role="heading"><span class="caption-text">Tutorials</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../tutorials/first-cluster.html">Your first cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../tutorials/first-fleet.html">Your first fleet</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">How-to guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/install-the-collection.html">Install and pin the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/set-up-inventory.html">Set up an inventory for your clusters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/store-secrets.html">Keep secrets out of the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/adopt-a-cluster.html">Adopt a cluster you already run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/terraform.html">Use a Terraform root’s output as the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/respond-to-a-refusal.html">Respond to a refusal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/inventory-recipes.html">Declare common settings in the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/tenants.html">Manage tenants</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/active-directory.html">Join a cluster to Active Directory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/nexus.html">Register a cluster with Nexus</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/replicate-a-directory.html">Replicate a directory to another cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/licensing.html">License an edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/edge-sizing.html">Size and resize an edge’s cache</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/clone-edge.html">Clone an edge’s configuration onto a new edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/edge-rebuild.html">Rebuild an unprotected edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/restore-replica.html">Restore a rebuilt edge’s data from its replica</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/fail-over-replication.html">Fail over to a replica, and fail back</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/upgrade.html">Upgrade a fleet</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/resume-an-upgrade.html">Recover an upgrade that stopped</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-admin-password.html">Rotate the admin password</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-access-token.html">Rotate the access token a host connects with</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/rotate-encryption-key.html">Rotate the encryption key</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/snapshot-before-a-change.html">Take a snapshot before a change</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-lock-keys.html">Manage the keys that lock snapshots</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/pipeline.html">Run the playbooks from a pipeline</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/README.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/variables.html">Inventory variables</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/terraform-inventory.html">The Terraform inventory plugin</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/capture-and-clone.html">What capture and clone read and write</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/upgrade.html">The upgrade: variables, steps and files</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/playbooks-and-roles.html">Playbooks and roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/tested-versions.html">Tested Qumulo Core versions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/gaps.html">Gap register</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../reference/quirks.html">Quirk register</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Explanation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/architecture.html">Architecture of the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/authentication.html">Authentication, trust and secrets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/state-management.html">State management</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/refusals-and-guards.html">Refusals and guards</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/edges-and-portals.html">Edges, hubs and portals</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/licensing-and-capacity.html">Licensing and capacity</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/rebuilds.html">Rebuilds</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/replication.html">Replication</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/upgrades.html">How upgrades work</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/terraform-ownership.html">Terraform ownership</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/multitenancy.html">Tenants and the continuity rule</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../explanation/identity.html">Identity and Active Directory</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Plugin reference</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="../../index.html">Collection Index</a><ul class="current">
+<li class="toctree-l2 current"><a class="reference internal" href="../index.html">Collections in the Qumulo Namespace</a><ul class="current">
+<li class="toctree-l3 current"><a class="reference internal" href="index.html">Qumulo.Cluster</a><ul class="current">
+<li class="toctree-l4"><a class="reference internal" href="index.html#description">Description</a></li>
+<li class="toctree-l4 current"><a class="reference internal" href="index.html#plugin-index">Plugin Index</a></li>
+<li class="toctree-l4"><a class="reference internal" href="index.html#role-index">Role Index</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_filter.html">Index of all Filter Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_inventory.html">Index of all Inventory Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_module.html">Index of all Modules</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../index_test.html">Index of all Test Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../environment_variables.html">Index of all Collection Environment Variables</a></li>
+</ul>
+<!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../../index.html">qumulo.cluster</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../../index.html">Collection Index</a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Collections in the Qumulo Namespace</a></li>
+          <li class="breadcrumb-item"><a href="index.html">Qumulo.Cluster</a></li>
+      <li class="breadcrumb-item active">qumulo.cluster.object_portal_bridge module – Manage an object portal bridge, a directory that shows a bucket’s objects as files</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+
+  
+           <div itemprop="articleBody">
+             
+  <span class="target" id="ansible-collections-qumulo-cluster-object-portal-bridge-module"></span><section id="qumulo-cluster-object-portal-bridge-module-manage-an-object-portal-bridge-a-directory-that-shows-a-bucket-s-objects-as-files">
+<h1>qumulo.cluster.object_portal_bridge module – Manage an object portal bridge, a directory that shows a bucket’s objects as files<a class="headerlink" href="#qumulo-cluster-object-portal-bridge-module-manage-an-object-portal-bridge-a-directory-that-shows-a-bucket-s-objects-as-files" title="Link to this heading"></a></h1>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.3.0).</p>
+<p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
+To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
+<p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
+<p>To use it in a playbook, specify: <code class="code docutils literal notranslate"><span class="pre">qumulo.cluster.object_portal_bridge</span></code>.</p>
+</div>
+<p class="ansible-version-added">New in qumulo.cluster 0.3.0</p>
+<nav class="contents local" id="contents">
+<ul class="simple">
+<li><p><a class="reference internal" href="#synopsis" id="id1">Synopsis</a></p></li>
+<li><p><a class="reference internal" href="#parameters" id="id2">Parameters</a></p></li>
+<li><p><a class="reference internal" href="#attributes" id="id3">Attributes</a></p></li>
+<li><p><a class="reference internal" href="#notes" id="id4">Notes</a></p></li>
+<li><p><a class="reference internal" href="#examples" id="id5">Examples</a></p></li>
+<li><p><a class="reference internal" href="#return-values" id="id6">Return Values</a></p></li>
+</ul>
+</nav>
+<section id="synopsis">
+<h2><a class="toc-backref" href="#id1" role="doc-backlink">Synopsis</a><a class="headerlink" href="#synopsis" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>Creates or deletes one bridge, a directory of the cluster that shows the objects of an AWS S3 bucket or an Azure Blob container as files. The bridge is READ_ONLY or READ_WRITE_EXPORT, and the bridge at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> is the one the task describes.</p></li>
+<li><p>Bridges are a preview feature of Qumulo Core: they may change in later releases, and a cluster can create one only when its license includes bridges or Qumulo has set the cluster up for them.</p></li>
+<li><p>Creating or deleting a bridge pauses file access across the cluster briefly.</p></li>
+<li><p>Every field of a bridge is fixed when it is created (G-BRIDGE-FIXED). A task that gives another value for a field fails before any write, in check mode too, naming each field with the bridge’s value and the task’s. An option the task leaves unset stands for the absence of its field, so a task that leaves out a key prefix, vault or queue that the bridge has fails too.</p></li>
+<li><p>Deleting a READ_ONLY bridge loses the owners, permissions and other metadata that were changed on the cluster. The data stays in the bucket. Deleting a READ_WRITE_EXPORT bridge needs <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-allow-data-loss"><span class="std std-ref"><span class="pre">allow_data_loss</span></span></a></strong></code>.</p></li>
+<li><p>A cluster holds bridges only when it is object-backed, such as Cloud Native Qumulo. The module needs Qumulo Core 7.11.0 or later. Before 7.11.1 it refuses a store that is neither an AWS S3 bucket nor an Azure Blob container, such as an S3-compatible endpoint; from 7.11.1 Qumulo Core’s own refusal of such a store reaches the task.</p></li>
+<li><p>A Frozen bridge at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> fails the task under either <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-state"><span class="std std-ref"><span class="pre">state</span></span></a></strong></code>. Manage it with <a class="reference internal" href="frozen_bridge_module.html#ansible-collections-qumulo-cluster-frozen-bridge-module"><span class="std std-ref">qumulo.cluster.frozen_bridge</span></a>.</p></li>
+</ul>
+</section>
+<section id="parameters">
+<h2><a class="toc-backref" href="#id2" role="doc-backlink">Parameters</a><a class="headerlink" href="#parameters" title="Link to this heading"></a></h2>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Parameter</p></th>
+<th class="head"><p>Comments</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-allow_data_loss"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-allow-data-loss"><strong>allow_data_loss</strong></p>
+<a class="ansibleOptionLink" href="#parameter-allow_data_loss" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Consent to delete a READ_WRITE_EXPORT bridge, which loses every change clients made on it that is not written back to the bucket; without export to the bucket, that is every change. Without it the task fails before any write, in check mode too.</p>
+<p>Ignored with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-state"><span class="std std-ref"><span class="pre">state=present</span></span></a></code>. A READ_ONLY bridge’s delete needs nothing, and it loses the owners, permissions and other metadata that were changed on the cluster. The data stays in the bucket.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">false</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">true</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_host"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><strong>api_host</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_host" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Address or name of the Qumulo cluster’s REST API.</p>
+<p>An IPv6 address is given bare, as <code class="ansible-value docutils literal notranslate"><span class="pre">fd00::5</span></code>; the URL puts it in brackets.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_password"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-password"><strong>api_password</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_password" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Password of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>.</p>
+<p>Set exactly one of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>. An empty string counts as unset.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_port"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-port"><strong>api_port</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_port" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>TCP port of the REST API.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_PORT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">8000</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_token"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-token"><strong>api_token</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_token" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>An access token, sent in place of logging in.</p>
+<p>An access token is bound to one cluster and does not survive a rebuild.</p>
+<p>Set exactly one of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>. An empty string counts as unset.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-api_username"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-username"><strong>api_username</strong></p>
+<a class="ansibleOptionLink" href="#parameter-api_username" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>User that logs in with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code>.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_API_USERNAME</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">&quot;admin&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-bucket_uri"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-bucket-uri"><strong>bucket_uri</strong></p>
+<a class="ansibleOptionLink" href="#parameter-bucket_uri" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The bucket, and on Azure the container, without a path, such as <code class="ansible-value docutils literal notranslate"><span class="pre">https://example-bucket.s3.us-east-1.amazonaws.com/</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">https://example.blob.core.windows.net/example-container</span></code>.</p>
+<p>Required with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-state"><span class="std std-ref"><span class="pre">state=present</span></span></a></code>.</p>
+<p>The option is not hidden, so Ansible logs it with the task’s options. Never put a SAS token or user information in it. The module refuses a URI with a query, a fragment or a user name, without quoting it.</p>
+<p>The URI the task gives and the one the cluster stores are compared with the scheme and host in lower case and one trailing slash dropped. A virtual-hosted AWS URI therefore matches with or without its trailing slash, and the module sends it with the slash. Another spelling of the same bucket, such as a path-style AWS URI, fails the task naming the URI the cluster stores.</p>
+<p>A slash after an Azure container or after a path-style AWS bucket is refused, and so is a path after the bucket; put the path in <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-key-prefix"><span class="std std-ref"><span class="pre">key_prefix</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-ca_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-ca-path"><strong>ca_path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-ca_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">path</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>PEM file of the certificate authority that signed the cluster’s certificate.</p>
+<p>On Python 3.13 and later this must be a CA certificate, with basic constraints.</p>
+<p>A bare self-signed leaf certificate cannot be pinned here on Python 3.13 and later; such a cluster is reached only with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs=false</span></span></a></code>.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-cluster"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><strong>cluster</strong></p>
+<a class="ansibleOptionLink" href="#parameter-cluster" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+<p><em class="ansible-option-versionadded">added in qumulo.cluster 0.2.0</em></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The name of an inventory host. The task connects with that host’s <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> variables.</p>
+<p>The collection’s action plugin reads it on the controller before the module runs. It fills the connection options from the host’s variables, removes <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, and runs the module, which never receives it. A module that receives it fails before it sends a request.</p>
+<p>When <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> names the play’s own host (<code class="docutils literal notranslate"><span class="pre">inventory_hostname</span></code>), the variables are the task’s own, which are inventory, group, play, <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, role, block and include variables, facts set earlier with <code class="docutils literal notranslate"><span class="pre">set_fact</span></code>, and extra variables.</p>
+<p>When it names any other host, the variables are that host’s inventory and group variables, its facts, variables from <code class="docutils literal notranslate"><span class="pre">include_vars</span></code>, and the extra variables, rendered in that host’s own variables. That host’s play variables, <code class="docutils literal notranslate"><span class="pre">vars_files</span></code>, role variables and role defaults are not seen, nor are <code class="docutils literal notranslate"><span class="pre">hostvars</span></code> and <code class="docutils literal notranslate"><span class="pre">vars</span></code>, so a variable of that host that reads either is refused as naming an undefined variable. A name that is not in the inventory is refused, <code class="docutils literal notranslate"><span class="pre">localhost</span></code> included unless it is the play’s own host.</p>
+<p><code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_port</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-port"><span class="std std-ref"><span class="pre">api_port</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_username</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_api_token</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_validate_certs</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs</span></span></a></strong></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_ca_path</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-ca-path"><span class="std std-ref"><span class="pre">ca_path</span></span></a></strong></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_cluster_uuid</span></code> fills <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-expected-cluster-uuid"><span class="std std-ref"><span class="pre">expected_cluster_uuid</span></span></a></strong></code>. The option of a variable that is missing, null, empty or renders to <code class="docutils literal notranslate"><span class="pre">omit</span></code> is left out, so the module reads its <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variable, or takes its default, as for a task that does not give it, when the run can reach one cluster, one host whose <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_upgrade_api_host</span></code> is set, every host of the play counting too for a host whose address in use a play or task variable gives. With more than one, the controller’s <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PORT</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_USERNAME</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_PASSWORD</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_API_TOKEN</span></code>, <code class="docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS</span></code> and <code class="docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> fill no host. A host that leaves one of those settings unset while its variable is exported, and its connection would use it, fails the task, a token login never using the user, and one whose variable is not exported, or is empty, takes the module’s default. <code class="docutils literal notranslate"><span class="pre">QUMULO_CA_PATH</span></code> and the timeouts apply in any inventory. A host that sets one of <code class="docutils literal notranslate"><span class="pre">qumulo_api_password</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_api_token</span></code> gets the other as an empty value, which keeps its environment variable out. A host with no <code class="docutils literal notranslate"><span class="pre">qumulo_api_host</span></code>, or an empty one, fails the task; <code class="docutils literal notranslate"><span class="pre">QUMULO_API_HOST</span></code> never stands in for it.</p>
+<p>Of the connection options, only <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> and <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> may be given beside <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, whichever host it names. Any other connection option beside it fails the task, even when <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> names the play’s own host, and so does one that <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> for <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> adds. A connection option given as null or an empty string counts as not given.</p>
+<p>No environment variable sets <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>. Every host of the inventory counts toward its clusters, whatever the play’s hosts and <code class="docutils literal notranslate"><span class="pre">--limit</span></code>, a host added with <code class="docutils literal notranslate"><span class="pre">add_host</span></code> included, and two hosts are two clusters whatever their addresses.</p>
+<p>A task without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> that gives no <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> takes the connection from the play host’s own variables, as above, when that host has any of the <code class="docutils literal notranslate"><span class="pre">qumulo_*</span></code> connection variables. An <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-port"><span class="std std-ref"><span class="pre">api_port</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-validate-certs"><span class="std std-ref"><span class="pre">validate_certs</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-ca-path"><span class="std std-ref"><span class="pre">ca_path</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-expected-cluster-uuid"><span class="std std-ref"><span class="pre">expected_cluster_uuid</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> that the task gives, or that <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> adds, wins over the host’s. A task that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-username"><span class="std std-ref"><span class="pre">api_username</span></span></a></strong></code>, <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-password"><span class="std std-ref"><span class="pre">api_password</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-token"><span class="std std-ref"><span class="pre">api_token</span></span></a></strong></code> with a value fails instead, and an option given as null or an empty string counts as not given. A task that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> as null or an empty string fails whatever the play host has. Any other task without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code>, one that gives <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> with a value or whose play host has none of those variables, runs with the options the task and its <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> give, and the module reads the <code class="docutils literal notranslate"><span class="pre">QUMULO_*</span></code> environment variables for the rest. A task of one of this collection’s roles that gives neither <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-cluster"><span class="std std-ref"><span class="pre">cluster</span></span></a></strong></code> nor <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, on a play host with none of those variables, fails instead.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-delimiter"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-delimiter"><strong>delimiter</strong></p>
+<a class="ansibleOptionLink" href="#parameter-delimiter" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The character that separates the keys of the bucket into directories.</p>
+<p>One character, whose first byte is above 0x20.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">&quot;/&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-expected_cluster_uuid"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-expected-cluster-uuid"><strong>expected_cluster_uuid</strong></p>
+<a class="ansibleOptionLink" href="#parameter-expected_cluster_uuid" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The UUID the cluster at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> must have.</p>
+<p>Before the first credentials are sent, the module reads the cluster’s UUID from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v1/node/state</span></code>, which needs no login, and fails when it differs, so that no credentials are sent to the wrong cluster. On a mismatch the task fails with <code class="docutils literal notranslate"><span class="pre">live_cluster_uuid</span></code> and <code class="docutils literal notranslate"><span class="pre">expected_cluster_uuid</span></code> in its result.</p>
+<p>A module given a password reads the UUID again before each later login, after a 401 or after a login that got no session token, and logs in only when it still matches.</p>
+<p>An empty value disables this identity guard, and a module that logs in warns.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_EXPECTED_CLUSTER_UUID</span></code> environment variable is used.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-key_prefix"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-key-prefix"><strong>key_prefix</strong></p>
+<a class="ansibleOptionLink" href="#parameter-key_prefix" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The key prefix the bridge covers. It is not empty, ends with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-delimiter"><span class="std std-ref"><span class="pre">delimiter</span></span></a></strong></code>, and is at most 4096 bytes. It is compared exactly, case included.</p>
+<p>Unset, the bridge covers the whole bucket.</p>
+<p>Two bridges on one bucket cannot have prefixes that overlap, and a bridge with no prefix overlaps every other bridge on its bucket. A create that overlaps another bridge fails, naming it.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-key_vault_hostname"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-key-vault-hostname"><strong>key_vault_hostname</strong></p>
+<a class="ansibleOptionLink" href="#parameter-key_vault_hostname" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The host name of the key vault of an Azure container, compared without regard to case.</p>
+<p>Azure only, and required there. It is refused with an AWS bucket, and together with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-notification-queue-url"><span class="std std-ref"><span class="pre">notification_queue_url</span></span></a></strong></code>.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-metadata_import"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-metadata-import"><strong>metadata_import</strong></p>
+<a class="ansibleOptionLink" href="#parameter-metadata_import" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Whether the bridge takes files’ metadata from the objects. <code class="ansible-value docutils literal notranslate"><span class="pre">AUTO</span></code> takes each file’s owner, permissions, ACLs, times and DOS attributes from metadata that a file-copy tool stored on its object. <code class="ansible-value docutils literal notranslate"><span class="pre">OFF</span></code> reads none, and each file takes them from its parent.</p>
+<p>Required with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-state"><span class="std std-ref"><span class="pre">state=present</span></span></a></code>.</p>
+<p>Quote <code class="ansible-value docutils literal notranslate"><span class="pre">&quot;OFF&quot;</span></code> in YAML. An unquoted OFF is read as false, and the task fails with Ansible’s message about the choices.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;AUTO&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;OFF&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-mount_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><strong>mount_path</strong></p>
+<a class="ansibleOptionLink" href="#parameter-mount_path" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span> / <span class="ansible-option-required">required</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The bridge’s directory, an absolute path. It is the key the module matches a bridge on.</p>
+<p>The bridge’s create makes the directory, so nothing may exist at the path and its parent must be an existing directory. In check mode a missing parent is a note instead, since an earlier task may create it.</p>
+<p>A bridge cannot be mounted inside another bridge.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-notification_queue_url"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-notification-queue-url"><strong>notification_queue_url</strong></p>
+<a class="ansibleOptionLink" href="#parameter-notification_queue_url" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The URL of the SQS queue that delivers an AWS bucket’s change events.</p>
+<p>AWS only. It is refused with an Azure container. Required for <code class="ansible-value docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code> on AWS.</p>
+<p>The queue must be in the bucket’s region.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-protocol_access"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-protocol-access"><strong>protocol_access</strong></p>
+<a class="ansibleOptionLink" href="#parameter-protocol_access" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The access clients get. With <code class="ansible-value docutils literal notranslate"><span class="pre">READ_ONLY</span></code>, clients read files and change their permissions and other metadata, not their data or names. With <code class="ansible-value docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code>, clients change anything.</p>
+<p>Required with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-state"><span class="std std-ref"><span class="pre">state=present</span></span></a></code>.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code> over an AWS bucket needs <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-notification-queue-url"><span class="std std-ref"><span class="pre">notification_queue_url</span></span></a></strong></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;READ_ONLY&quot;</span></code></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;READ_WRITE_EXPORT&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-request_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-request-timeout"><strong>request_timeout</strong></p>
+<a class="ansibleOptionLink" href="#parameter-request_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Seconds to wait for one HTTP response.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_REQUEST_TIMEOUT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">60</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-retry_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-retry-timeout"><strong>retry_timeout</strong></p>
+<a class="ansibleOptionLink" href="#parameter-retry_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Seconds to keep retrying a request that is safe to resend, after a lost connection or an HTTP 502, 503 or 504.</p>
+<p>It bounds the whole request. The identity read and the login that a request makes first share it with the request itself, and each is still sent once when the time is used up.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_RETRY_TIMEOUT</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">300</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-state"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-state"><strong>state</strong></p>
+<a class="ansibleOptionLink" href="#parameter-state" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Whether the bridge exists.</p>
+<p><code class="ansible-value docutils literal notranslate"><span class="pre">absent</span></code> ignores every option but <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-allow-data-loss"><span class="std std-ref"><span class="pre">allow_data_loss</span></span></a></strong></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">&quot;present&quot;</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">&quot;absent&quot;</span></code></p></li>
+</ul>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="parameter-validate_certs"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-validate-certs"><strong>validate_certs</strong></p>
+<a class="ansibleOptionLink" href="#parameter-validate_certs" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Verify the cluster’s TLS certificate.</p>
+<p>If not set, the value of the <code class="xref std std-envvar docutils literal notranslate"><span class="pre">QUMULO_VALIDATE_CERTS</span></code> environment variable is used.</p>
+<p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
+<ul class="simple">
+<li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
+<li><p><code class="ansible-option-default-bold docutils literal notranslate"><strong><span class="pre">true</span></strong></code> <span class="ansible-option-choices-default-mark">← (default)</span></p></li>
+</ul>
+</div></td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="attributes">
+<h2><a class="toc-backref" href="#id3" role="doc-backlink">Attributes</a><a class="headerlink" href="#attributes" title="Link to this heading"></a></h2>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Attribute</p></th>
+<th class="head"><p>Support</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-action_group"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-attribute-action-group"><strong>action_group</strong></p>
+<a class="ansibleOptionLink" href="#attribute-action_group" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-property">Action group:</strong> <strong class="ansible-attribute-support-full">qumulo.cluster.qumulo</strong></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Use <code class="docutils literal notranslate"><span class="pre">group/qumulo.cluster.qumulo</span></code> in <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> to set the connection options for this module.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-check_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-attribute-check-mode"><strong>check_mode</strong></p>
+<a class="ansibleOptionLink" href="#attribute-check_mode" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>Check mode sends no create and no delete, so it does not pause file access. It fails every refusal that a real run makes before its write, except a missing parent of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code>, which it notes, since an earlier task may create it.</p>
+<p>Check mode cannot see Qumulo Core’s own refusals. Among them are its probes of the bucket, a bucket the cluster stores its own data in, a queue that another bridge already uses, the number of bridges the cluster holds, the <code class="docutils literal notranslate"><span class="pre">fs_api_file_id_omit_fs_id</span></code> tunable, from Qumulo Core 7.11.1 a store that is neither an AWS S3 bucket nor an Azure Blob container, and, on Qumulo Core 7.11.0 or for an Azure container, the license. A real run reports each as Qumulo Core’s message.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Can run in check mode and return a changed status prediction without modifying the cluster.</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-diff_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-attribute-diff-mode"><strong>diff_mode</strong></p>
+<a class="ansibleOptionLink" href="#attribute-diff_mode" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>The diff lists the bridge’s options and its <code class="docutils literal notranslate"><span class="pre">filesystem_uuid</span></code> before and after. For a create in check mode the <code class="docutils literal notranslate"><span class="pre">filesystem_uuid</span></code> is null, since the cluster has not given one.</p>
+<p>When another client made the bridge while a create waited for Qumulo Core to prepare storage for bridges, before and after are that bridge.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>Will return details on what has changed, or would change in check mode, when in diff mode.</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="attribute-idempotent"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-attribute-idempotent"><strong>idempotent</strong></p>
+<a class="ansibleOptionLink" href="#attribute-idempotent" title="Permalink to this attribute"></a></div></td>
+<td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
+<p>A bridge’s configuration is fixed when it is created (G-BRIDGE-FIXED). A task that matches the bridge changes nothing, and one that differs fails before any write.</p>
+<p>A bridge that another client made at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> while a create waited for Qumulo Core to prepare storage for bridges is the bridge the task finds. It is no change when it matches the task, and the task fails with the same refusal, with no change, when it differs.</p>
+<p>A create or a delete pauses file access across the cluster briefly.</p>
+</div></td>
+<td><div class="ansible-option-cell"><p>When run twice in a row outside check mode with the same arguments, the second run reports no change.</p>
+<p>This assumes that nothing else changed the cluster in between.</p>
+</div></td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="notes">
+<h2><a class="toc-backref" href="#id4" role="doc-backlink">Notes</a><a class="headerlink" href="#notes" title="Link to this heading"></a></h2>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<ul class="simple">
+<li><p>API: GET and POST /v1/object-portal/bridges/; DELETE /v1/object-portal/bridges/{filesystem_uuid}. Before a create, GET /v1/cluster/protection/status, and, from Qumulo Core 7.11.1 for an AWS bucket, GET /v1/object-portal/bridge-availability. GET /v1/files/{ref}/info/attributes reads <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> and, before a create, its parent.</p></li>
+<li><p>Before a create the module refuses a cluster whose protection system is not object-backed. From Qumulo Core 7.11.1, for an AWS bucket, it also refuses a license that does not include bridges, or that permits only READ_ONLY bridges for a READ_WRITE_EXPORT create.</p></li>
+<li><p>A bridge’s configuration is fixed when it is created (G-BRIDGE-FIXED).</p></li>
+<li><p>On AWS, Qumulo Core 7.11.0 and 7.11.1 do not check that the bucket exists when they create a bridge with <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-protocol-access"><span class="std std-ref"><span class="pre">protocol_access=READ_ONLY</span></span></a></code>, so a wrong bucket name still makes a bridge, over a bucket that does not exist. The module adds no check of its own.</p></li>
+<li><p>Reads need the PORTAL_SPOKE_READ privilege. A create and a delete need PORTAL_SPOKE_WRITE, which of the built-in roles only Administrators hold.</p></li>
+<li><p>The create and the delete run inside their requests, so each is sent with a request timeout of at least 300 seconds, which is <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-request-timeout"><span class="std std-ref"><span class="pre">request_timeout</span></span></a></strong></code> raised to 300 when it is lower.</p></li>
+<li><p>A create whose answer was lost is never sent again. The module lists the bridges every 5 seconds until a bridge is at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, counted from the loss, ends. A bridge it finds is compared with the create, and a match is reported as changed with the note <code class="docutils literal notranslate"><span class="pre">write</span> <span class="pre">reconciled</span> <span class="pre">after</span> <span class="pre">a</span> <span class="pre">lost</span> <span class="pre">connection</span></code>. A bridge that differs, or no bridge by then, fails the task with <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code> true, and running the task again reads first and never creates a second bridge.</p></li>
+<li><p>When Qumulo Core answers a create that it is still preparing storage for bridges (HTTP 503), nothing was created. The module waits 5 seconds, then 10, 20 and 30, and every 30 seconds after, and after each wait it reads the bridges just before it sends the create again. When the next wait would pass <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, counted from the first send, the task fails with Qumulo Core’s message and the number of sends. Any other 503 fails the task at once with Qumulo Core’s message.</p></li>
+<li><p>A bridge at another path on the task’s bucket whose key prefix overlaps the task’s, found by the read before a resend, fails the task. A bridge at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> was made by another client, since that 503 commits nothing, and the create is not sent again. When the bridge matches the task, the task reports no change and notes it, and returns that bridge, as for a bridge found at the first read. When it differs, the task fails as for any existing bridge that differs (G-BRIDGE-FIXED), with no change.</p></li>
+<li><p>A delete whose answer was lost is read back by listing every 5 seconds until no bridge is at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code>, or until <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, counted from the loss, ends. A bridge still listed then fails the task with <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code> true and a message that reading back shows the bridge at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> still exists. A delete answered with 404 for no such bridge, when the list then shows none at the path, is a bridge that another client had already deleted, so the task reports no change.</p></li>
+</ul>
+</div>
+</section>
+<section id="examples">
+<h2><a class="toc-backref" href="#id5" role="doc-backlink">Examples</a><a class="headerlink" href="#examples" title="Link to this heading"></a></h2>
+<div class="highlight-yaml+jinja notranslate"><div class="highlight"><pre><span></span><span class="c1"># These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a</span>
+<span class="c1"># module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of</span>
+<span class="c1"># the variables, from the QUMULO_* environment variables.</span>
+<span class="c1"># Quote "OFF" as metadata_import's value, since YAML reads an unquoted OFF as false.</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Serve the instruments bucket's results read-only at /data/instruments</span>
+<span class="w">  </span><span class="c1"># The create makes /data/instruments, so nothing may exist there, and /data must exist. A second run finds the bridge as</span>
+<span class="w">  </span><span class="c1"># declared and changes nothing.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">bucket_uri</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">instruments_bucket_uri</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="nt">key_prefix</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/</span>
+<span class="w">    </span><span class="nt">protocol_access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">READ_ONLY</span>
+<span class="w">    </span><span class="nt">metadata_import</span><span class="p">:</span><span class="w"> </span><span class="s">"OFF"</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Serve the incoming bucket at /data/incoming as a writable bridge</span>
+<span class="w">  </span><span class="c1"># A writable bridge over an AWS bucket needs the queue that delivers the bucket's change events, in the bucket's region.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/incoming</span>
+<span class="w">    </span><span class="nt">bucket_uri</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">incoming_bucket_uri</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="nt">notification_queue_url</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">incoming_queue_url</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="nt">protocol_access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">READ_WRITE_EXPORT</span>
+<span class="w">    </span><span class="nt">metadata_import</span><span class="p">:</span><span class="w"> </span><span class="s">"OFF"</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Preview the instruments bridge before creating it</span>
+<span class="w">  </span><span class="c1"># With no bridge at the path the diff shows the bridge the create would make, with a null filesystem_uuid. A bridge</span>
+<span class="w">  </span><span class="c1"># that differs from these options fails the task, naming each field, as a real run does.</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">bucket_uri</span><span class="p">:</span><span class="w"> </span><span class="s">"</span><span class="cp">{{</span> <span class="nv">instruments_bucket_uri</span> <span class="cp">}}</span><span class="s">"</span>
+<span class="w">    </span><span class="nt">key_prefix</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/</span>
+<span class="w">    </span><span class="nt">protocol_access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">READ_ONLY</span>
+<span class="w">    </span><span class="nt">metadata_import</span><span class="p">:</span><span class="w"> </span><span class="s">"OFF"</span>
+<span class="w">  </span><span class="nt">check_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">diff</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">instruments_preview</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Show whether the instruments bridge would be created</span>
+<span class="w">  </span><span class="nt">ansible.builtin.debug</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">msg</span><span class="p">:</span><span class="w"> </span><span class="s">"the</span><span class="nv"> </span><span class="s">bridge</span><span class="nv"> </span><span class="s">would</span><span class="nv"> </span><span class="s">be</span><span class="nv"> </span><span class="s">created:</span><span class="nv"> </span><span class="cp">{{</span> <span class="nv">instruments_preview.changed</span> <span class="cp">}}</span><span class="s">"</span>
+
+<span class="c1"># The module never changes a bridge. To change one, delete it as below and create it again with the new options.</span>
+<span class="c1"># Deleting a READ_ONLY bridge loses the owners, permissions and other metadata that were changed on the cluster, and pauses</span>
+<span class="c1"># file access across the cluster briefly. The data stays in the bucket.</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Stop serving the instruments bucket at /data/instruments</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
+
+<span class="c1"># Deleting a writable bridge loses every change clients made on it that is not written back to the bucket; without export</span>
+<span class="c1"># to the bucket, that is every change.</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Remove the incoming bridge, giving up the changes clients made on it</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/incoming</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
+<span class="w">    </span><span class="nt">allow_data_loss</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</pre></div>
+</div>
+</section>
+<section id="return-values">
+<h2><a class="toc-backref" href="#id6" role="doc-backlink">Return Values</a><a class="headerlink" href="#return-values" title="Link to this heading"></a></h2>
+<p>Common return values are documented <a class="reference external" href="https://docs.ansible.com/projects/ansible/devel/reference_appendices/common_return_values.html#common-return-values" title="(in Ansible devel)"><span class="xref std std-ref">here</span></a>, the following are the fields unique to this module:</p>
+<table class="longtable ansible-option-table docutils align-default" style="width: 100%">
+<thead>
+<tr class="row-odd"><th class="head"><p>Key</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge"><strong>bridge</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The bridge after the task, with the option names above and its <code class="docutils literal notranslate"><span class="pre">filesystem_uuid</span></code>. An empty dict after <code class="ansible-option-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-state"><span class="std std-ref"><span class="pre">state=absent</span></span></a></code>. When another client made the bridge while a create waited for Qumulo Core to prepare storage for bridges, it is that bridge.</p>
+<p>It is built from a fixed list of keys, so nothing a later release adds to a bridge appears.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> always</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">{&quot;bucket_uri&quot;:</span> <span class="pre">&quot;https://example-bucket.s3.us-east-1.amazonaws.com/&quot;,</span> <span class="pre">&quot;delimiter&quot;:</span> <span class="pre">&quot;/&quot;,</span> <span class="pre">&quot;filesystem_uuid&quot;:</span> <span class="pre">&quot;2c6a0b1e-6f4e-4d8b-9a51-0f3c2b7d1e01&quot;,</span> <span class="pre">&quot;key_prefix&quot;:</span> <span class="pre">&quot;results/&quot;,</span> <span class="pre">&quot;key_vault_hostname&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;metadata_import&quot;:</span> <span class="pre">&quot;OFF&quot;,</span> <span class="pre">&quot;mount_path&quot;:</span> <span class="pre">&quot;/data/instruments&quot;,</span> <span class="pre">&quot;notification_queue_url&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;protocol_access&quot;:</span> <span class="pre">&quot;READ_ONLY&quot;}</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/bucket_uri"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-bucket-uri"><strong>bucket_uri</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/bucket_uri" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The bucket URI as the cluster stores it, or, in check mode for a bridge the task would create, as the module would send it. A virtual-hosted AWS URI keeps its trailing slash.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/delimiter"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-delimiter"><strong>delimiter</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/delimiter" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The delimiter that separates the keys of the bucket into directories.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/filesystem_uuid"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-filesystem-uuid"><strong>filesystem_uuid</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/filesystem_uuid" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The UUID the cluster gave the bridge. <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> in check mode, for a bridge the task would create.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/key_prefix"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-key-prefix"><strong>key_prefix</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/key_prefix" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The key prefix the bridge covers, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> when it covers the whole bucket.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/key_vault_hostname"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-key-vault-hostname"><strong>key_vault_hostname</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/key_vault_hostname" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The host name of the key vault of an Azure bridge, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/metadata_import"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-metadata-import"><strong>metadata_import</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/metadata_import" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The bridge’s metadata import setting, <code class="ansible-value docutils literal notranslate"><span class="pre">AUTO</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">OFF</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/mount_path"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-mount-path"><strong>mount_path</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/mount_path" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The path on the cluster where the bridge is mounted.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/notification_queue_url"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-notification-queue-url"><strong>notification_queue_url</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/notification_queue_url" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The URL of the queue that delivers the bucket’s change events, or <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> when the bridge has none.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-bridge/protocol_access"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-bridge-protocol-access"><strong>protocol_access</strong></p>
+<a class="ansibleOptionLink" href="#return-bridge/protocol_access" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The access the bridge gives, <code class="ansible-value docutils literal notranslate"><span class="pre">READ_ONLY</span></code> or <code class="ansible-value docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-cluster_not_ready"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-cluster-not-ready"><strong>cluster_not_ready</strong></p>
+<a class="ansibleOptionLink" href="#return-cluster_not_ready" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the client took the failure for a cluster that is not ready, as for a gateway’s 404 while a node restarts, or a name the controller’s resolver could not resolve for now. A wait polls on past it, and it tells a cluster that is not ready from one that refused. Poll past it through the <a class="reference internal" href="polled_past_test.html#ansible-collections-qumulo-cluster-polled-past-test"><span class="std std-ref">qumulo.cluster.polled_past</span></a> test.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the client takes for a cluster that is not ready</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-cluster_unanswered"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-cluster-unanswered"><strong>cluster_unanswered</strong></p>
+<a class="ansibleOptionLink" href="#return-cluster_unanswered" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the cluster did not answer before the retry deadline, which tells a cluster that did not answer from one that refused. Poll past it through the <a class="reference internal" href="polled_past_test.html#ansible-collections-qumulo-cluster-polled-past-test"><span class="std std-ref">qumulo.cluster.polled_past</span></a> test.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure because the cluster did not answer</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-error_class"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-error-class"><strong>error_class</strong></p>
+<a class="ansibleOptionLink" href="#return-error_class" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The error class the cluster named for that request, or <code class="ansible-value docutils literal notranslate"><span class="pre">unknown</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the cluster answered with an HTTP error</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">&quot;object_bridges_api_bad_request_error&quot;</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-expected"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-expected"><strong>expected</strong></p>
+<a class="ansibleOptionLink" href="#return-expected" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The values the read after a create had to show, for the options that did not converge. The read is compared on <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> and every option that sets a field of the bridge, an unset one as null, so any of them can appear, such as <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-delimiter"><span class="std std-ref"><span class="pre">delimiter</span></span></a></strong></code> at its default. <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-bucket-uri"><span class="std std-ref"><span class="pre">bucket_uri</span></span></a></strong></code> appears as the module sent it.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure when the read after a create did not converge, also when the create’s answer was lost, beside <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-maybe_applied"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-maybe-applied"><strong>maybe_applied</strong></p>
+<a class="ansibleOptionLink" href="#return-maybe_applied" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p><code class="ansible-value docutils literal notranslate"><span class="pre">true</span></code> when the connection was lost after a create or a delete was sent, and reading back did not confirm the outcome. The module never sends it again, and fails with <code class="docutils literal notranslate"><span class="pre">changed</span></code> true.</p>
+<p>After a lost create, when no bridge appeared at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> within <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>, or when the bridge that did differs from the create or has no directory at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> yet, or when a read made to read it back failed.</p>
+<p>After a lost delete, when the bridge was still listed when <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code> ended, with a message that ends <code class="docutils literal notranslate"><span class="pre">reading</span> <span class="pre">back</span> <span class="pre">shows</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">still</span> <span class="pre">exists</span></code>, or when a read made to read it back failed.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on such a failure</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">true</span></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-notes"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-notes"><strong>notes</strong></p>
+<a class="ansibleOptionLink" href="#return-notes" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>What the module noticed. After a delete, <code class="docutils literal notranslate"><span class="pre">file</span> <span class="pre">access</span> <span class="pre">across</span> <span class="pre">the</span> <span class="pre">cluster</span> <span class="pre">paused</span> <span class="pre">while</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">was</span> <span class="pre">deleted</span></code>. After a delete whose answer was lost, this note is added only when the list showed the bridge gone.</p>
+<p><code class="docutils literal notranslate"><span class="pre">write</span> <span class="pre">reconciled</span> <span class="pre">after</span> <span class="pre">a</span> <span class="pre">lost</span> <span class="pre">connection</span></code> when a read showed that a write whose answer was lost took effect.</p>
+<p>How many times a create was sent again after Qumulo Core answered that it was still preparing storage for bridges, as <code class="docutils literal notranslate"><span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">answered</span> <span class="pre">that</span> <span class="pre">it</span> <span class="pre">was</span> <span class="pre">still</span> <span class="pre">preparing</span> <span class="pre">storage</span> <span class="pre">for</span> <span class="pre">bridges,</span> <span class="pre">so</span> <span class="pre">the</span> <span class="pre">create</span> <span class="pre">waited</span> <span class="pre">and</span> <span class="pre">was</span> <span class="pre">sent</span> <span class="pre">again</span> <span class="pre">&lt;n&gt;</span> <span class="pre">time</span></code>, with <code class="docutils literal notranslate"><span class="pre">times</span></code> for more than one; not noted when the answer to the last send was lost.</p>
+<p>When another client made the bridge at the path while the create waited after that 503, <code class="docutils literal notranslate"><span class="pre">another</span> <span class="pre">client</span> <span class="pre">made</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">while</span> <span class="pre">the</span> <span class="pre">create</span> <span class="pre">waited</span> <span class="pre">for</span> <span class="pre">the</span> <span class="pre">cluster</span> <span class="pre">to</span> <span class="pre">prepare</span> <span class="pre">storage</span> <span class="pre">for</span> <span class="pre">bridges;</span> <span class="pre">this</span> <span class="pre">task</span> <span class="pre">did</span> <span class="pre">not</span> <span class="pre">send</span> <span class="pre">the</span> <span class="pre">create</span> <span class="pre">again</span></code>. The task then reports no change.</p>
+<p>In check mode, that the parent of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-mount-path"><span class="std std-ref"><span class="pre">mount_path</span></span></a></strong></code> does not exist yet, so an earlier task must create it.</p>
+<p>After a delete that another client had already made, <code class="docutils literal notranslate"><span class="pre">another</span> <span class="pre">client</span> <span class="pre">deleted</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">after</span> <span class="pre">this</span> <span class="pre">task</span> <span class="pre">read</span> <span class="pre">it</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> when there is something to note</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">[&quot;file</span> <span class="pre">access</span> <span class="pre">across</span> <span class="pre">the</span> <span class="pre">cluster</span> <span class="pre">paused</span> <span class="pre">while</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">was</span> <span class="pre">deleted&quot;]</span></code></p>
+</div></td>
+</tr>
+<tr class="row-even"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-observed"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-observed"><strong>observed</strong></p>
+<a class="ansibleOptionLink" href="#return-observed" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The values the cluster returned on that read, for the options in <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-return-expected"><span class="std std-ref"><span class="pre">expected</span></span></a></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure when the read after a create did not converge, also when the create’s answer was lost, beside <code class="ansible-return-value docutils literal notranslate"><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-return-maybe-applied"><span class="std std-ref"><span class="pre">maybe_applied</span></span></a></code></p>
+</div></td>
+</tr>
+<tr class="row-odd"><td><div class="ansible-option-cell">
+<div class="ansibleOptionAnchor" id="return-status"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-object-portal-bridge-module-return-status"><strong>status</strong></p>
+<a class="ansibleOptionLink" href="#return-status" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
+</div></td>
+<td><div class="ansible-option-cell"><p>The HTTP status of a request answered with an error, by the cluster or by a reverse proxy or a load balancer at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, such as a refused create.</p>
+<p>After a write whose answer was lost, it is the status of the request that failed after it, usually the read-back.</p>
+<p>The collection-wide return keys are listed in <code class="docutils literal notranslate"><span class="pre">docs/reference/README.md</span></code>.</p>
+<p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> on a failure the cluster, or a proxy at <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-object-portal-bridge-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, answered with an HTTP error</p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">400</span></code></p>
+</div></td>
+</tr>
+</tbody>
+</table>
+<section id="authors">
+<h3>Authors<a class="headerlink" href="#authors" title="Link to this heading"></a></h3>
+<ul class="simple">
+<li><p>Qumulo, Inc. (&#64;Qumulo)</p></li>
+</ul>
+</section>
+<section id="collection-links">
+<h3>Collection links<a class="headerlink" href="#collection-links" title="Link to this heading"></a></h3>
+<ul class="ansible-links">
+<li><span><a aria-role="button" class="ansible-link reference external" href="https://github.com/Qumulo/qumulo-ansible/issues" rel="noopener external" target="_blank">Issue Tracker</a></span></li>
+<li><span><a aria-role="button" class="ansible-link reference external" href="https://github.com/Qumulo/qumulo-ansible" rel="noopener external" target="_blank">Repository (Sources)</a></span></li>
+</ul>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          
+
+<footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="nfs_settings_module.html" class="btn btn-neutral float-left" title="qumulo.cluster.nfs_settings module – Manage a Qumulo cluster’s NFS server settings" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="object_portal_refresh_module.html" class="btn btn-neutral float-right" title="qumulo.cluster.object_portal_refresh module – Refresh one file or directory of an object portal bridge from its bucket now" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright Qumulo, Inc..</p>
+  </div>
+
+  
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script><!-- extra footer elements for Ansible beyond RTD Sphinx Theme -->
+
+</body>
+</html>

@@ -111,6 +111,8 @@
 <li class="toctree-l1"><a class="reference internal" href="manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -526,15 +528,44 @@ without a <code class="docutils literal notranslate"><span class="pre">tenant</s
 </section>
 <section id="update-an-inventory-that-names-tenant-id">
 <span id="update-an-inventory-that-names-tenant_id"></span><h2>Update an inventory that names <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code><a class="headerlink" href="#update-an-inventory-that-names-tenant-id" title="Link to this heading"></a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> on a network, share or export is deprecated, and release 0.3.0 removes it. Until then the baseline accepts it,
-translates the id to the tenant’s name, and warns once for each entry. Write <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">[&lt;name&gt;]</span></code> or <code class="docutils literal notranslate"><span class="pre">tenant:</span> <span class="pre">&lt;name&gt;</span></code>
-instead.</p>
+<p>Release 0.3.0 removed <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> on a network, a share and an export. The results of <code class="docutils literal notranslate"><span class="pre">smb_share</span></code>, <code class="docutils literal notranslate"><span class="pre">nfs_export</span></code>,
+<code class="docutils literal notranslate"><span class="pre">smb_info</span></code>, <code class="docutils literal notranslate"><span class="pre">nfs_info</span></code> and <code class="docutils literal notranslate"><span class="pre">network_info</span></code>, and <code class="docutils literal notranslate"><span class="pre">network_config</span></code>’s result and diff, name a tenant with <code class="docutils literal notranslate"><span class="pre">tenant</span></code>, the
+tenant’s name. Two results still show the cluster’s own form: <code class="docutils literal notranslate"><span class="pre">network_config</span></code>’s <code class="docutils literal notranslate"><span class="pre">expected</span></code> and <code class="docutils literal notranslate"><span class="pre">observed</span></code>, and the
+sessions of <code class="docutils literal notranslate"><span class="pre">smb_info</span></code>, carry the cluster’s <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>.</p>
+<p>A task of <code class="docutils literal notranslate"><span class="pre">smb_share</span></code>, <code class="docutils literal notranslate"><span class="pre">nfs_export</span></code> or <code class="docutils literal notranslate"><span class="pre">network_config</span></code> that sets it is refused before any connection or request. The
+baseline refuses an entry of the inventory that sets it at step 2, in a check run too. The preflight of <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code>
+refuses it by the same rules, before the drain and before it reads the edge. A replay on its own
+(<code class="docutils literal notranslate"><span class="pre">edge_rebuild_phase:</span> <span class="pre">replay</span></code>) refuses it in its preconditions, from the inventory alone, before it deletes the hub’s
+record of the old edge, retires the old UUID or forms the edge. Each message says what to write, and the cases are
+below.</p>
 <ol class="arabic simple">
-<li><p>Run the check and read the warnings. Each gives the name to use.</p></li>
-<li><p>On a share or export, write <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">[&lt;name&gt;]</span></code> in place of <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>. On a flat network, write <code class="docutils literal notranslate"><span class="pre">tenant:</span> <span class="pre">&lt;name&gt;</span></code>. An
-entry names its tenant once: <code class="docutils literal notranslate"><span class="pre">tenant</span></code> beside <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>, or <code class="docutils literal notranslate"><span class="pre">tenants</span></code> beside <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>, is refused.</p></li>
-<li><p>A <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> the cluster lacks skips a share or export with a warning, because ids are never reused: name the tenant.</p></li>
+<li><p>Run the check, or the play, and read each refusal.
+<a class="reference internal" href="../reference/troubleshooting.html#the-inventory-s-tenants"><span class="std std-ref">Troubleshooting</span></a> has the messages for an inventory, and
+<a class="reference internal" href="../reference/troubleshooting.html#a-task-that-sets-tenant-id"><span class="std std-ref">A task that sets tenant_id</span></a> those of a task.</p></li>
+<li><p>On a flat share or export, write <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">[&lt;name&gt;]</span></code> in place of <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>. The step 2 message names the tenant
+when the id is one the cluster has, after any rename the inventory declares. On a flat network, write
+<code class="docutils literal notranslate"><span class="pre">tenant:</span> <span class="pre">&lt;name&gt;</span></code>, or leave <code class="docutils literal notranslate"><span class="pre">tenant</span></code> out to keep the tenant the cluster holds the network in. In a task of
+<code class="docutils literal notranslate"><span class="pre">smb_share</span></code> or <code class="docutils literal notranslate"><span class="pre">nfs_export</span></code>, write <code class="docutils literal notranslate"><span class="pre">tenant:</span> <span class="pre">&lt;name&gt;</span></code>, or <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">[&lt;names&gt;]</span></code> for several. A task’s refusal names no
+tenant.</p></li>
+<li><p>Remove <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> from a share or export nested under a tenant, and write nothing in its place: the entry belongs
+to that tenant. The message names the tenant the entry is under, never one from the id.</p></li>
+<li><p>Remove <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> from a flat network on the backend bond, and leave <code class="docutils literal notranslate"><span class="pre">tenant</span></code> out: the backend bond takes no
+tenant.</p></li>
+<li><p>A flat network whose <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> is the id of a tenant that <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> declares <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code> is told to be
+listed under a tenant that stays, or left out, so the run removes it.</p></li>
+<li><p>An id that no tenant on the cluster has is refused without a name, because the cluster never reuses an id. Write
+the tenant the entry belongs to. The preflight of <code class="docutils literal notranslate"><span class="pre">edge_rebuild</span></code> reads the tenants of the newly formed edge, which
+holds tenant 1 alone, so it names a tenant only for id 1, <code class="docutils literal notranslate"><span class="pre">Default</span></code> or the name the inventory renames it to; for any
+other id it says that no tenant has the id, even where the old edge has that tenant. Write the tenant’s name in
+<code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code>, its new name where the entry renames it. A replay on its own names no tenant for any id, since
+from the inventory alone it cannot tell which tenant an id named on the old edge, and
+lists each place that sets <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>.</p></li>
+<li><p>A task or template that reads <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> from the result of <code class="docutils literal notranslate"><span class="pre">smb_share</span></code>, <code class="docutils literal notranslate"><span class="pre">nfs_export</span></code>, <code class="docutils literal notranslate"><span class="pre">smb_info</span></code>’s shares,
+<code class="docutils literal notranslate"><span class="pre">nfs_info</span></code> or <code class="docutils literal notranslate"><span class="pre">network_info</span></code>, or from <code class="docutils literal notranslate"><span class="pre">network_config</span></code>’s result or diff, reads <code class="docutils literal notranslate"><span class="pre">tenant</span></code> instead. It is the tenant’s
+name; the info modules return null when the user lacks <code class="docutils literal notranslate"><span class="pre">PRIVILEGE_TENANT_READ</span></code>. A task that reads the <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> of
+an <code class="docutils literal notranslate"><span class="pre">smb_info</span></code> session or of <code class="docutils literal notranslate"><span class="pre">network_config</span></code>’s <code class="docutils literal notranslate"><span class="pre">expected</span></code> or <code class="docutils literal notranslate"><span class="pre">observed</span></code> still gets the cluster’s id.</p></li>
 </ol>
+<p>An inventory that <code class="docutils literal notranslate"><span class="pre">capture.yml</span></code> wrote never held <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>.</p>
 </section>
 <section id="regain-rest-access">
 <h2>Regain REST access<a class="headerlink" href="#regain-rest-access" title="Link to this heading"></a></h2>

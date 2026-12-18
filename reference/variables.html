@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -1144,10 +1146,11 @@ dropped one first and wait out <code class="docutils literal notranslate"><span 
 lets it through.</p></li>
 <li><p>On a cluster whose network the host manages, such as a host-managed cloud cluster, every network has type <code class="docutils literal notranslate"><span class="pre">HOST</span></code>,
 and only its name, tenant, netmask and floating ranges can change.</p></li>
-<li><p>A flat network names its tenant with <code class="docutils literal notranslate"><span class="pre">tenant</span></code>, a tenant’s name. <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> is deprecated: the role accepts it for one
-release, with a warning, and translates it to the tenant’s name, and a network entry that sets both <code class="docutils literal notranslate"><span class="pre">tenant</span></code> and
-<code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> is refused. A network of the backend bond takes no tenant, and a <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> there is dropped with a
-warning.</p></li>
+<li><p>A flat network names its tenant with <code class="docutils literal notranslate"><span class="pre">tenant</span></code>, a tenant’s name. Release 0.3.0 removed <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>: step 2 refuses a
+network entry that sets it. For a network of the backend bond, which takes no tenant, the message says to remove
+<code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> and leave <code class="docutils literal notranslate"><span class="pre">tenant</span></code> out. For another network it names the tenant to write with <code class="docutils literal notranslate"><span class="pre">tenant</span></code> when the id is a
+tenant’s, says to list the network under a tenant that stays, or leave it out, when that tenant is one
+<code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> declares <code class="docutils literal notranslate"><span class="pre">state:</span> <span class="pre">absent</span></code>, and names no tenant when no tenant has the id.</p></li>
 <li><p>With more than one tenant, a new network that is not on the backend bond needs a <code class="docutils literal notranslate"><span class="pre">tenant</span></code>.</p></li>
 <li><p>At most one STATIC network, across <code class="docutils literal notranslate"><span class="pre">frontend_networks</span></code> and the tenants’ <code class="docutils literal notranslate"><span class="pre">networks</span></code>, carries an IPv4 <code class="docutils literal notranslate"><span class="pre">default_gateway</span></code>,
 and at most one an IPv6 one. Step 2 refuses a second on every cluster, before any write. Networks the cluster already
@@ -1190,10 +1193,12 @@ declaring the kind of an on-premises cluster settles both.</p></li>
 <code class="docutils literal notranslate"><span class="pre">qumulo_network</span></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code>, <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_settings</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_factory_defaults</span></code>: the
 tenant list, which needs <code class="docutils literal notranslate"><span class="pre">PRIVILEGE_TENANT_READ</span></code>, the network document, the shares and the exports, the NFS settings
 and each tenant’s. A failure to read the tenant list stops the run.</p></li>
-<li><p>A flat entry of <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code> takes <code class="docutils literal notranslate"><span class="pre">tenants</span></code>, a list of tenant names or <code class="docutils literal notranslate"><span class="pre">all</span></code>. It
-is needed once the inventory or the cluster, with the tenants the run creates, has more than one tenant; which pairs
-it claims is under <a class="reference internal" href="#lists-add-unless-they-purge">Lists add, unless they purge</a>. A flat entry’s <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> is
-deprecated, counts as <code class="docutils literal notranslate"><span class="pre">tenants:</span> <span class="pre">[&lt;that</span> <span class="pre">tenant's</span> <span class="pre">name&gt;]</span></code> with a warning, and cannot be given beside <code class="docutils literal notranslate"><span class="pre">tenants</span></code>.</p></li>
+<li><p>A flat entry of <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> or <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code> takes <code class="docutils literal notranslate"><span class="pre">tenants</span></code>, a list of tenant names or <code class="docutils literal notranslate"><span class="pre">all</span></code>. It is
+needed once the inventory or the cluster, with the tenants the run creates, has more than one tenant; which pairs it
+claims is under <a class="reference internal" href="#lists-add-unless-they-purge">Lists add, unless they purge</a>. Release 0.3.0 removed a flat entry’s
+<code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>: step 2 refuses an entry that sets it. For a flat entry the message names the tenant to write in <code class="docutils literal notranslate"><span class="pre">tenants</span></code>
+when the id is a tenant’s, and names none when no tenant has the id. For an entry nested under a tenant it says to
+remove <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>, since the entry belongs to that tenant.</p></li>
 <li><p>The factory <code class="docutils literal notranslate"><span class="pre">Files</span></code> share and <code class="docutils literal notranslate"><span class="pre">/</span></code> export are tenant 1’s. <code class="docutils literal notranslate"><span class="pre">qumulo_factory_defaults</span></code> applies there, and does nothing,
 saying so, when tenant 1 is gone.</p></li>
 </ul>
@@ -1857,13 +1862,13 @@ reads only <code class="docutils literal notranslate"><span class="pre">cluster_
 <td><p><code class="docutils literal notranslate"><span class="pre">nfs_settings</span></code> and <code class="docutils literal notranslate"><span class="pre">nfs_exports</span></code> of a <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> item</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tenants</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">tenants</span></code> and <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> of each entry of <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">tenants</span></code> of each entry of <code class="docutils literal notranslate"><span class="pre">qumulo_smb_shares</span></code> and <code class="docutils literal notranslate"><span class="pre">qumulo_nfs_exports</span></code></p></td>
 </tr>
 </tbody>
 </table>
 <p>A tenant’s override, shares and exports are in <code class="docutils literal notranslate"><span class="pre">smb</span></code> or <code class="docutils literal notranslate"><span class="pre">nfs</span></code> and in <code class="docutils literal notranslate"><span class="pre">tenants</span></code>, since <code class="docutils literal notranslate"><span class="pre">qumulo_tenants</span></code> as a whole is in
-<code class="docutils literal notranslate"><span class="pre">tenants</span></code> through the area map. A flat share or export that names its tenants, with <code class="docutils literal notranslate"><span class="pre">tenants</span></code> or the deprecated
-<code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>, is in <code class="docutils literal notranslate"><span class="pre">tenants</span></code> as well as in <code class="docutils literal notranslate"><span class="pre">smb</span></code> or <code class="docutils literal notranslate"><span class="pre">nfs</span></code>; a flat entry that names none is in <code class="docutils literal notranslate"><span class="pre">smb</span></code> or <code class="docutils literal notranslate"><span class="pre">nfs</span></code> alone.
+<code class="docutils literal notranslate"><span class="pre">tenants</span></code> through the area map. A flat share or export that names its tenants with <code class="docutils literal notranslate"><span class="pre">tenants</span></code> is in <code class="docutils literal notranslate"><span class="pre">tenants</span></code> as well as
+in <code class="docutils literal notranslate"><span class="pre">smb</span></code> or <code class="docutils literal notranslate"><span class="pre">nfs</span></code>; a flat entry that names none is in <code class="docutils literal notranslate"><span class="pre">smb</span></code> or <code class="docutils literal notranslate"><span class="pre">nfs</span></code> alone.
 <code class="docutils literal notranslate"><span class="pre">qumulo_network.frontend_networks[].tenant</span></code> is not matched: capture writes it when <code class="docutils literal notranslate"><span class="pre">tenants</span></code> is among the areas Terraform
 owns, so matching it would refuse capture’s own output. Each key is named in a refusal with the item’s <code class="docutils literal notranslate"><span class="pre">id</span></code>, <code class="docutils literal notranslate"><span class="pre">name</span></code>,
 <code class="docutils literal notranslate"><span class="pre">share_name</span></code> or <code class="docutils literal notranslate"><span class="pre">export_path</span></code>, else its index.</p>

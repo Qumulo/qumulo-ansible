@@ -1,0 +1,604 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Serve a bucket’s objects through a bridge &mdash; qumulo.cluster  documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=41de9001" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/ansible.css?v=b54c304f" />
+      <link rel="stylesheet" type="text/css" href="../_static/antsibull-minimal.css" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/rtd-ethical-ads.css?v=289b023e" />
+
+  
+    <link rel="shortcut icon" href="../_static/images/Ansible-Mark-RGB_Black.png"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=7f41d439"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Archive files with a Frozen bridge" href="frozen-bridges.html" />
+    <link rel="prev" title="Serve a directory as an S3 bucket" href="s3.html" /><!-- extra head elements for Ansible beyond RTD Sphinx Theme -->
+
+
+
+
+</head>
+
+<body class="wy-body-for-nav"><!-- extra body elements for Ansible beyond RTD Sphinx Theme -->
+
+<div class="DocSite-globalNav ansibleNav">
+  <ul>
+    <li><a href="https://www.ansible.com/blog" target="_blank">Blog</a></li>
+    <li><a href="https://forum.ansible.com/" target="_blank">Ansible community forum</a></li>
+    <li><a href="https://docs.ansible.com/" target="_blank">Documentation</a></li>
+  </ul>
+</div>
+
+<a class="DocSite-nav" href="../index.html" style="padding-bottom: 30px;">
+
+  <img class="DocSiteNav-logo"
+    src="../_static/images/Ansible-Mark-RGB_White.png"
+    alt="Ansible Logo">
+  <div class="DocSiteNav-title">qumulo.cluster documentation</div>
+</a>
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            qumulo.cluster
+          </a><!--- Based on https://github.com/rtfd/sphinx_rtd_theme/pull/438/files -->
+
+<div class="version">
+  
+    
+  
+</div>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <label class="sr-only" for="q">Search docs:</label>
+    <input type="text" class="st-default-search-input" id="q" name="q" placeholder="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+  
+              <p class="caption" role="heading"><span class="caption-text">Tutorials</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../tutorials/first-cluster.html">Your first cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../tutorials/first-fleet.html">Your first fleet</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">How-to guides</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="install-the-collection.html">Install and pin the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="set-up-inventory.html">Set up an inventory for your clusters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="store-secrets.html">Keep secrets out of the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="adopt-a-cluster.html">Adopt a cluster you already run</a></li>
+<li class="toctree-l1"><a class="reference internal" href="terraform.html">Use a Terraform root’s output as the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="respond-to-a-refusal.html">Respond to a refusal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="inventory-recipes.html">Declare common settings in the inventory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="tenants.html">Manage tenants</a></li>
+<li class="toctree-l1"><a class="reference internal" href="active-directory.html">Join a cluster to Active Directory</a></li>
+<li class="toctree-l1"><a class="reference internal" href="manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
+<li class="toctree-l1"><a class="reference internal" href="nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
+<li class="toctree-l1"><a class="reference internal" href="s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Serve a bucket’s objects through a bridge</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#what-a-bridge-is">What a bridge is</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#before-you-start">Before you start</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#what-a-create-and-a-delete-do-to-the-cluster">What a create and a delete do to the cluster</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#create-a-read-only-bridge-on-aws">Create a read-only bridge on AWS</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#a-writable-bridge-on-aws">A writable bridge on AWS</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#a-bridge-on-azure">A bridge on Azure</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="#refresh-a-file-from-its-object">Refresh a file from its object</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#remove-a-bridge">Remove a bridge</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#change-a-bridge">Change a bridge</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#when-a-task-is-refused">When a task is refused</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#versions">Versions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#see-also">See also</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="frozen-bridges.html">Archive files with a Frozen bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="nexus.html">Register a cluster with Nexus</a></li>
+<li class="toctree-l1"><a class="reference internal" href="look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
+<li class="toctree-l1"><a class="reference internal" href="replicate-a-directory.html">Replicate a directory to another cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="licensing.html">License an edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="edge-sizing.html">Size and resize an edge’s cache</a></li>
+<li class="toctree-l1"><a class="reference internal" href="clone-edge.html">Clone an edge’s configuration onto a new edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="edge-rebuild.html">Rebuild an unprotected edge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="restore-replica.html">Restore a rebuilt edge’s data from its replica</a></li>
+<li class="toctree-l1"><a class="reference internal" href="fail-over-replication.html">Fail over to a replica, and fail back</a></li>
+<li class="toctree-l1"><a class="reference internal" href="upgrade.html">Upgrade a fleet</a></li>
+<li class="toctree-l1"><a class="reference internal" href="resume-an-upgrade.html">Recover an upgrade that stopped</a></li>
+<li class="toctree-l1"><a class="reference internal" href="rotate-admin-password.html">Rotate the admin password</a></li>
+<li class="toctree-l1"><a class="reference internal" href="rotate-access-token.html">Rotate the access token a host connects with</a></li>
+<li class="toctree-l1"><a class="reference internal" href="rotate-encryption-key.html">Rotate the encryption key</a></li>
+<li class="toctree-l1"><a class="reference internal" href="snapshot-before-a-change.html">Take a snapshot before a change</a></li>
+<li class="toctree-l1"><a class="reference internal" href="manage-lock-keys.html">Manage the keys that lock snapshots</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pipeline.html">Run the playbooks from a pipeline</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../reference/README.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/variables.html">Inventory variables</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/terraform-inventory.html">The Terraform inventory plugin</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/capture-and-clone.html">What capture and clone read and write</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/upgrade.html">The upgrade: variables, steps and files</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/playbooks-and-roles.html">Playbooks and roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/tested-versions.html">Tested Qumulo Core versions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/gaps.html">Gap register</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../reference/quirks.html">Quirk register</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Explanation</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/architecture.html">Architecture of the collection</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/authentication.html">Authentication, trust and secrets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/state-management.html">State management</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/refusals-and-guards.html">Refusals and guards</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/edges-and-portals.html">Edges, hubs and portals</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/licensing-and-capacity.html">Licensing and capacity</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/rebuilds.html">Rebuilds</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/replication.html">Replication</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/upgrades.html">How upgrades work</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/terraform-ownership.html">Terraform ownership</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/multitenancy.html">Tenants and the continuity rule</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../explanation/identity.html">Identity and Active Directory</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Plugin reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index.html">Collection Index</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_filter.html">Index of all Filter Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_inventory.html">Index of all Inventory Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_module.html">Index of all Modules</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_role.html">Index of all Roles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/index_test.html">Index of all Test Plugins</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../collections/environment_variables.html">Index of all Collection Environment Variables</a></li>
+</ul>
+<!-- extra nav elements for Ansible beyond RTD Sphinx Theme -->
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">qumulo.cluster</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Serve a bucket’s objects through a bridge</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+
+  
+           <div itemprop="articleBody">
+             
+  <!--
+Copyright (c) 2026 Qumulo, Inc.
+SPDX-License-Identifier: MIT
+-->
+<section id="serve-a-bucket-s-objects-through-a-bridge">
+<span id="serve-a-buckets-objects-through-a-bridge"></span><h1>Serve a bucket’s objects through a bridge<a class="headerlink" href="#serve-a-bucket-s-objects-through-a-bridge" title="Link to this heading"></a></h1>
+<p>This page makes a directory on a Cloud Native Qumulo (CNQ) cluster show the objects of an S3 bucket or an Azure Blob
+container as files, checks the result, refreshes a file from its object, and removes the bridge.
+When you finish, clients of the cluster read the bucket’s objects at the bridge’s path, and a second run of the play
+changes nothing.</p>
+<section id="what-a-bridge-is">
+<h2>What a bridge is<a class="headerlink" href="#what-a-bridge-is" title="Link to this heading"></a></h2>
+<p>A bridge is a directory of the cluster that shows the objects of an AWS S3 bucket or an Azure Blob container as files.
+It gives clients one of two kinds of access, and the choice is fixed for the life of the bridge: <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code>, where
+clients read files and change their permissions and other metadata, and <code class="docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code>, where clients change
+anything.
+Export to the bucket is not released, so a writable bridge’s changes stay on the cluster and never reach the bucket.</p>
+<p>Bridges are a preview feature of Qumulo Core: they may change in later releases, and a cluster can create one only
+when its license includes bridges or Qumulo has set the cluster up for them.</p>
+<p>Three modules do the work: <a class="reference internal" href="../collections/qumulo/cluster/object_portal_bridge_module.html"><span class="std std-doc">object_portal_bridge</span></a> creates and deletes a
+bridge, <a class="reference internal" href="../collections/qumulo/cluster/object_portal_refresh_module.html"><span class="std std-doc">object_portal_refresh</span></a> brings one file or directory up to
+date with its object, and <a class="reference internal" href="../collections/qumulo/cluster/bridge_info_module.html"><span class="std std-doc">bridge_info</span></a> reads the cluster’s bridges.
+Frozen bridges, for archiving, have their own page, <a class="reference internal" href="frozen-bridges.html"><span class="std std-doc">Archive files with a Frozen bridge</span></a>; they are
+not yet supported on Cloud Native Qumulo on Azure.</p>
+</section>
+<section id="before-you-start">
+<h2>Before you start<a class="headerlink" href="#before-you-start" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>Set up the inventory: <a class="reference internal" href="set-up-inventory.html"><span class="std std-doc">Set up an inventory for your clusters</span></a>.
+The play below reads each cluster’s connection from it.</p></li>
+<li><p>Have a CNQ cluster at Qumulo Core 7.11.0 or later whose license includes bridges.
+From 7.11.1, the <code class="docutils literal notranslate"><span class="pre">availability</span></code> subset of <code class="docutils literal notranslate"><span class="pre">bridge_info</span></code> shows the level the license permits, <code class="docutils literal notranslate"><span class="pre">OFF</span></code>, <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code> or
+<code class="docutils literal notranslate"><span class="pre">READ_WRITE</span></code>, and <code class="docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code> needs <code class="docutils literal notranslate"><span class="pre">READ_WRITE</span></code>.
+The play below reads it and stops on <code class="docutils literal notranslate"><span class="pre">OFF</span></code>.</p></li>
+<li><p>Use an API user with the <code class="docutils literal notranslate"><span class="pre">PORTAL_SPOKE_WRITE</span></code> privilege, which of the built-in roles only <code class="docutils literal notranslate"><span class="pre">Administrators</span></code> holds.
+The reads need <code class="docutils literal notranslate"><span class="pre">PORTAL_SPOKE_READ</span></code>.</p></li>
+<li><p>The parent directory of the mount path must exist, and nothing may exist at the mount path itself, since the create
+makes the directory.</p></li>
+</ul>
+<p>On AWS, also have:</p>
+<ul class="simple">
+<li><p>The bucket.</p></li>
+<li><p>A bucket policy that grants the cluster’s node role these actions on the bucket and on its objects, the ones Qumulo
+Core’s own provisioning grants: <code class="docutils literal notranslate"><span class="pre">s3:AbortMultipartUpload</span></code>, <code class="docutils literal notranslate"><span class="pre">s3:DeleteObject</span></code>, <code class="docutils literal notranslate"><span class="pre">s3:DeleteObjectVersion</span></code>,
+<code class="docutils literal notranslate"><span class="pre">s3:GetBucketVersioning</span></code>, <code class="docutils literal notranslate"><span class="pre">s3:GetObject</span></code>, <code class="docutils literal notranslate"><span class="pre">s3:GetObjectTagging</span></code>, <code class="docutils literal notranslate"><span class="pre">s3:GetObjectVersion</span></code>,
+<code class="docutils literal notranslate"><span class="pre">s3:GetObjectVersionTagging</span></code>, <code class="docutils literal notranslate"><span class="pre">s3:ListBucket</span></code>, <code class="docutils literal notranslate"><span class="pre">s3:ListBucketVersions</span></code>, <code class="docutils literal notranslate"><span class="pre">s3:PutObject</span></code> and <code class="docutils literal notranslate"><span class="pre">s3:PutObjectTagging</span></code>.</p></li>
+<li><p>If the cluster’s subnet reaches S3 through a gateway endpoint, an endpoint policy that admits the bucket.</p></li>
+</ul>
+<p>For a writable bridge on AWS, also have:</p>
+<ul class="simple">
+<li><p>A versioned bucket.</p></li>
+<li><p>An SQS queue in the bucket’s region, fed by an EventBridge rule: turn EventBridge on for the bucket, and give the rule
+the source <code class="docutils literal notranslate"><span class="pre">aws.s3</span></code> with the bucket’s object events.
+Give the queue a policy that lets the node role receive and delete messages.
+Classic S3 event notifications sent straight to SQS are not read.</p></li>
+<li><p>Time for the events to start: S3 begins to send a new bucket’s events to EventBridge some minutes after they are
+turned on.</p></li>
+</ul>
+<p>A <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code> bridge on AWS may have a queue or not.
+Without one, <a class="reference internal" href="#refresh-a-file-from-its-object">a refresh</a> brings a file up to date.</p>
+<p>On Azure, have:</p>
+<ul class="simple">
+<li><p>A StorageV2 account with blob versioning and the change feed turned on, and the container.</p></li>
+<li><p>The account registered as a managed storage account in an Azure Key Vault that the cluster’s nodes can read, with an
+account SAS definition named <code class="docutils literal notranslate"><span class="pre">SasTokenDefinition</span></code> for the resource types container and object, and the permissions
+create, list, read, write, delete, delete previous version and tag.
+The vault’s host name is the bridge’s <code class="docutils literal notranslate"><span class="pre">key_vault_hostname</span></code>.</p></li>
+<li><p>A vault other than the one the cluster was formed with.
+The Qumulo Terraform provider takes every storage account that is registered in the cluster’s own vault and kept in
+the cluster’s storage resource group as one of the cluster’s accounts, and deletes it when the cluster is destroyed.</p></li>
+</ul>
+<p>Azure needs no queue: the bridge reads the account’s change feed.</p>
+</section>
+<section id="what-a-create-and-a-delete-do-to-the-cluster">
+<h2>What a create and a delete do to the cluster<a class="headerlink" href="#what-a-create-and-a-delete-do-to-the-cluster" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>Each create and each delete pauses file access across the whole cluster.
+Measured on Qumulo Core 7.11.0 with <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code> bridges on AWS, the pause was about 5 seconds, and reads sent during
+it waited and then succeeded.
+A play that loops over several bridges pauses the cluster once for each create and each delete.
+Check mode sends no create and no delete, so it pauses nothing.</p></li>
+<li><p>On AWS, Qumulo Core 7.11.0 and 7.11.1 do not check that a <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code> bridge’s bucket exists.
+A typo in the bucket’s name still makes a bridge, which deletes normally.
+Read the bridge’s directory after the create to see that it holds what you expect.</p></li>
+</ul>
+</section>
+<section id="create-a-read-only-bridge-on-aws">
+<h2>Create a read-only bridge on AWS<a class="headerlink" href="#create-a-read-only-bridge-on-aws" title="Link to this heading"></a></h2>
+<p>Put the bucket’s URI in the host’s variables, with the other settings of the play, so that the play never carries a
+literal one:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># host_vars/hub01.yml</span>
+<span class="nt">instruments_bucket_uri</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://example-instruments.s3.us-east-1.amazonaws.com/</span>
+</pre></div>
+</div>
+<p>Save the play as <code class="docutils literal notranslate"><span class="pre">bridges.yml</span></code> in the project directory.
+It creates a bridge at <code class="docutils literal notranslate"><span class="pre">/data/instruments</span></code> over the <code class="docutils literal notranslate"><span class="pre">results/</span></code> prefix of the bucket.
+The <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> block hands the inventory’s connection variables to each module
+(<a class="reference internal" href="set-up-inventory.html#check-the-connection"><span class="std std-ref">Set up an inventory</span></a>).</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># bridges.yml</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Serve the instruments bucket's results through a bridge</span>
+<span class="w">  </span><span class="nt">hosts</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">qumulo_clusters</span>
+<span class="w">  </span><span class="nt">gather_facts</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+<span class="w">  </span><span class="nt">module_defaults</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">group/qumulo.cluster.qumulo</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">api_host</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_host</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">api_port</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_port</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(8000)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">api_username</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_username</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('admin')</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">api_password</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_password</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">api_token</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_api_token</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">validate_certs</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_validate_certs</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(true)</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">ca_path</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">omit</span><span class="nv"> </span><span class="s">if</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default(none)</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">none</span><span class="nv"> </span><span class="s">else</span><span class="nv"> </span><span class="s">qumulo_ca_path</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">      </span><span class="nt">expected_cluster_uuid</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">qumulo_cluster_uuid</span><span class="nv"> </span><span class="s">|</span><span class="nv"> </span><span class="s">default('')</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">  </span><span class="nt">tasks</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Read what the cluster's license permits</span>
+<span class="w">      </span><span class="nt">qumulo.cluster.bridge_info</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">gather_subset</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">availability</span><span class="p p-Indicator">]</span>
+<span class="w">      </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bridge_availability</span>
+
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Stop when the cluster cannot create a bridge</span>
+<span class="w">      </span><span class="nt">ansible.builtin.assert</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">that</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bridge_availability.bridges.availability.level != "OFF"</span>
+<span class="w">        </span><span class="nt">fail_msg</span><span class="p">:</span><span class="w"> </span><span class="s">"This</span><span class="nv"> </span><span class="s">cluster</span><span class="nv"> </span><span class="s">cannot</span><span class="nv"> </span><span class="s">hold</span><span class="nv"> </span><span class="s">bridges,</span><span class="nv"> </span><span class="s">or</span><span class="nv"> </span><span class="s">its</span><span class="nv"> </span><span class="s">license</span><span class="nv"> </span><span class="s">does</span><span class="nv"> </span><span class="s">not</span><span class="nv"> </span><span class="s">include</span><span class="nv"> </span><span class="s">them."</span>
+<span class="w">      </span><span class="nt">when</span><span class="p">:</span><span class="w"> </span><span class="s">"'availability'</span><span class="nv"> </span><span class="s">in</span><span class="nv"> </span><span class="s">bridge_availability.bridges"</span>
+
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Serve the instruments bucket's results read-only at /data/instruments</span>
+<span class="w">      </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">        </span><span class="nt">bucket_uri</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">instruments_bucket_uri</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">        </span><span class="nt">key_prefix</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/</span>
+<span class="w">        </span><span class="nt">protocol_access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">READ_ONLY</span>
+<span class="w">        </span><span class="nt">metadata_import</span><span class="p">:</span><span class="w"> </span><span class="s">"OFF"</span>
+
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Read the cluster's bridges back</span>
+<span class="w">      </span><span class="nt">qumulo.cluster.bridge_info</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">gather_subset</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">object_portal_bridges</span><span class="p p-Indicator">]</span>
+<span class="w">      </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bridge_read</span>
+<span class="w">      </span><span class="nt">when</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not ansible_check_mode</span>
+
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Check that the instruments bridge is there, read-only</span>
+<span class="w">      </span><span class="nt">ansible.builtin.assert</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">that</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">&gt;-</span>
+<span class="w">          </span><span class="no">bridge_read.bridges.object_portal_bridges</span>
+<span class="w">          </span><span class="no">| selectattr('mount_path', 'equalto', '/data/instruments')</span>
+<span class="w">          </span><span class="no">| map(attribute='protocol_access') | list == ['READ_ONLY']</span>
+<span class="w">        </span><span class="nt">fail_msg</span><span class="p">:</span><span class="w"> </span><span class="s">"No</span><span class="nv"> </span><span class="s">read-only</span><span class="nv"> </span><span class="s">bridge</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">at</span><span class="nv"> </span><span class="s">/data/instruments."</span>
+<span class="w">      </span><span class="nt">when</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not ansible_check_mode</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">metadata_import</span></code> is <code class="docutils literal notranslate"><span class="pre">AUTO</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;OFF&quot;</span></code>.
+With <code class="docutils literal notranslate"><span class="pre">AUTO</span></code>, each file takes its owner, permissions, ACLs, times and DOS attributes from metadata that a file-copy tool
+stored on its object.
+With <code class="docutils literal notranslate"><span class="pre">&quot;OFF&quot;</span></code>, none is read and each file takes them from its parent.
+Quote <code class="docutils literal notranslate"><span class="pre">&quot;OFF&quot;</span></code>: YAML reads an unquoted <code class="docutils literal notranslate"><span class="pre">OFF</span></code> as false, and the task fails.</p>
+<p>Leave <code class="docutils literal notranslate"><span class="pre">key_prefix</span></code> out to cover the whole bucket.
+A prefix ends with the delimiter, which is <code class="docutils literal notranslate"><span class="pre">/</span></code> unless you set <code class="docutils literal notranslate"><span class="pre">delimiter</span></code>.</p>
+<ol class="arabic">
+<li><p>Preview the run:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible-playbook<span class="w"> </span>-i<span class="w"> </span>inventory<span class="w"> </span>bridges.yml<span class="w"> </span>-l<span class="w"> </span>hub01<span class="w"> </span>--check<span class="w"> </span>--diff
+</pre></div>
+</div>
+<p>With no bridge at the path, the diff shows the bridge the create would make, with a null <code class="docutils literal notranslate"><span class="pre">filesystem_uuid</span></code>.
+A run in check mode fails every refusal that the module makes before its write, so a path that is taken or a prefix
+that overlaps another bridge shows now.
+It cannot see Qumulo Core’s own refusals, such as its probes of the bucket, so a real run can still fail where the
+preview did not.
+If the parent of the mount path does not exist yet, the preview notes it and does not fail.</p>
+</li>
+<li><p>Apply it:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>ansible-playbook<span class="w"> </span>-i<span class="w"> </span>inventory<span class="w"> </span>bridges.yml<span class="w"> </span>-l<span class="w"> </span>hub01
+</pre></div>
+</div>
+<p>File access across the whole cluster pauses for a few seconds.
+The create task reports <code class="docutils literal notranslate"><span class="pre">changed</span></code>, and the last task passes.</p>
+</li>
+<li><p>Run it again.
+The create task reports <code class="docutils literal notranslate"><span class="pre">ok</span></code>: a bridge at the path that matches the task is no change, and the recap shows
+<code class="docutils literal notranslate"><span class="pre">changed=0</span></code>.</p></li>
+</ol>
+<p>To see the bridge as the cluster holds it, print <code class="docutils literal notranslate"><span class="pre">bridge_read.bridges.object_portal_bridges</span></code> with a <code class="docutils literal notranslate"><span class="pre">debug</span></code> task, or
+read the directory from a client.</p>
+<section id="a-writable-bridge-on-aws">
+<h3>A writable bridge on AWS<a class="headerlink" href="#a-writable-bridge-on-aws" title="Link to this heading"></a></h3>
+<p>A <code class="docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code> bridge over an AWS bucket needs the queue’s URL, from the setup under
+<a class="reference internal" href="#before-you-start">Before you start</a>:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Serve the incoming bucket at /data/incoming as a writable bridge</span>
+<span class="w">      </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/incoming</span>
+<span class="w">        </span><span class="nt">bucket_uri</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">incoming_bucket_uri</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">        </span><span class="nt">notification_queue_url</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">incoming_queue_url</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">        </span><span class="nt">protocol_access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">READ_WRITE_EXPORT</span>
+<span class="w">        </span><span class="nt">metadata_import</span><span class="p">:</span><span class="w"> </span><span class="s">"OFF"</span>
+</pre></div>
+</div>
+<p>Add the task to the play’s <code class="docutils literal notranslate"><span class="pre">tasks</span></code> and give the two variables in the host’s file, as above.
+The queue must be in the bucket’s region.
+Clients can write to the bridge, and those changes stay on the cluster.</p>
+</section>
+<section id="a-bridge-on-azure">
+<h3>A bridge on Azure<a class="headerlink" href="#a-bridge-on-azure" title="Link to this heading"></a></h3>
+<p>Give the container’s URI and the vault’s host name, and no queue.
+Put <code class="docutils literal notranslate"><span class="pre">instruments_container_uri</span></code> and <code class="docutils literal notranslate"><span class="pre">bridge_key_vault_hostname</span></code> in the host’s file, as the AWS bucket’s URI is above.
+Use this task in place of the AWS one, or at another <code class="docutils literal notranslate"><span class="pre">mount_path</span></code>:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Serve the instruments container's results read-only at /data/instruments</span>
+<span class="w">      </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">        </span><span class="nt">bucket_uri</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">instruments_container_uri</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">        </span><span class="nt">key_vault_hostname</span><span class="p">:</span><span class="w"> </span><span class="s">"{{</span><span class="nv"> </span><span class="s">bridge_key_vault_hostname</span><span class="nv"> </span><span class="s">}}"</span>
+<span class="w">        </span><span class="nt">key_prefix</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/</span>
+<span class="w">        </span><span class="nt">protocol_access</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">READ_ONLY</span>
+<span class="w">        </span><span class="nt">metadata_import</span><span class="p">:</span><span class="w"> </span><span class="s">"OFF"</span>
+</pre></div>
+</div>
+<p>The URI names the account and the container and nothing after it, such as
+<code class="docutils literal notranslate"><span class="pre">https://example.blob.core.windows.net/example-container</span></code>.
+Put the path inside the container in <code class="docutils literal notranslate"><span class="pre">key_prefix</span></code>.
+Never put a SAS token or a user name in the URI: Ansible logs the option with the task’s options, and the module refuses
+such a URI.</p>
+</section>
+</section>
+<section id="refresh-a-file-from-its-object">
+<h2>Refresh a file from its object<a class="headerlink" href="#refresh-a-file-from-its-object" title="Link to this heading"></a></h2>
+<p>A bridge with a notification queue learns of changes in the bucket from it.
+A bridge without one does not, and any bridge can be told now: <a class="reference internal" href="../collections/qumulo/cluster/object_portal_refresh_module.html"><span class="std std-doc">object_portal_refresh</span></a>
+brings one file or directory up to date with its object.
+Give it the bridge’s <code class="docutils literal notranslate"><span class="pre">mount_path</span></code> and the object’s full name in the bucket, its key prefix included.
+Run the task in a play with the same <code class="docutils literal notranslate"><span class="pre">hosts</span></code> and <code class="docutils literal notranslate"><span class="pre">module_defaults</span></code> header as <code class="docutils literal notranslate"><span class="pre">bridges.yml</span></code>:</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Bring one result file up to date after a pipeline step rewrote it in the bucket</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_refresh</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">results/run-17.csv</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p>The <code class="docutils literal notranslate"><span class="pre">mode</span></code> is <code class="docutils literal notranslate"><span class="pre">MERGE</span></code> unless you set it.
+<code class="docutils literal notranslate"><span class="pre">MERGE</span></code> keeps the attributes that were changed on the cluster.
+<code class="docutils literal notranslate"><span class="pre">OVERWRITE</span></code> replaces every attribute the object carries with the object’s, so it discards the owners, permissions,
+times and DOS attributes changed on the cluster that the object carries, and leaves the others alone.
+It cannot be undone, and every rerun does it again.
+On a bridge created with <code class="docutils literal notranslate"><span class="pre">metadata_import:</span> <span class="pre">&quot;OFF&quot;</span></code>, a refresh changes no metadata, whatever the mode.</p></li>
+<li><p>A directory is named by its marker key, which ends with the delimiter, such as <code class="docutils literal notranslate"><span class="pre">results/2024/</span></code>.
+The refresh brings the directory’s own entry up to date, and each file under it needs a refresh of its own.</p></li>
+<li><p>A refresh of an object that is no longer in the bucket deletes the file.</p></li>
+<li><p>Every run reports <code class="docutils literal notranslate"><span class="pre">changed</span></code>, because Qumulo Core’s answer does not say whether the file changed.
+A refresh does not pause file access.</p></li>
+</ul>
+<p>Preview a refresh with <code class="docutils literal notranslate"><span class="pre">check_mode:</span> <span class="pre">true</span></code> and <code class="docutils literal notranslate"><span class="pre">diff:</span> <span class="pre">true</span></code>: it fails the refusals in <a class="reference internal" href="#when-a-task-is-refused">When a task is
+refused</a> and shows the plan.</p>
+</section>
+<section id="remove-a-bridge">
+<h2>Remove a bridge<a class="headerlink" href="#remove-a-bridge" title="Link to this heading"></a></h2>
+<p>Run the removal in a play of its own with the same header as <code class="docutils literal notranslate"><span class="pre">bridges.yml</span></code>, not in <code class="docutils literal notranslate"><span class="pre">bridges.yml</span></code> beside the create,
+which would then create and remove the bridge on every run.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Stop serving the instruments bucket at /data/instruments</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/instruments</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
+</pre></div>
+</div>
+<p>Removing a bridge pauses file access across the cluster, as a create does.</p>
+<ul>
+<li><p>A <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code> bridge needs nothing more, and loses only the owners, permissions and other metadata that were changed
+on the cluster.
+The data stays in the bucket.</p></li>
+<li><p>A <code class="docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code> bridge needs <code class="docutils literal notranslate"><span class="pre">allow_data_loss:</span> <span class="pre">true</span></code>, and loses every change clients made on it.
+Since export to the bucket is not released, that is every change.
+Without the flag the task fails before any write;
+<a class="reference internal" href="respond-to-a-refusal.html#delete-a-bridge-that-holds-client-changes"><span class="std std-ref">Delete a bridge that holds client changes</span></a> says
+what to do.</p>
+<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Remove the incoming bridge, giving up the changes clients made on it</span>
+<span class="w">  </span><span class="nt">qumulo.cluster.object_portal_bridge</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/incoming</span>
+<span class="w">    </span><span class="nt">state</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">absent</span>
+<span class="w">    </span><span class="nt">allow_data_loss</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</pre></div>
+</div>
+</li>
+</ul>
+<p>A removed bridge leaves any SMB share or NFS export on its path pointing at nothing, and the modules neither warn nor
+refuse.
+Remove the share with <a class="reference internal" href="../collections/qumulo/cluster/smb_share_module.html"><span class="std std-doc">smb_share</span></a> and the export with
+<a class="reference internal" href="../collections/qumulo/cluster/nfs_export_module.html"><span class="std std-doc">nfs_export</span></a> first.</p>
+</section>
+<section id="change-a-bridge">
+<h2>Change a bridge<a class="headerlink" href="#change-a-bridge" title="Link to this heading"></a></h2>
+<p>The module never changes a bridge, since every field of it is fixed when it is created.
+A task that gives another value for a field fails before any write, in check mode too, and names each field with the
+bridge’s value and the task’s.
+To change one, remove the bridge as above and create it again with the new options.
+<a class="reference internal" href="respond-to-a-refusal.html#a-declaration"><span class="std std-ref">A declaration</span></a> covers the refusal.</p>
+</section>
+<section id="when-a-task-is-refused">
+<h2>When a task is refused<a class="headerlink" href="#when-a-task-is-refused" title="Link to this heading"></a></h2>
+<p>The module refuses before it writes, in check mode too, unless the row says otherwise.
+Each message below is written with <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span></code>-style placeholders for what your task fills in.</p>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>The message</p></th>
+<th class="head"><p>What to do</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">&lt;host&gt;</span> <span class="pre">cannot</span> <span class="pre">hold</span> <span class="pre">bridges:</span> <span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">holds</span> <span class="pre">them</span> <span class="pre">only</span> <span class="pre">on</span> <span class="pre">an</span> <span class="pre">object-backed</span> <span class="pre">cluster,</span> <span class="pre">such</span> <span class="pre">as</span> <span class="pre">Cloud</span> <span class="pre">Native</span> <span class="pre">Qumulo,</span> <span class="pre">and</span> <span class="pre">its</span> <span class="pre">protection</span> <span class="pre">system</span> <span class="pre">is</span> <span class="pre">&lt;type&gt;</span></code></p></td>
+<td><p>The cluster is not object-backed, as an edge is not. Use a Cloud Native Qumulo cluster.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">license</span> <span class="pre">of</span> <span class="pre">&lt;host&gt;</span> <span class="pre">does</span> <span class="pre">not</span> <span class="pre">include</span> <span class="pre">bridges</span> <span class="pre">(bridge</span> <span class="pre">availability</span> <span class="pre">reads</span> <span class="pre">OFF);</span> <span class="pre">Qumulo</span> <span class="pre">adds</span> <span class="pre">them</span> <span class="pre">on</span> <span class="pre">request</span></code> (from Qumulo Core 7.11.1, an AWS bucket)</p></td>
+<td><p>Ask Qumulo to add bridges to the license.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">license</span> <span class="pre">of</span> <span class="pre">&lt;host&gt;</span> <span class="pre">permits</span> <span class="pre">only</span> <span class="pre">READ_ONLY</span> <span class="pre">bridges</span></code> (from Qumulo Core 7.11.1, a <code class="docutils literal notranslate"><span class="pre">READ_WRITE_EXPORT</span></code> create over an AWS bucket)</p></td>
+<td><p>Create a <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code> bridge, or ask Qumulo for the <code class="docutils literal notranslate"><span class="pre">READ_WRITE</span></code> level.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">already</span> <span class="pre">exists</span> <span class="pre">and</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">a</span> <span class="pre">bridge;</span> <span class="pre">a</span> <span class="pre">bridge's</span> <span class="pre">create</span> <span class="pre">makes</span> <span class="pre">its</span> <span class="pre">directory,</span> <span class="pre">so</span> <span class="pre">give</span> <span class="pre">a</span> <span class="pre">path</span> <span class="pre">where</span> <span class="pre">nothing</span> <span class="pre">exists</span></code></p></td>
+<td><p>Give a <code class="docutils literal notranslate"><span class="pre">mount_path</span></code> where nothing exists.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">parent</span> <span class="pre">&lt;parent&gt;</span> <span class="pre">of</span> <span class="pre">mount_path</span> <span class="pre">does</span> <span class="pre">not</span> <span class="pre">exist;</span> <span class="pre">create</span> <span class="pre">it</span> <span class="pre">first,</span> <span class="pre">for</span> <span class="pre">example</span> <span class="pre">with</span> <span class="pre">qumulo.cluster.directory</span></code></p></td>
+<td><p>Create the parent. In check mode the module only notes <code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">parent</span> <span class="pre">&lt;parent&gt;</span> <span class="pre">of</span> <span class="pre">mount_path</span> <span class="pre">does</span> <span class="pre">not</span> <span class="pre">exist</span> <span class="pre">yet;</span> <span class="pre">an</span> <span class="pre">earlier</span> <span class="pre">task</span> <span class="pre">must</span> <span class="pre">create</span> <span class="pre">it</span> <span class="pre">before</span> <span class="pre">this</span> <span class="pre">one</span> <span class="pre">runs</span></code>, since an earlier task may create it.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span> <span class="pre">lies</span> <span class="pre">inside</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;other&gt;;</span> <span class="pre">a</span> <span class="pre">bridge</span> <span class="pre">cannot</span> <span class="pre">be</span> <span class="pre">mounted</span> <span class="pre">inside</span> <span class="pre">another</span></code></p></td>
+<td><p>Mount the bridge outside every other bridge.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bucket_uri</span> <span class="pre">&lt;uri&gt;</span> <span class="pre">with</span> <span class="pre">key_prefix</span> <span class="pre">&lt;prefix&gt;</span> <span class="pre">overlaps</span> <span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;other&gt;</span> <span class="pre">(key_prefix</span> <span class="pre">&lt;other</span> <span class="pre">prefix&gt;);</span> <span class="pre">a</span> <span class="pre">bridge</span> <span class="pre">moves</span> <span class="pre">when</span> <span class="pre">a</span> <span class="pre">directory</span> <span class="pre">above</span> <span class="pre">it</span> <span class="pre">is</span> <span class="pre">renamed,</span> <span class="pre">so</span> <span class="pre">give</span> <span class="pre">mount_path=&lt;other&gt;,</span> <span class="pre">or</span> <span class="pre">a</span> <span class="pre">key</span> <span class="pre">prefix</span> <span class="pre">that</span> <span class="pre">does</span> <span class="pre">not</span> <span class="pre">overlap</span></code></p></td>
+<td><p>Two bridges on one bucket cannot have overlapping prefixes, and a bridge with no prefix overlaps every other bridge on its bucket. <code class="docutils literal notranslate"><span class="pre">&lt;other&gt;</span></code> is where the other bridge is now, which may not be where you created it, since renaming a directory above a bridge moves it. Use that <code class="docutils literal notranslate"><span class="pre">mount_path</span></code>, or give a prefix that does not overlap.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">the</span> <span class="pre">bridge</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span> <span class="pre">is</span> <span class="pre">a</span> <span class="pre">Frozen</span> <span class="pre">bridge;</span> <span class="pre">manage</span> <span class="pre">it</span> <span class="pre">with</span> <span class="pre">qumulo.cluster.frozen_bridge</span></code></p></td>
+<td><p>A Frozen bridge is at the path. Use <a class="reference internal" href="frozen-bridges.html"><span class="std std-doc">Archive files with a Frozen bridge</span></a>, or another path.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">no</span> <span class="pre">bridge</span> <span class="pre">is</span> <span class="pre">at</span> <span class="pre">&lt;path&gt;</span></code> (a refresh)</p></td>
+<td><p>The path is not a bridge’s directory. A path inside a bridge is not a bridge: give the bridge’s own <code class="docutils literal notranslate"><span class="pre">mount_path</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">key</span> <span class="pre">'&lt;key&gt;'</span> <span class="pre">lies</span> <span class="pre">outside</span> <span class="pre">the</span> <span class="pre">bridge's</span> <span class="pre">key</span> <span class="pre">prefix</span> <span class="pre">'&lt;prefix&gt;'</span></code> (a refresh)</p></td>
+<td><p>Give the key with the key prefix in front of it, as the object is named in the bucket.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">key</span> <span class="pre">'&lt;key&gt;'</span> <span class="pre">is</span> <span class="pre">the</span> <span class="pre">bridge's</span> <span class="pre">key</span> <span class="pre">prefix,</span> <span class="pre">which</span> <span class="pre">names</span> <span class="pre">the</span> <span class="pre">bridge's</span> <span class="pre">own</span> <span class="pre">directory;</span> <span class="pre">a</span> <span class="pre">refresh</span> <span class="pre">of</span> <span class="pre">it</span> <span class="pre">changes</span> <span class="pre">nothing</span></code> (a refresh)</p></td>
+<td><p>Name a file or a directory under the prefix.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">key</span> <span class="pre">'&lt;key&gt;'</span> <span class="pre">has</span> <span class="pre">an</span> <span class="pre">empty</span> <span class="pre">name</span> <span class="pre">where</span> <span class="pre">the</span> <span class="pre">bridge's</span> <span class="pre">key</span> <span class="pre">prefix</span> <span class="pre">ends,</span> <span class="pre">so</span> <span class="pre">it</span> <span class="pre">names</span> <span class="pre">no</span> <span class="pre">file</span> <span class="pre">or</span> <span class="pre">directory</span> <span class="pre">on</span> <span class="pre">the</span> <span class="pre">bridge;</span> <span class="pre">a</span> <span class="pre">refresh</span> <span class="pre">of</span> <span class="pre">it</span> <span class="pre">changes</span> <span class="pre">nothing</span></code> (a refresh)</p></td>
+<td><p>The delimiter follows the prefix at once, as in <code class="docutils literal notranslate"><span class="pre">results//run-17.csv</span></code>. Remove the extra delimiter.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">key</span> <span class="pre">'&lt;key&gt;'</span> <span class="pre">begins</span> <span class="pre">with</span> <span class="pre">the</span> <span class="pre">delimiter</span> <span class="pre">'&lt;delimiter&gt;',</span> <span class="pre">so</span> <span class="pre">its</span> <span class="pre">first</span> <span class="pre">name</span> <span class="pre">is</span> <span class="pre">empty</span> <span class="pre">and</span> <span class="pre">it</span> <span class="pre">names</span> <span class="pre">no</span> <span class="pre">file</span> <span class="pre">or</span> <span class="pre">directory</span> <span class="pre">on</span> <span class="pre">the</span> <span class="pre">bridge;</span> <span class="pre">a</span> <span class="pre">refresh</span> <span class="pre">of</span> <span class="pre">it</span> <span class="pre">changes</span> <span class="pre">nothing</span></code> (a refresh, on a bridge with no key prefix)</p></td>
+<td><p>Give the key without the leading delimiter.</p></td>
+</tr>
+</tbody>
+</table>
+<p>Qumulo Core 7.11.0 and 7.11.1 answer a refresh of the last three kinds of key with success, having done nothing.</p>
+<p>The refusal of a field that differs from the bridge’s and the consent for a writable bridge’s delete are in
+<a class="reference internal" href="respond-to-a-refusal.html"><span class="std std-doc">Respond to a refusal</span></a>.</p>
+</section>
+<section id="versions">
+<h2>Versions<a class="headerlink" href="#versions" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>Every module needs Qumulo Core 7.11.0 or later.
+The writers refuse a cluster below it with <code class="docutils literal notranslate"><span class="pre">managing</span> <span class="pre">bridges</span> <span class="pre">requires</span> <span class="pre">Qumulo</span> <span class="pre">Core</span> <span class="pre">7.11.0</span> <span class="pre">or</span> <span class="pre">later;</span> <span class="pre">&lt;host&gt;</span> <span class="pre">runs</span> <span class="pre">&lt;version&gt;</span></code>, and <code class="docutils literal notranslate"><span class="pre">bridge_info</span></code> lists each subset it could not read under <code class="docutils literal notranslate"><span class="pre">unavailable_subsets</span></code>.</p></li>
+<li><p>From 7.11.1, the <code class="docutils literal notranslate"><span class="pre">availability</span></code> subset of <code class="docutils literal notranslate"><span class="pre">bridge_info</span></code> reads the license’s level, and with it <code class="docutils literal notranslate"><span class="pre">object_portal_bridge</span></code>
+checks the license before an AWS create.
+On 7.11.0 and for an Azure container, Qumulo Core’s own refusal of a create is what a license that does not include
+bridges produces.</p></li>
+<li><p>From 7.11.1, Qumulo Core refuses a store that is neither an AWS S3 bucket nor an Azure Blob container.
+Qumulo Core 7.11.0 would store such a <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code> bridge, and the cluster could not then start, so on 7.11.0 the
+module refuses it itself: <code class="docutils literal notranslate"><span class="pre">bucket_uri</span> <span class="pre">names</span> <span class="pre">neither</span> <span class="pre">an</span> <span class="pre">AWS</span> <span class="pre">S3</span> <span class="pre">bucket</span> <span class="pre">nor</span> <span class="pre">an</span> <span class="pre">Azure</span> <span class="pre">Blob</span> <span class="pre">container;</span> <span class="pre">before</span> <span class="pre">7.11.1</span> <span class="pre">this</span> <span class="pre">collection</span> <span class="pre">sends</span> <span class="pre">only</span> <span class="pre">those</span></code>.</p></li>
+</ul>
+</section>
+<section id="see-also">
+<h2>See also<a class="headerlink" href="#see-also" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="../collections/qumulo/cluster/object_portal_bridge_module.html"><span class="std std-doc">object_portal_bridge</span></a>,
+<a class="reference internal" href="../collections/qumulo/cluster/object_portal_refresh_module.html"><span class="std std-doc">object_portal_refresh</span></a> and
+<a class="reference internal" href="../collections/qumulo/cluster/bridge_info_module.html"><span class="std std-doc">bridge_info</span></a> list every option and return value, and
+<code class="docutils literal notranslate"><span class="pre">ansible-doc</span> <span class="pre">qumulo.cluster.&lt;module&gt;</span></code> shows them.</p></li>
+<li><p><a class="reference internal" href="inventory-recipes.html#declare-bridges-in-host-vars-and-loop-over-them"><span class="std std-ref">Declare common settings in the inventory</span></a> declares
+several bridges in a host’s file and loops over them.</p></li>
+<li><p><a class="reference internal" href="../explanation/edges-and-portals.html"><span class="std std-doc">Edges, hubs and portals</span></a> explains how a bridge differs from a portal.</p></li>
+<li><p><a class="reference internal" href="../explanation/refusals-and-guards.html"><span class="std std-doc">Refusals and guards</span></a> explains why a module refuses a change to a bridge
+instead of making it.</p></li>
+<li><p><a class="reference internal" href="../reference/capture-and-clone.html"><span class="std std-doc">What capture and clone read and write</span></a> says what each leaves out.</p></li>
+</ul>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          
+
+<footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="s3.html" class="btn btn-neutral float-left" title="Serve a directory as an S3 bucket" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="frozen-bridges.html" class="btn btn-neutral float-right" title="Archive files with a Frozen bridge" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright Qumulo, Inc..</p>
+  </div>
+
+  
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script><!-- extra footer elements for Ansible beyond RTD Sphinx Theme -->
+
+</body>
+</html>

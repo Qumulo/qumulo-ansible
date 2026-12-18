@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -193,7 +195,7 @@
 <h1>qumulo.cluster.kerberos_settings module – Manage a Qumulo cluster’s Kerberos settings<a class="headerlink" href="#qumulo-cluster-kerberos-settings-module-manage-a-qumulo-cluster-s-kerberos-settings" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.2).</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.3.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -333,7 +335,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#parameter-use_alt_security_identities_mapping" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
 <td><div class="ansible-option-cell"><p>Map a Kerberos principal to an Active Directory user through the user’s <code class="docutils literal notranslate"><span class="pre">altSecurityIdentities</span></code> attribute.</p>
-<p>Deleting the keytab with <a class="reference internal" href="kerberos_keytab_module.html#ansible-collections-qumulo-cluster-kerberos-keytab-module"><span class="std std-ref">qumulo.cluster.kerberos_keytab</span></a> turns it off on the cluster, which that module turns back on (QUIRK-161).</p>
+<p>Before Qumulo Core 7.11.2, deleting the keytab with <a class="reference internal" href="kerberos_keytab_module.html#ansible-collections-qumulo-cluster-kerberos-keytab-module"><span class="std std-ref">qumulo.cluster.kerberos_keytab</span></a> turns it off on the cluster, which that module turns back on (QUIRK-161).</p>
 <p class="ansible-option-line"><strong class="ansible-option-choices">Choices:</strong></p>
 <ul class="simple">
 <li><p><code class="ansible-option-choices-entry docutils literal notranslate"><span class="pre">false</span></code></p></li>
@@ -419,9 +421,10 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="highlight-yaml+jinja notranslate"><div class="highlight"><pre><span></span><span class="c1"># These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a</span>
 <span class="c1"># module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of</span>
 <span class="c1"># the variables, from the QUMULO_* environment variables.</span>
-<span class="c1"># A second run changes nothing. Deleting the cluster's keytab with qumulo.cluster.kerberos_keytab turns this setting</span>
-<span class="c1"># off (QUIRK-161), and that module turns it back on. A rerun after a failed put-back finds no keytab and does not turn</span>
-<span class="c1"># it on, so a play that deletes a keytab declares the setting after it.</span>
+<span class="c1"># A second run changes nothing. Before Qumulo Core 7.11.2, deleting the cluster's keytab with</span>
+<span class="c1"># qumulo.cluster.kerberos_keytab turns this setting off (QUIRK-161), and that module turns it back on. A rerun after a</span>
+<span class="c1"># failed put-back finds no keytab and does not turn it on, so a play that deletes a keytab declares the setting after</span>
+<span class="c1"># it.</span>
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Map Kerberos principals to AD users through altSecurityIdentities</span>
 <span class="w">  </span><span class="nt">qumulo.cluster.kerberos_settings</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">use_alt_security_identities_mapping</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>

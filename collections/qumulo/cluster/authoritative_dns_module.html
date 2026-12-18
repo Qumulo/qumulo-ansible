@@ -21,7 +21,7 @@
       <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../../_static/js/theme.js"></script>
     <link rel="search" title="Search" href="../../../search.html" />
-    <link rel="next" title="qumulo.cluster.capacity_clamp module – Set a Qumulo cluster’s capacity clamp, writing only when it must change" href="capacity_clamp_module.html" />
+    <link rel="next" title="qumulo.cluster.bridge_info module – Read a Qumulo cluster’s bridges, its bridge availability, and its Frozen jobs and deletes" href="bridge_info_module.html" />
     <link rel="prev" title="qumulo.cluster.auth_cache_clear module – Clear a Qumulo cluster’s cache of identities and group memberships" href="auth_cache_clear_module.html" /><!-- extra head elements for Ansible beyond RTD Sphinx Theme -->
 
 
@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -193,7 +195,7 @@
 <h1>qumulo.cluster.authoritative_dns module – Manage the DNS server a Qumulo cluster runs for its own name<a class="headerlink" href="#qumulo-cluster-authoritative-dns-module-manage-the-dns-server-a-qumulo-cluster-runs-for-its-own-name" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.2).</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.3.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -329,7 +331,8 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </div></td>
 <td><div class="ansible-option-cell"><p>The cluster’s fully qualified name, such as <code class="ansible-value docutils literal notranslate"><span class="pre">edge01.corp.example.com</span></code>. The cluster stores it with a final dot, which the module adds when it is missing.</p>
 <p>Compared as written, apart from the final dot; the cluster keeps the case it is sent.</p>
-<p>Each label between dots takes 1 to 63 of the characters a-z, A-Z, 0-9 and <code class="ansible-value docutils literal notranslate"><span class="pre">-</span></code>, and neither starts nor ends with <code class="ansible-value docutils literal notranslate"><span class="pre">-</span></code>; the whole name takes at most 253 characters. Any other name fails before any request is sent.</p>
+<p>Each label between dots takes 1 to 63 of the characters a-z, A-Z, 0-9 and <code class="ansible-value docutils literal notranslate"><span class="pre">-</span></code>, and neither starts nor ends with <code class="ansible-value docutils literal notranslate"><span class="pre">-</span></code>; the whole name takes at most 241 characters with its final dot on every release, which leaves room in a DNS name for the names the cluster answers for under it. Any other name fails before any request is sent.</p>
+<p>A release before 7.11.2 can hold a longer name, which the module reads and leaves alone; from 7.11.2 the cluster refuses any write that leaves the server on with it, so declare a name of at most 241 characters, or <code class="ansible-value docutils literal notranslate"><span class="pre">enabled=false</span></code>.</p>
 <p>Once a name is set, the cluster refuses to clear it, so <code class="ansible-value docutils literal notranslate"><span class="pre">&quot;&quot;</span></code> fails before the write on a cluster that has a name, and the message names that name. On a cluster that has never had a name, <code class="ansible-value docutils literal notranslate"><span class="pre">&quot;&quot;</span></code> changes nothing (G-DNS-FQDN-CLEAR).</p>
 </div></td>
 </tr>
@@ -458,7 +461,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <ul class="simple">
-<li><p>API: GET and PATCH /v1/authoritative-dns/settings, without If-Match (QUIRK-024); the last writer wins. The read answers HTTP 503 while the node is out of quorum, and is retried within <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-authoritative-dns-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>.</p></li>
+<li><p>API: GET and PATCH /v1/authoritative-dns/settings. From Qumulo Core 7.11.2 the PATCH carries the ETag of the read as If-Match, and after HTTP 412 the settings are read again and the PATCH sent again, up to three sends in all. Before 7.11.2 it carries no If-Match and the last writer wins (QUIRK-024). The read answers HTTP 503 while the node is out of quorum, and is retried within <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-authoritative-dns-module-parameter-retry-timeout"><span class="std std-ref"><span class="pre">retry_timeout</span></span></a></strong></code>.</p></li>
 <li><p>Registers: G-DNS-FQDN-CLEAR, QUIRK-023, QUIRK-024.</p></li>
 </ul>
 </div>
@@ -626,7 +629,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 
 <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
         <a href="auth_cache_clear_module.html" class="btn btn-neutral float-left" title="qumulo.cluster.auth_cache_clear module – Clear a Qumulo cluster’s cache of identities and group memberships" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
-        <a href="capacity_clamp_module.html" class="btn btn-neutral float-right" title="qumulo.cluster.capacity_clamp module – Set a Qumulo cluster’s capacity clamp, writing only when it must change" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+        <a href="bridge_info_module.html" class="btn btn-neutral float-right" title="qumulo.cluster.bridge_info module – Read a Qumulo cluster’s bridges, its bridge availability, and its Frozen jobs and deletes" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
   <hr/>

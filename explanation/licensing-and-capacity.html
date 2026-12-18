@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -146,6 +148,11 @@
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#what-pending-required-and-none-mean">What <code class="docutils literal notranslate"><span class="pre">pending</span></code>, <code class="docutils literal notranslate"><span class="pre">required</span></code> and <code class="docutils literal notranslate"><span class="pre">none</span></code> mean</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#why-a-rebuild-needs-a-new-license">Why a rebuild needs a new license</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#bridges-and-the-license">Bridges and the license</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#the-bridge-level-of-the-license">The bridge level of the license</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#the-first-bridge-sets-a-clamp-of-its-own">The first bridge sets a clamp of its own</a></li>
+</ul>
+</li>
 <li class="toctree-l2"><a class="reference internal" href="#nexus-and-registration">Nexus and registration</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#monitoring-connection-registration">Monitoring, connection, registration</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#join-keys-and-tokens">Join keys and tokens</a></li>
@@ -211,7 +218,8 @@ SPDX-License-Identifier: MIT
 edge’s cache can grow.
 What the formation provisioned, which never shrinks, bounds how small it can be.
 This page explains how they interact, why a license takes two passes of the same step, and why the collection handles
-Nexus registration the way it does.
+Nexus registration the way it does. It also says what level of license a bridge needs and which capacity limit a
+bridge sets.
 The ids in parentheses, such as G-LICENSE and QUIRK-011, are entries in the <a class="reference internal" href="../reference/gaps.html"><span class="std std-doc">gap register</span></a> and the
 <a class="reference internal" href="../reference/quirks.html"><span class="std std-doc">quirk register</span></a>.</p>
 <p>To do the work, see <a class="reference internal" href="../how-to/licensing.html"><span class="std std-doc">License an edge</span></a>, <a class="reference internal" href="../how-to/edge-sizing.html"><span class="std std-doc">Size and resize an edge’s cache</span></a>,
@@ -429,6 +437,32 @@ on the old one.
 A rebuild therefore always finishes in two passes: the replay is the first, and the second applies the new UUID’s
 document.
 <a class="reference internal" href="rebuilds.html"><span class="std std-doc">Rebuilds</span></a> explains what a formation takes with it, and when the floor check and the relationships happen.</p>
+</section>
+<section id="bridges-and-the-license">
+<h2>Bridges and the license<a class="headerlink" href="#bridges-and-the-license" title="Link to this heading"></a></h2>
+<p>A bridge shows a cloud bucket’s objects as files on an object-backed cluster, such as Cloud Native Qumulo, never on an
+edge. Bridges are a preview feature of Qumulo Core, and <a class="reference internal" href="../how-to/bridges.html"><span class="std std-doc">Serve a bucket’s objects through a bridge</span></a>
+says what that means for your cluster. They take the license in one way and the capacity limits in another, and neither
+is the edge’s.</p>
+<section id="the-bridge-level-of-the-license">
+<h3>The bridge level of the license<a class="headerlink" href="#the-bridge-level-of-the-license" title="Link to this heading"></a></h3>
+<p>The license carries a bridge level: <code class="docutils literal notranslate"><span class="pre">OFF</span></code>, <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code> or <code class="docutils literal notranslate"><span class="pre">READ_WRITE</span></code>. A READ_WRITE_EXPORT bridge needs <code class="docutils literal notranslate"><span class="pre">READ_WRITE</span></code>,
+and so does a Frozen bridge on AWS. A bridge of another kind is allowed from <code class="docutils literal notranslate"><span class="pre">READ_ONLY</span></code>. The level reads <code class="docutils literal notranslate"><span class="pre">OFF</span></code> where
+the cluster has no license, where its license expired, and where the cluster cannot hold bridges at all, as an edge
+cannot.</p>
+<p><a class="reference internal" href="../collections/qumulo/cluster/bridge_info_module.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">bridge_info</span></code></span></a> reads the level in its <code class="docutils literal notranslate"><span class="pre">availability</span></code> subset from Qumulo Core
+7.11.1, the release that adds the route. From 7.11.1 the bridge modules read it before a create over an AWS bucket, and
+refuse with a message of their own when the level is too low, such as the one that ends “Qumulo adds them on request”.
+On Qumulo Core 7.11.0, which has no route to read the level, and for an Azure container on every release, the modules
+leave the license to Qumulo Core, whose refusal reaches the task.</p>
+</section>
+<section id="the-first-bridge-sets-a-clamp-of-its-own">
+<h3>The first bridge sets a clamp of its own<a class="headerlink" href="#the-first-bridge-sets-a-clamp-of-its-own" title="Link to this heading"></a></h3>
+<p>The first bridge on a cluster sets the cluster’s external-object clamp to 100 TiB when none is set. Every create
+re-forms the quorum, which is the pause in file access; setting the clamp re-forms it once more on the first. It is a different clamp from
+the one <a class="reference internal" href="#the-clamp">The clamp</a> describes and the capacity area manages. The collection neither reads nor sets it, so
+<code class="docutils literal notranslate"><span class="pre">capacity_clamp</span></code> and the inventory’s <code class="docutils literal notranslate"><span class="pre">qumulo_capacity.clamp</span></code> neither show it nor change it.</p>
+</section>
 </section>
 <section id="nexus-and-registration">
 <h2>Nexus and registration<a class="headerlink" href="#nexus-and-registration" title="Link to this heading"></a></h2>

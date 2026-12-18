@@ -91,6 +91,8 @@
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/manage-certificates.html">Manage the cluster’s TLS certificate</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/nfs-kerberos.html">Serve NFS with Kerberos from a standalone KDC</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/s3.html">Serve a directory as an S3 bucket</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/bridges.html">Serve a bucket’s objects through a bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../how-to/frozen-bridges.html">Archive files with a Frozen bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/nexus.html">Register a cluster with Nexus</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/look-up-identities-and-paths.html">Look up identities, DNS names and paths</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../../how-to/pair-edge-with-hub.html">Pair an edge with its hub through a portal</a></li>
@@ -193,7 +195,7 @@
 <h1>qumulo.cluster.network_config module – Manage a Qumulo cluster’s network document<a class="headerlink" href="#qumulo-cluster-network-config-module-manage-a-qumulo-cluster-s-network-document" title="Link to this heading"></a></h1>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.2.2).</p>
+<p>This module is part of the <a class="reference external" href="https://galaxy.ansible.com/ui/repo/published/qumulo/cluster/">qumulo.cluster collection</a> (version 0.3.0).</p>
 <p>It is not included in <code class="docutils literal notranslate"><span class="pre">ansible-core</span></code>.
 To check whether it is installed, run <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">list</span></code>.</p>
 <p>To install it, use: <code class="code docutils literal notranslate"><span class="pre">ansible-galaxy</span> <span class="pre">collection</span> <span class="pre">install</span> <span class="pre">qumulo.cluster</span></code>.</p>
@@ -415,21 +417,12 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </div></td>
 <td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The tenant the network belongs to, by name, compared exactly. It is part of <code class="ansible-value docutils literal notranslate"><span class="pre">networks</span></code>.</p>
 <p>Unset keeps the tenant the cluster reports for an existing network. A new network left without one is held by the only tenant on a cluster with one tenant, and is refused on a cluster with more, unless it is on the backend bond.</p>
-<p>Outside check mode, a name that no tenant has fails, and the message lists the tenants. In check mode such a name is taken as a tenant an earlier task creates, so the module reports a change with a note, the result shows the network with that name and a <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>, and the document it validates sends the network without a tenant.</p>
-<p>A network on the backend bond takes no tenant, so a tenant declared on one is refused (G-TENANT-BACKEND). Its <code class="docutils literal notranslate"><span class="pre">tenant</span></code> is <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> in the results and the diff, whatever <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> shows, so a document read with <a class="reference internal" href="network_info_module.html#ansible-collections-qumulo-cluster-network-info-module"><span class="std std-ref">qumulo.cluster.network_info</span></a> is accepted as it is; the <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> in it is dropped with a warning.</p>
+<p>Outside check mode, a name that no tenant has fails, and the message lists the tenants. In check mode such a name is taken as a tenant an earlier task creates, so the module reports a change with a note, the result shows the network with that name, and the document it validates sends the network without a tenant.</p>
+<p>A network on the backend bond takes no tenant, so a tenant declared on one is refused (G-TENANT-BACKEND). Its <code class="docutils literal notranslate"><span class="pre">tenant</span></code> is <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> in the results and the diff, so a document read with <a class="reference internal" href="network_info_module.html#ansible-collections-qumulo-cluster-network-info-module"><span class="std std-ref">qumulo.cluster.network_info</span></a> is accepted as it is.</p>
 <p>Needs the tenant list, which needs PRIVILEGE_TENANT_READ.</p>
 </div></td>
 </tr>
 <tr class="row-odd"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
-<div class="ansibleOptionAnchor" id="parameter-frontend_networks/tenant_id"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant-id"><strong>tenant_id</strong></p>
-<a class="ansibleOptionLink" href="#parameter-frontend_networks/tenant_id" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
-</div></td>
-<td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>Deprecated, and removed in release 0.3.0 of this collection; use <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant"><span class="std std-ref"><span class="pre">frontend_networks[].tenant</span></span></a></strong></code>. The id of the tenant the network belongs to.</p>
-<p>Accepted beside <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant"><span class="std std-ref"><span class="pre">frontend_networks[].tenant</span></span></a></strong></code> when both name one tenant, so a document read with <a class="reference internal" href="network_info_module.html#ansible-collections-qumulo-cluster-network-info-module"><span class="std std-ref">qumulo.cluster.network_info</span></a> can be given back, and refused when they differ, naming both.</p>
-<p>An id that no tenant has is dropped with a warning, and the network keeps the tenant the cluster reports. On a network of the backend bond it is dropped with a warning too (G-TENANT-BACKEND).</p>
-</div></td>
-</tr>
-<tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-frontend_networks/type"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-type"><strong>type</strong></p>
 <a class="ansibleOptionLink" href="#parameter-frontend_networks/type" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -442,7 +435,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-managed_by"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-managed-by"><strong>managed_by</strong></p>
 <a class="ansibleOptionLink" href="#parameter-managed_by" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -455,7 +448,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-managed_interfaces"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-managed-interfaces"><strong>managed_interfaces</strong></p>
 <a class="ansibleOptionLink" href="#parameter-managed_interfaces" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
 </div></td>
@@ -463,7 +456,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p>A key left out keeps the cluster’s value, in the bonds and in each VLAN too, and a key set to <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> compares equal to one the cluster leaves out. VLANs are matched by <code class="docutils literal notranslate"><span class="pre">vlan_id</span></code>, and <code class="docutils literal notranslate"><span class="pre">frontend_vlans</span></code> is the whole set.</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-management_network"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-management-network"><strong>management_network</strong></p>
 <a class="ansibleOptionLink" href="#parameter-management_network" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=integer</span></p>
 </div></td>
@@ -473,7 +466,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p>Unset, the module resolves the addresses of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> on the controller and finds the network whose ranges hold each one in the document the write leaves. For an address no range holds, or one on a HOST network, it reads the cluster’s network status, which must place the address and show a HOST network on a device.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-network_status"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-network-status"><strong>network_status</strong></p>
 <a class="ansibleOptionLink" href="#parameter-network_status" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
 </div></td>
@@ -482,7 +475,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p>Mutually exclusive with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-network-status-unavailable"><span class="std std-ref"><span class="pre">network_status_unavailable</span></span></a></strong></code>.</p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-network_status_unavailable"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-network-status-unavailable"><strong>network_status_unavailable</strong></p>
 <a class="ansibleOptionLink" href="#parameter-network_status_unavailable" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">string</span></p>
 </div></td>
@@ -491,7 +484,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p>Mutually exclusive with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-network-status"><span class="std std-ref"><span class="pre">network_status</span></span></a></strong></code>.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-owned_parts"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-owned-parts"><strong>owned_parts</strong></p>
 <a class="ansibleOptionLink" href="#parameter-owned_parts" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=string</span></p>
 </div></td>
@@ -506,7 +499,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-planned_tenants"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-planned-tenants"><strong>planned_tenants</strong></p>
 <a class="ansibleOptionLink" href="#parameter-planned_tenants" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">dictionary</span></p>
 </div></td>
@@ -516,7 +509,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p>Used only in check mode. Set by the cluster_baseline role, not by a task written by hand.</p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-request_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-request-timeout"><strong>request_timeout</strong></p>
 <a class="ansibleOptionLink" href="#parameter-request_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -525,7 +518,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">60</span></code></p>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-retry_timeout"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-retry-timeout"><strong>retry_timeout</strong></p>
 <a class="ansibleOptionLink" href="#parameter-retry_timeout" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">integer</span></p>
 </div></td>
@@ -535,7 +528,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <p class="ansible-option-line"><strong class="ansible-option-default-bold">Default:</strong> <code class="ansible-option-default docutils literal notranslate"><span class="pre">300</span></code></p>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-take_over_from_terraform"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-take-over-from-terraform"><strong>take_over_from_terraform</strong></p>
 <a class="ansibleOptionLink" href="#parameter-take_over_from_terraform" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -547,7 +540,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-odd"><td><div class="ansible-option-cell">
+<tr class="row-even"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-validate"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-validate"><strong>validate</strong></p>
 <a class="ansibleOptionLink" href="#parameter-validate" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -559,7 +552,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </ul>
 </div></td>
 </tr>
-<tr class="row-even"><td><div class="ansible-option-cell">
+<tr class="row-odd"><td><div class="ansible-option-cell">
 <div class="ansibleOptionAnchor" id="parameter-validate_certs"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-parameter-validate-certs"><strong>validate_certs</strong></p>
 <a class="ansibleOptionLink" href="#parameter-validate_certs" title="Permalink to this option"></a><p class="ansible-option-type-line"><span class="ansible-option-type">boolean</span></p>
 </div></td>
@@ -608,7 +601,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="ansibleOptionAnchor" id="attribute-diff_mode"></div><p class="ansible-option-title" id="ansible-collections-qumulo-cluster-network-config-module-attribute-diff-mode"><strong>diff_mode</strong></p>
 <a class="ansibleOptionLink" href="#attribute-diff_mode" title="Permalink to this attribute"></a></div></td>
 <td><div class="ansible-option-cell"><p><strong class="ansible-attribute-support-label">Support: </strong><strong class="ansible-attribute-support-full">full</strong></p>
-<p>Shows the document before and after. Each network carries <code class="docutils literal notranslate"><span class="pre">tenant</span></code>, its tenant’s name, beside <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>. <code class="docutils literal notranslate"><span class="pre">tenant</span></code> is <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> for a network of the backend bond, and in a run that read no tenant list.</p>
+<p>Shows the document before and after. Each network carries <code class="docutils literal notranslate"><span class="pre">tenant</span></code>, its tenant’s name. <code class="docutils literal notranslate"><span class="pre">tenant</span></code> is <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> for a network of the backend bond, and in a run that read no tenant list.</p>
 </div></td>
 <td><div class="ansible-option-cell"><p>Will return details on what has changed, or would change in check mode, when in diff mode.</p>
 </div></td>
@@ -631,7 +624,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <ul class="simple">
-<li><p>API: GET and PUT /v3/network (If-Match; the PUT is never sent without a difference); in check mode, PUT /v3/network/validate without If-Match, since it writes nothing; GET /v1/multitenancy/tenants/ when the document differs or an entry names a tenant (<code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant"><span class="std std-ref"><span class="pre">frontend_networks[].tenant</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant-id"><span class="std std-ref"><span class="pre">frontend_networks[].tenant_id</span></span></a></strong></code>), which needs PRIVILEGE_TENANT_READ; GET /v3/network/status for the continuity rule only for a write that leaves two or more tenants, without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-management-network"><span class="std std-ref"><span class="pre">management_network</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-allow-management-disruption"><span class="std std-ref"><span class="pre">allow_management_disruption</span></span></a></strong></code>, when the ranges of the document the write leaves place an address of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> on no network or on a HOST network, and for the address checks only as the description says.</p></li>
+<li><p>API: GET and PUT /v3/network (If-Match; the PUT is never sent without a difference); in check mode, PUT /v3/network/validate without If-Match, since it writes nothing; GET /v1/multitenancy/tenants/ when the document differs or an entry names a tenant in <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant"><span class="std std-ref"><span class="pre">frontend_networks[].tenant</span></span></a></strong></code>, which needs PRIVILEGE_TENANT_READ; GET /v3/network/status for the continuity rule only for a write that leaves two or more tenants, without <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-management-network"><span class="std std-ref"><span class="pre">management_network</span></span></a></strong></code> or <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-allow-management-disruption"><span class="std std-ref"><span class="pre">allow_management_disruption</span></span></a></strong></code>, when the ranges of the document the write leaves place an address of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> on no network or on a HOST network, and for the address checks only as the description says.</p></li>
 <li><p>The network applies asynchronously after the write. The module verifies the stored document, not each node’s addresses (G-NET-APPLY).</p></li>
 <li><p>The continuity rule reads an HTTP 500 from <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/v3/network/status</span></code>, which the Qumulo Core container answers, as unavailable, as it does a status the cluster does not offer. With two or more tenants after the write and no <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-management-network"><span class="std std-ref"><span class="pre">management_network</span></span></a></strong></code>, the module then refuses a write when an address of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code> is on no network’s ranges or on a HOST network, with a message that names <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-management-network"><span class="std std-ref"><span class="pre">management_network</span></span></a></strong></code>. A given <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-management-network"><span class="std std-ref"><span class="pre">management_network</span></span></a></strong></code> is taken as given, a HOST network among its ids included, and the status is not read (G-NET-APPLY).</p></li>
 <li><p>The refusal of a change that drops <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-api-host"><span class="std std-ref"><span class="pre">api_host</span></span></a></strong></code>, like the continuity rule, resolves a name on the controller and checks each of its addresses.</p></li>
@@ -824,7 +817,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 </div></td>
 <td><div class="ansible-option-cell"><p>The document after the task, or in check mode the document the task would leave, in canonical form.</p>
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> always</p>
-<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">{&quot;frontend_networks&quot;:</span> <span class="pre">[{&quot;default_gateway&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;floating_ip_ranges&quot;:</span> <span class="pre">[&quot;10.20.0.50-10.20.0.51&quot;],</span> <span class="pre">&quot;id&quot;:</span> <span class="pre">1,</span> <span class="pre">&quot;ip_ranges&quot;:</span> <span class="pre">[],</span> <span class="pre">&quot;name&quot;:</span> <span class="pre">&quot;Default&quot;,</span> <span class="pre">&quot;netmask&quot;:</span> <span class="pre">&quot;255.255.255.0&quot;,</span> <span class="pre">&quot;tenant&quot;:</span> <span class="pre">&quot;Default&quot;,</span> <span class="pre">&quot;tenant_id&quot;:</span> <span class="pre">1,</span> <span class="pre">&quot;type&quot;:</span> <span class="pre">&quot;HOST&quot;}],</span> <span class="pre">&quot;managed_interfaces&quot;:</span> <span class="pre">null}</span></code></p>
+<p class="ansible-option-line ansible-option-sample"><strong class="ansible-option-sample-bold">Sample:</strong> <code class="ansible-option-sample docutils literal notranslate"><span class="pre">{&quot;frontend_networks&quot;:</span> <span class="pre">[{&quot;default_gateway&quot;:</span> <span class="pre">null,</span> <span class="pre">&quot;floating_ip_ranges&quot;:</span> <span class="pre">[&quot;10.20.0.50-10.20.0.51&quot;],</span> <span class="pre">&quot;id&quot;:</span> <span class="pre">1,</span> <span class="pre">&quot;ip_ranges&quot;:</span> <span class="pre">[],</span> <span class="pre">&quot;name&quot;:</span> <span class="pre">&quot;Default&quot;,</span> <span class="pre">&quot;netmask&quot;:</span> <span class="pre">&quot;255.255.255.0&quot;,</span> <span class="pre">&quot;tenant&quot;:</span> <span class="pre">&quot;Default&quot;,</span> <span class="pre">&quot;type&quot;:</span> <span class="pre">&quot;HOST&quot;}],</span> <span class="pre">&quot;managed_interfaces&quot;:</span> <span class="pre">null}</span></code></p>
 </div></td>
 </tr>
 <tr class="row-even"><td><div class="ansible-option-indent"></div><div class="ansible-option-cell">
@@ -832,8 +825,7 @@ To check whether it is installed, run <code class="code docutils literal notrans
 <a class="ansibleOptionLink" href="#return-network_config/frontend_networks" title="Permalink to this return value"></a><p class="ansible-option-type-line"><span class="ansible-option-type">list</span> / <span class="ansible-option-elements">elements=dictionary</span></p>
 </div></td>
 <td><div class="ansible-option-indent-desc"></div><div class="ansible-option-cell"><p>The networks, sorted by id, in the shape of <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks"><span class="std std-ref"><span class="pre">frontend_networks</span></span></a></strong></code>, ranges merged and written <code class="ansible-value docutils literal notranslate"><span class="pre">first-last</span></code>.</p>
-<p>Each network also carries <code class="docutils literal notranslate"><span class="pre">tenant</span></code>, its tenant’s name, beside <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>. <code class="docutils literal notranslate"><span class="pre">tenant</span></code> is <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> for a network no tenant holds, for a tenant id the list lacks, and for a network of the backend bond, which takes no tenant, whatever <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> shows. It is <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> on every network in a run that read no tenant list, which is a run that changes nothing and whose entries set neither <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant"><span class="std std-ref"><span class="pre">frontend_networks[].tenant</span></span></a></strong></code> nor <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant-id"><span class="std std-ref"><span class="pre">frontend_networks[].tenant_id</span></span></a></strong></code>. In check mode the name of a tenant that an earlier task creates is shown, with a <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> <code class="docutils literal notranslate"><span class="pre">tenant_id</span></code>.</p>
-<p><code class="docutils literal notranslate"><span class="pre">tenant_id</span></code> is deprecated with <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant-id"><span class="std std-ref"><span class="pre">frontend_networks[].tenant_id</span></span></a></strong></code>; read <code class="docutils literal notranslate"><span class="pre">tenant</span></code>.</p>
+<p>Each network also carries <code class="docutils literal notranslate"><span class="pre">tenant</span></code>, its tenant’s name. <code class="docutils literal notranslate"><span class="pre">tenant</span></code> is <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> for a network no tenant holds, for a tenant the list lacks, and for a network of the backend bond, which takes no tenant. It is <code class="ansible-value docutils literal notranslate"><span class="pre">null</span></code> on every network in a run that read no tenant list, which is a run that changes nothing and whose entries set no <code class="ansible-option docutils literal notranslate"><strong><a class="reference internal" href="#ansible-collections-qumulo-cluster-network-config-module-parameter-frontend-networks-tenant"><span class="std std-ref"><span class="pre">frontend_networks[].tenant</span></span></a></strong></code>. In check mode the name of a tenant that an earlier task creates is shown.</p>
 <p class="ansible-option-line"><strong class="ansible-option-returned-bold">Returned:</strong> success</p>
 </div></td>
 </tr>
