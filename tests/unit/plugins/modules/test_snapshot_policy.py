@@ -509,7 +509,7 @@ def test_policy_name_of_50_characters_is_looked_up(fake_api, run_module):
     assert result["changed"] is False
 
 
-# QUIRK-008: the server accepts If-Match on a policy DELETE and ignores it, so none is sent.
+# QUIRK-008: before 7.11.2 the server accepts If-Match on a policy DELETE and ignores it, so none is sent.
 def test_policy_delete_never_sends_if_match(fake_api, run_module):
     fake = fake_api()
     expect_found(fake, policy(), etag='"p1"')

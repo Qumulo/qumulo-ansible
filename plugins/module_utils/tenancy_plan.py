@@ -13,6 +13,7 @@ import functools
 import ipaddress
 from dataclasses import dataclass, field
 
+from ansible.module_utils.common.validation import check_type_int
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.qumulo.cluster.plugins.module_utils import continuity, network, nfs, smb, tenancy, upgrade_path
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError
@@ -32,9 +33,9 @@ FACTORY_DEFAULTS_OPTIONS = {
     "nfs_root_export": {"type": "str", "choices": ["present", "absent"]},
 }
 
-# qumulo_network.frontend_networks takes network_config's options with tenant_id not marked for removal: the plan warns
-# once for each entry that sets it (spec US2-11), so Ansible's own deprecation warning would be a second.
-FLAT_NETWORK_OPTIONS = {**network.NETWORK_OPTIONS, "tenant_id": {"type": "int"}}
+# qumulo_network.frontend_networks takes network_config's options, and tenant_id, which release 0.3.0 removed, only so
+# that check_references refuses it naming the tenant to write instead, as it refuses it on a share or an export.
+FLAT_NETWORK_OPTIONS = {**network.NETWORK_OPTIONS, "tenant_id": {"type": "raw"}}
 
 # An entry of qumulo_tenants, and qumulo_network, as tenancy_plan's argument spec takes them; the edge_rebuild preflight
 # normalizes its copies with them before it runs plan, as the replay's tenancy_plan does.
@@ -101,7 +102,7 @@ class Read:
 
     tenants: tuple
     live: dict  # the network document in the wire shape desired_document reads
-    current: dict  # the canonical network document, without network_info's tenant names
+    current: dict  # the canonical network document, each network's tenant by id
     status: object  # the status list, a continuity.Unavailable or a continuity.NotRead
     protection_type: str | None
     smb_shares: tuple
@@ -167,7 +168,7 @@ def status_option(cluster, caller):
 
 def read_cluster(cluster, caller="the cluster_baseline role's step 2"):
     """The module's cluster option as a Read; caller is who did not read the status, for an option that gives none."""
-    live = network.wire_document(cluster["network"])
+    live = network.wire_document(cluster["network"], cluster["tenants"])
     return Read(
         tenants=tuple(cluster["tenants"]),
         live=live,
@@ -238,6 +239,10 @@ class Names:
     def id_of(self, name):
         """The id of the tenant of name after the renames, or a tenancy.Pending for one the run creates."""
         return next((tenant_id for tenant_id, held in self.by_id.items() if held == name), tenancy.Pending(name))
+
+    def after_renames(self, name):
+        """The name after the renames of the tenant the cluster names name, as smb_info and nfs_info give it; None for None."""
+        return None if name is None else self.renames.get(name, name)
 
     def name_of(self, tenant_id):
         """The name after the renames of the tenant of tenant_id, a Pending's name, or None for no tenant."""
@@ -400,35 +405,59 @@ def _unknown(place, name, names):
     return message
 
 
+REMOVED = "which release 0.3.0 of qumulo.cluster removed"
+OMIT_PLACEHOLDER = "__omit_place_holder__"  # what ansible-core 2.16 renders omit to
+
+
+def gives_tenant_id(item):
+    """Whether an inventory entry gives tenant_id: neither null, "", which ansible-core 2.16 renders a template that
+    gives null as, nor omit, which a module never receives but a filter does, as a placeholder text on 2.16 and as a
+    sentinel from 2.19."""
+    value = item.get("tenant_id")
+    if value is None or value == "" or type(value).__name__ == "_OmitType":
+        return False
+    return not (isinstance(value, str) and value.startswith(OMIT_PLACEHOLDER))
+
+
+NO_SUCH_ID = "and no tenant on the cluster has that id"
+
+
 def check_references(inputs, names, findings):
     """The rules on how shares, exports and networks name their tenants (FR-026, FR-031)."""
     for entry in inputs.entries:
         for words, items in ((SMB, entry.smb_shares), (NFS, entry.nfs_exports)):
             for item in items:
-                _check_nested(words, item, entry.name, names, findings)
+                _check_nested(words, item, entry.name, findings)
     for words, items in ((SMB, inputs.smb_shares), (NFS, inputs.nfs_exports)):
         for index, item in enumerate(items):
             place = flat_place(words, index, item)
+            if gives_tenant_id(item):
+                name = _tenant_of_id(item["tenant_id"], names)
+                if name is None:
+                    findings.refuse(f"{place} sets tenant_id {item['tenant_id']}, {REMOVED}, {NO_SUCH_ID}. Name the entry's tenants with tenants.", place)
+                else:
+                    findings.refuse(f"{place} sets tenant_id {item['tenant_id']}, {REMOVED}. Write tenants: [{name}] in its place.", place, name)
+                continue
             if item.get("tenant") is not None:
                 findings.refuse(f"{place} sets tenant, which a {words.variable} entry does not take; write tenants: [{item['tenant']}].", place)
-                continue
-            if item.get("tenants") is not None and item.get("tenant_id") is not None:
-                findings.refuse(f"{place} sets both tenants and tenant_id; name its tenants once, with tenants.", place)
                 continue
             if isinstance(item.get("tenants"), list):
                 for name in item["tenants"]:
                     unknown = _unknown(place, name, names)
                     if unknown:
                         findings.refuse(unknown, place, name)
+    backend = None
     for index, item in enumerate(inputs.flat_networks or []):
         place = network_place(index, item)
+        if gives_tenant_id(item):
+            backend = _backend(inputs) if backend is None else backend
+            _refuse_network_tenant_id(place, item, names, backend, findings)
+            continue
         name = item.get("tenant")
         if name is None:
             continue
         unknown = _unknown(place, name, names)
-        if item.get("tenant_id") is not None:
-            findings.refuse(f"{place} sets both tenant and tenant_id; give tenant alone.", place)
-        elif unknown:
+        if unknown:
             findings.refuse(unknown, place, name)
         elif name in names.absent:
             findings.refuse(
@@ -439,26 +468,58 @@ def check_references(inputs, names, findings):
             )
 
 
-def _check_nested(words, item, tenant, names, findings):
+def _check_nested(words, item, tenant, findings):
     """A share or export under the entry of tenant: its tenant is the entry's (Question 7 of the build design)."""
     place = nested_place(words, item, tenant)
     for key in ("tenants", "tenant"):
         if item.get(key) is not None:
             findings.refuse(f"{place} sets {key}, but an entry under a tenant belongs to that tenant. Remove {key}.", place)
-    tenant_id = item.get("tenant_id")
-    if tenant_id is None:
+    if gives_tenant_id(item):
+        findings.refuse(f"{place} sets tenant_id, {REMOVED}. Remove it: an entry under a tenant belongs to that tenant.", place)
+
+
+def _tenant_of_id(tenant_id, names):
+    """The name after the renames of the tenant whose id tenant_id is, or None when no tenant on the cluster has it. The
+    role takes the key as raw, so an id a template rendered to text is read as the integer it spells."""
+    try:
+        return names.by_id.get(check_type_int(tenant_id))
+    except TypeError:
+        return None
+
+
+def _backend(inputs):
+    """The ids of the networks on the backend bond, as step 3 would leave it; none when the inventory's
+    managed_interfaces is malformed, so that the tenant_id refusal is what the run shows."""
+    try:
+        return network.backend_networks(network.desired_document(inputs.read.live, None, inputs.interfaces, inputs.owned))
+    except (KeyError, TypeError, AttributeError):
+        return set()
+
+
+def _refuse_network_tenant_id(place, item, names, backend, findings):
+    """Refuse a flat network's tenant_id with the remedy step 2 accepts for that network: none on the backend bond, the
+    absent tenant's for a tenant qumulo_tenants declares absent (decision D24), else its tenant's name."""
+    tenant_id = item["tenant_id"]
+    leave_out = " Or leave tenant out to keep the tenant the cluster reports."
+    if item["id"] in backend:
+        findings.refuse(
+            f"{place} sets tenant_id {tenant_id}, {REMOVED}. Remove it and leave tenant out: network {item['id']} is on the backend bond, "
+            "which takes no tenant.",
+            place,
+        )
         return
-    other = names.by_id.get(tenant_id)
-    if other is None or other == tenant:
-        which = "no tenant on the cluster" if other is None else f"tenant {other}, the tenant it is under"
-        findings.warn(f"{place}: tenant_id {tenant_id} is {which}, so tenant_id is dropped; remove it.")
-        return
-    findings.refuse(
-        f"{place} sets tenant_id {tenant_id}, which is tenant {other}, but an entry under a tenant belongs to that tenant. "
-        f"Move it under {other}, or remove tenant_id.",
-        place,
-        other,
-    )
+    name = _tenant_of_id(tenant_id, names)
+    if name is None:
+        findings.refuse(f"{place} sets tenant_id {tenant_id}, {REMOVED}, {NO_SUCH_ID}. Name the network's tenant with tenant.{leave_out}", place)
+    elif name in names.absent:
+        findings.refuse(
+            f"{place} sets tenant_id {tenant_id}, {REMOVED}. It names tenant {name}, which qumulo_tenants declares state: absent. List the "
+            "network under a tenant that stays, or leave it out so the run removes it.",
+            place,
+            name,
+        )
+    else:
+        findings.refuse(f"{place} sets tenant_id {tenant_id}, {REMOVED}. Write tenant: {name} in its place.{leave_out}", place, name)
 
 
 @dataclass(frozen=True)
@@ -496,7 +557,7 @@ def claims(inputs, names, findings):
             left += [
                 f"{words.noun} {item[words.key]!r}"
                 for item in held
-                if names.by_id.get(item.get("tenant_id")) == name and words.key_of(item[words.key]) not in claimed
+                if names.after_renames(item.get("tenant")) == name and words.key_of(item[words.key]) not in claimed
             ]
         if left:
             findings.refuse(
@@ -715,16 +776,6 @@ def _area(inputs, names, words, findings):
     for index, item in enumerate(getattr(inputs, words.field)):
         place = flat_place(words, index, item)
         tenants = item.get("tenants")
-        if tenants is None and item.get("tenant_id") is not None:
-            tenant_id = item["tenant_id"]
-            if tenant_id not in names.by_id:
-                findings.warn(
-                    f"{place}: tenant_id {tenant_id} is no tenant on the cluster, since tenant ids are never reused, so the entry is "
-                    "skipped; name its tenants with tenants."
-                )
-                continue
-            tenants = [names.by_id[tenant_id]]
-            findings.warn(f"{place}: tenant_id {tenant_id} is translated to tenant {tenants[0]}; tenant_id is deprecated, so write tenants: [{tenants[0]}].")
         key = _key(words, item, place, findings)
         if key is None:
             continue
@@ -801,7 +852,7 @@ def _factory(inputs, names, words, found, findings):
     if (
         inputs.factory.get(words.factory) == "present"
         and first in names.deletes
-        and any(item.get("tenant_id") == tenancy.FORMATION_TENANT_ID and words.key_of(item[words.key]) == fixed for item in held)
+        and any(names.after_renames(item.get("tenant")) == first and words.key_of(item[words.key]) == fixed for item in held)
     ):
         findings.warn(
             f"tenant {first} is state: absent, so the factory {words.noun} {words.factory_name} goes with it; {option} has no "
@@ -863,7 +914,7 @@ def nfs_end_state(inputs, names, area, findings):
         return
     judged = []
     for tenant in names.final():
-        now = {item["export_path"] for item in read.nfs_exports if names.by_id.get(item.get("tenant_id")) == tenant}
+        now = {item["export_path"] for item in read.nfs_exports if names.after_renames(item.get("tenant")) == tenant}
         mine = [claim for claim in area.claims if (claim.tenant or only) == tenant]
         after_removals = now - {claim.key for claim in mine if not claim.present}
         end = after_removals | {claim.key for claim in mine if claim.present}
@@ -1031,7 +1082,7 @@ def listed_networks(inputs, names, backend, findings):
                     "to a tenant. Add networks to owned_parts, or leave networks out of the entry.",
                     entry.name,
                 )
-    union = [_flat_network(index, item, names, backend, findings) for index, item in enumerate(inputs.flat_networks or [])]
+    union = [_flat_network(index, item, backend, findings) for index, item in enumerate(inputs.flat_networks or [])]
     for entry in present:
         for index, item in enumerate(entry.networks or []):
             place = tenant_network_place(entry.name, item)
@@ -1042,32 +1093,14 @@ def listed_networks(inputs, names, backend, findings):
     return union
 
 
-def _flat_network(index, item, names, backend, findings):
-    """A qumulo_network.frontend_networks entry with the tenant it is sent with: its tenant, or its tenant_id's by name."""
+def _flat_network(index, item, backend, findings):
+    """A qumulo_network.frontend_networks entry with the tenant it is sent with: its tenant, none on the backend bond."""
     place = network_place(index, item)
-    tenant, tenant_id = item.get("tenant"), item.get("tenant_id")
+    tenant = item.get("tenant")
     if item["id"] in backend:
         if tenant is not None:
             findings.refuse(f"{place} {BACKEND_TENANT} Leave tenant out.", place, tenant)
-        elif tenant_id is not None:
-            findings.warn(f"{place}: network {item['id']} is on the backend bond, which takes no tenant, so tenant_id {tenant_id} is dropped.")
         tenant = None
-    elif tenant is None and tenant_id is not None:
-        tenant = names.by_id.get(tenant_id)
-        if tenant is None:
-            findings.warn(
-                f"{place}: tenant_id {tenant_id} is no tenant on the cluster, since tenant ids are never reused, so it is dropped "
-                "and the network keeps the tenant the cluster reports; name its tenant with tenant."
-            )
-        elif tenant in names.absent:
-            findings.refuse(
-                f"{place} sets tenant_id {tenant_id}, which is tenant {tenant}, and qumulo_tenants declares {tenant} state: absent. "
-                "List the network under a tenant that stays, or leave it out so the run removes it.",
-                place,
-                tenant,
-            )
-        else:
-            findings.warn(f"{place}: tenant_id {tenant_id} is translated to tenant {tenant}; tenant_id is deprecated, so write tenant: {tenant}.")
     return Listed(item, tenant, place, f"qumulo_network.frontend_networks[{index}]", None, index)
 
 
@@ -1577,7 +1610,7 @@ def first_pass(tenants, cluster_tenants, document, network=None):
     declared = {"name": first} if entry is None or entry.previous_name is None else {"name": first, "previous_name": entry.previous_name}
     network = dict(network or {})
     flat = [
-        (_flat_network(index, item, names, frozenset(), findings).tenant, {key: value for key, value in item.items() if key not in ("tenant", "tenant_id")})
+        (_flat_network(index, item, frozenset(), findings).tenant, {key: value for key, value in item.items() if key not in ("tenant", "tenant_id")})
         for index, item in enumerate(network.get("frontend_networks") or [])
     ]
     # A tenant's network sent flat is named qumulo_network.frontend_networks[i] in the pass's own refusals; the preflight
@@ -1621,7 +1654,7 @@ def formed_cluster(passed=None, owned_parts=None, formed=None):
     for item in document["frontend_networks"]:
         item["tenant_id"] = tenancy.FORMATION_TENANT_ID
     first = {"id": tenancy.FORMATION_TENANT_ID, "name": name, **dict.fromkeys(tenancy.SWITCHES, True), "networks": held, "identity_config_id": 1}
-    factory = {"tenant_id": tenancy.FORMATION_TENANT_ID}
+    factory = {"tenant": name}  # as smb_info and nfs_info name tenant 1
     return {
         "tenants": [first],
         "network": network.named_document(document, {tenancy.FORMATION_TENANT_ID: name}.get),

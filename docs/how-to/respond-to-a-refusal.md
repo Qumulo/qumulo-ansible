@@ -31,9 +31,9 @@ the [gap register](../reference/gaps.md).
 | The message says | Kind | What lifts it |
 |---|---|---|
 | `identity guard: ...; no credentials were sent` or `identity guard: ...; the password was not sent again` | [The wrong cluster](#the-wrong-cluster) | A fix to `qumulo_api_host` or `qumulo_cluster_uuid`. No flag. |
-| Names a flag to set: `set allow_...`, `..._allow_data_loss`, `set recreate=true`, `needs allow_decrease=true` | [A consent flag](#a-consent-flag) | The named flag, for one run (for the clamp, see [Lower a clamp](#lower-a-clamp)). |
+| Names a flag to set: `set allow_...`, `..._allow_data_loss`, `set recreate=true`, `needs allow_decrease=true`; for a bridge, `set allow_data_loss=true to delete it`, `set allow_data_loss=true to start it` or `set allow_data_loss=true to delete the bridge` | [A consent flag](#a-consent-flag) | The named flag, for one run (for the clamp, see [Lower a clamp](#lower-a-clamp); for bridges, see [Delete a bridge that holds client changes](#delete-a-bridge-that-holds-client-changes), [Delete a Frozen bridge that holds files or a running job](#delete-a-frozen-bridge-that-holds-files-or-a-running-job) and [Start a Frozen delete](#start-a-frozen-delete)). |
 | `<host>: the inventory sets <names>, which this role reads only from the run that needs it: ...` | [A consent in the inventory](#a-consent-in-the-inventory) | A change to the inventory: remove each variable the message names, and pass the `-e` it gives on the run that needs it. |
-| `needs -e qumulo_rebuild=true`, `belong to Terraform by qumulo_terraform_owned_areas`, `belong to Terraform by qumulo_managed_by: terraform_provider` | [A declaration](#a-declaration) | The declaration, or a change to the inventory. |
+| `needs -e qumulo_rebuild=true`, `belong to Terraform by qumulo_terraform_owned_areas`, `belong to Terraform by qumulo_managed_by: terraform_provider`, `the bridge at <path> was created with <field> ..., and the task gives ...` | [A declaration](#a-declaration) | The declaration, or a change to the inventory. For a bridge, [a bridge's fixed configuration](#a-bridges-fixed-configuration). |
 | `type paused requires Qumulo Core 7.11.0 or later`, `portal_pair_type is paused, which needs Qumulo Core 7.11.0 or later on the hub`, `its type can change to ... only once it is ACCEPTED`, `is still PAUSING after ...`, `is gone; the spoke deleted it while its type was changing`, `DISCONNECTED ..., so the hub cannot reach the spoke` | [A portal that cannot take its type yet](#a-portal-that-cannot-take-its-type-yet) | An upgrade of the hub, a declared type the release takes, a wait until the portal is ACCEPTED, or the link back when the hub reads the portal DISCONNECTED. No flag, or, for a decommission, `portal_pair_allow_data_loss` (`edge_rebuild_allow_data_loss` in a rebuild). |
 | `Validation of arguments failed:`, then `<variable>[.<path>].<key>. Supported parameters include: ...` or a message about a value; at step 2, `... sets smb_settings.<key>, which smb_settings does not take`; from the upgrade plan, `the qumulo_upgrade_images entry ... sets <key>, which a mapping does not take` | [A key the variable does not take](#a-key-the-variable-does-not-take) | A fix to the inventory: correct the key or value, or remove the key. |
 | `... would lose its connection`, `... carries this play's connection`, `The cluster's network status is unavailable`, `set qumulo_management_network` or `set qumulo_cluster_port`, `qumulo_management_network is ..., which is ...`, `Step 3's network document would drop ..., the address this play connects to ... from step 3 on`, `Step 3's network document would drop <name> (<addresses>), the address this play connects to, which would cut`, `Step 3's network document would drop <name> (<addresses>) and keep <addresses>; the play, which stays on <name>`, `Step 3's network document would remove network ..., on which the network status shows ...`, `Step 3's network document would change network ... from DHCP to STATIC, on which the network status shows ...`, `From step 3 on this play connects to qumulo_api_host_after, ..., which resolves to no address on the controller`, `... is on HOST network ..., which is not on the cluster yet`, `With qumulo_api_host_after set, that needs only -e qumulo_allow_management_disruption=true` | [A tenant or network write that would cut the play off](#a-tenant-or-network-write-that-would-cut-the-play-off) | A declaration, `qumulo_management_network` or `qumulo_cluster_port`, or a fix to the tenants' REST switches or bindings, or to `qumulo_api_host_after`. The consent `qumulo_allow_management_disruption` skips the rule, except in a rebuild's preflight ([Rebuilds](../reference/troubleshooting.md#rebuilds)), and the consent never lifts the "from step 3 on" drop, the removal of the network the status shows `qumulo_api_host_after` on, the drop of an address of a `qumulo_api_host` that is a name, a `qumulo_api_host_after` that resolves to no address, or one that only a HOST network step 3 adds holds. For `qumulo_api_host` on a network step 3 removes, the consent lifts the refusal only with `qumulo_api_host_after` set to an address step 3 keeps, and for a name only `qumulo_api_host_after` does. |
@@ -298,6 +298,85 @@ what you want. It counts only when the target host declares that directory in it
 [Replace the content of a target directory](replicate-a-directory.md#replace-the-content-of-a-target-directory) has
 the steps.
 
+### Delete a bridge that holds client changes
+
+[object_portal_bridge](../../plugins/modules/object_portal_bridge.py) with `state: absent` deletes a READ_ONLY bridge
+without a flag: the delete loses only the owners, permissions and other metadata that were changed on the cluster, and
+the data stays in the bucket.
+A READ_WRITE_EXPORT bridge's delete is refused until the task sets `allow_data_loss: true`, before any write and in
+check mode too:
+
+```text
+deleting the READ_WRITE_EXPORT bridge at <path> loses every change clients made on it that is not written back to the bucket, which without export to the bucket is every change; set allow_data_loss=true to delete it
+```
+
+Export to the bucket is not released, so no change a client made through the bridge reaches the bucket, and the delete
+loses all of them.
+To keep them, leave the bridge in place: a task with `state: present` and the bridge's own options changes nothing.
+Set the flag on the one task that deletes the bridge, and remove it afterwards.
+[Serve a bucket's objects through a bridge](bridges.md) shows the delete.
+
+### Delete a Frozen bridge that holds files or a running job
+
+[frozen_bridge](../../plugins/modules/frozen_bridge.py) with `state: absent` deletes only an empty bridge with no running
+job and no running Frozen delete.
+A bridge that holds anything is refused before any write, in check mode too, and the message names the first hold the
+module finds, in this order:
+
+| The message starts | What holds the bridge |
+|---|---|
+| `Frozen delete <id> is in progress on <path>` | A Frozen delete is running. |
+| `Freeze job <id> is in progress on <path>` or `Thaw job <id> is in progress on <path>` | A freeze or thaw job is running. |
+| `the Frozen bridge at <path> still holds files or folders` | The bridge holds files or folders. |
+
+A fourth message is Qumulo Core's own, followed by `. Run the task again later; allow_data_loss=true deletes the
+bridge now, ...`. Qumulo Core gives it when nothing is left on the bridge but the cluster is still deleting the data of
+files deleted from it, which usually takes up to a few hours.
+
+To delete the bridge without loss:
+
+1. For a running Frozen delete or job, read it with [bridge_info](../../plugins/modules/bridge_info.py) and
+   `gather_subset: [frozen_deletes]` or `[frozen_jobs]`, and wait until it ends.
+   Instead of waiting for a freeze or thaw, cancel it with [frozen_job](../../plugins/modules/frozen_job.py) and
+   `state: canceled`, and wait until it stops.
+2. For files or folders, delete them with [frozen_delete](../../plugins/modules/frozen_delete.py), which needs its own
+   consent ([Start a Frozen delete](#start-a-frozen-delete)), and wait until the delete finishes.
+3. Run the bridge's delete again, and again for as long as it is refused while the cluster removes the deleted files'
+   data.
+   Each refusal in the meantime says to run the task again.
+
+On AWS the removal leaves each archived object in the bucket as a noncurrent version, billed at its archive class until a
+lifecycle rule on the bucket or the account's owner removes it.
+
+`allow_data_loss: true` on the bridge's task deletes the bridge now, whatever it holds. Each of the three messages above
+offers it, and names what it loses.
+It cannot be undone. In brief:
+
+- it loses every file not yet frozen, with its data, since a Frozen bridge keeps that data only on the cluster;
+- it loses the owners, permissions and other attributes of every frozen file, which the bucket does not keep;
+- it leaves the frozen files' objects in the bucket, still billed at their archive class, and no new Frozen bridge can
+  take them back, since a Frozen create refuses a bucket that holds objects;
+- it ends a running freeze, thaw or Frozen delete; a freeze can leave the objects it wrote in the bucket, and a restore
+  AWS had already accepted can still be billed.
+
+[Archive files with a Frozen bridge](frozen-bridges.md) lists the losses in full.
+In check mode, the task with the flag does not delete, and notes what the bridge holds.
+
+### Start a Frozen delete
+
+[frozen_delete](../../plugins/modules/frozen_delete.py) with `state: started` needs `allow_data_loss: true` on every
+start, and refuses without it before anything is sent:
+
+```text
+frozen_delete removes the files and folders at paths and everything under them, whether their data is online or archived, without checking file permissions, and the delete cannot be undone; set allow_data_loss=true to start it
+```
+
+The flag stands for what the message says: the delete removes everything at and under each path, archived files included,
+whatever the files' permissions, and a cancel does not bring back what it already removed.
+`state: canceled` and `state: absent`, which remove no file, need no flag.
+A path cannot be the bridge's own path: the refusal says to give its top-level files and folders in `paths`, up to 256,
+or to delete the bridge with its files by the bridge's forced delete, whose losses the section above lists.
+
 ## A declaration
 
 Some runs go ahead only when you declare what you mean.
@@ -320,9 +399,48 @@ Some runs go ahead only when you declare what you mean.
   does not arise.
 - A provider-formed `cnq` host whose list leaves out `network.floating_ips` is refused, as the Terraform inventory
   plugin refuses the same output. Add the area to the list, or set `qumulo_managed_by: none` when the provider did not form the cluster.
+- A bridge's configuration is fixed when it is created, so [object_portal_bridge](../../plugins/modules/object_portal_bridge.py)
+  and [frozen_bridge](../../plugins/modules/frozen_bridge.py) refuse a task whose options differ from the bridge's.
+  See [A bridge's fixed configuration](#a-bridges-fixed-configuration).
 
 The messages are in
 [Troubleshooting](../reference/troubleshooting.md#the-inventory-and-the-cluster-disagree).
+
+### A bridge's fixed configuration
+
+Every field of a bridge is fixed when the bridge is created, and no route changes one.
+[object_portal_bridge](../../plugins/modules/object_portal_bridge.py) and
+[frozen_bridge](../../plugins/modules/frozen_bridge.py) read the bridge at `mount_path` first, and a task that gives
+another value for a field fails before any write, in check mode too.
+The message names each field that differs, in the option order, with the bridge's value and the task's:
+
+```text
+the bridge at <path> was created with key_prefix 'results/', and the task gives 'archive/'; metadata_import 'OFF', and the task gives 'AUTO'; a bridge's configuration is fixed when it is created, and this module never deletes and recreates one: ...
+```
+
+The text after the last field says which way out the module has, as below.
+A value the bridge holds none of reads `(none)`.
+A key the task leaves unset stands for the field's absence, so leaving out a key prefix, a key vault or a queue that the
+bridge has is a changed field too.
+Read the bridge with [bridge_info](../../plugins/modules/bridge_info.py), and either declare what it holds or take
+the way out for the configuration you want.
+
+When `bucket_uri` names the bucket the bridge has, in another spelling, such as a path-style AWS URI, the message adds
+`give bucket_uri as the cluster spells it, '<stored>'` before the last clause.
+Give the URI as the message quotes it; nothing else needs to change.
+
+The module never deletes a bridge and creates it again, since the delete can lose data.
+To change the configuration:
+
+- For `object_portal_bridge`, delete the bridge with `state: absent` (and `allow_data_loss: true` for a
+  READ_WRITE_EXPORT bridge, which [Delete a bridge that holds client changes](#delete-a-bridge-that-holds-client-changes)
+  explains), then create it again with the options you want.
+- For `frozen_bridge`, create the changed Frozen bridge over a new empty bucket, since Qumulo Core refuses a Frozen
+  create over a bucket that holds objects or that another bridge uses.
+  Remove the old bridge with a Frozen delete of its files and then the empty delete, or with the forced delete and its
+  losses, as [Delete a Frozen bridge that holds files or a running job](#delete-a-frozen-bridge-that-holds-files-or-a-running-job)
+  shows.
+  A forced delete leaves the frozen files' objects in the old bucket, so the old bucket cannot take the changed bridge.
 
 ## A portal that cannot take its type yet
 
@@ -368,7 +486,10 @@ The `portal_hub` task has written nothing when it fails, except when the refusal
    If the spoke is gone for good, delete the portal, with `portal_hub` `state: absent` and `allow_data_loss: true`, or the `edge_rebuild` role; a forced delete of a paused portal loses no spoke writes.
    The failure has `drained: true`.
    The role does not fail on that: it takes the portal as paused and goes on to the deletes, as the [portal_pair](../../roles/portal_pair/) role says.
-   A pause that finished before the module's first read gets no grace, and the wait runs to `portal_pair_wait_timeout`, and the role takes that failure the same way and goes on to the deletes.
+   A pause that finished before the module's first read gets the same grace when the wait starts within 120 seconds of the time the role notes just before its read of the hub's portal, which the role passes as `pause_seen_at`.
+   A wait that starts later gets no grace and runs to `portal_pair_wait_timeout`, and `portal_hub`'s failure ends with `; pause_seen_at <time> is <age>s old, older than the 120s the module trusts, ...`, as the `pause_seen_at` option of [portal_hub](../../plugins/modules/portal_hub.py) says.
+   The [portal_pair](../../roles/portal_pair/) role says when the wait starts later.
+   The role takes that failure the same way and goes on to the deletes; its note of the drained wait says why no grace was given, as the [portal_pair](../../roles/portal_pair/) role says.
 
 The messages are in [Troubleshooting](../reference/troubleshooting.md#the-inventory-and-the-cluster-disagree).
 

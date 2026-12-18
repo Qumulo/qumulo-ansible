@@ -142,63 +142,67 @@ the built-in `Users` and `Guests` groups are never drift, since every formation 
 Tenants need care in a rebuild because the rebuilt edge is not the old one. Every formation creates tenant 1 as
 `Default`, and the replay renames it only for a `qumulo_tenants` entry with `previous_name: Default`, so tenant 1
 renamed by hand is drift until the inventory says so. Tenant ids are numbered again in the order the replay creates the
-tenants, so the inventory names a tenant by its name, not by `tenant_id`. The preflight reads `qumulo_tenants`,
-`qumulo_smb_shares`, `qumulo_nfs_exports`, `qumulo_factory_defaults` and `qumulo_network` as the baseline will on a
-newly formed edge, matches each share and export within its tenant, and, before it reads the edge, refuses an inventory
-that the baseline's tenancy step would refuse by its inventory rules, network rules that need no read among them, and,
-where the run owns interfaces, a VLAN that `qumulo_network.managed_interfaces.frontend_vlans` declares twice or declares
-with a network that `backend_bond_config` carries too. The preflight cannot tell how the rebuilt edge applies either,
-the cluster's network validation does not reliably refuse them, and the replay would write them at step 3, after the
-destroy, so it refuses rather than guess. One
-network rule needs a read of the edge's network document, which tells how the edge forms again: the preflight refuses a
-network sent with no tenant that the newly formed edge does not hold, once the replay has more than one tenant, as
-[A network sent with no tenant](#a-network-sent-with-no-tenant) describes. From the same read it refuses a
-listing of a network that the replay would fail on after the destroy or that the preflight cannot judge, as [What cannot
-be replayed](#what-cannot-be-replayed) lists. Most continuity checks need
-the new edge's addresses. On an edge that forms host-managed again, the preflight makes the other checks of step 2 by
-running it, as [Step 2 on the edge the pass leaves](#step-2-on-the-edge-the-pass-leaves) says, and on one that forms on
-managed networking it runs the stages of step 2 up to step 3's network document and the continuity verdicts on writes
-that leave one tenant, as [Step 2 on managed networking](#step-2-on-managed-networking) says.
+tenants, so the inventory names a tenant by its name. Release 0.3.0 removed `tenant_id`. The preflight refuses an
+inventory that sets it, naming a tenant only for id 1, the one tenant the newly formed edge holds; a replay on its own
+refuses it too, in its preconditions and before anything changes, and names no tenant. The preflight reads
+`qumulo_tenants`, `qumulo_smb_shares`, `qumulo_nfs_exports`, `qumulo_factory_defaults` and `qumulo_network` as the
+baseline will on a newly formed edge, matches each share and export within its tenant, and, before it reads the edge,
+refuses an inventory that the baseline's tenancy step would refuse by its inventory rules, network rules that need no
+read among them, and, where the run owns interfaces, a VLAN that `qumulo_network.managed_interfaces.frontend_vlans`
+declares twice or declares with a network that `backend_bond_config` carries too. The preflight cannot tell how the
+rebuilt edge applies either, the cluster's network validation does not reliably refuse them, and the replay would write
+them at step 3, after the destroy, so it refuses rather than guess. One network rule needs a read of the edge's network
+document, which tells how the edge forms again: the preflight refuses a network sent with no tenant that the newly
+formed edge does not hold, once the replay has more than one tenant, as [A network sent with no
+tenant](#a-network-sent-with-no-tenant) describes. From the same read it refuses a listing of a network that the replay
+would fail on after the destroy or that the preflight cannot judge, as [What cannot be
+replayed](#what-cannot-be-replayed) lists. Most continuity checks need the new edge's addresses. On an edge that forms
+host-managed again, the preflight makes the other checks of step 2 by running it, as [Step 2 on the edge the pass
+leaves](#step-2-on-the-edge-the-pass-leaves) says, and on one that forms on managed networking it runs the stages of
+step 2 up to step 3's network document and the continuity verdicts on writes that leave one tenant, as [Step 2 on
+managed networking](#step-2-on-managed-networking) says.
 
 The replay also decides which tenant each network is bound to. A network listed under a `qumulo_tenants` entry's
-`networks` is that tenant's. One in `qumulo_network.frontend_networks` is the tenant its `tenant` names, and tenant 1's
-for `tenant_id: 1`. A listed network sent with no tenant comes back in tenant 1, or the preflight refuses it; [A network
-sent with no tenant](#a-network-sent-with-no-tenant) says which. When the inventory sets neither
-`qumulo_network.frontend_networks` nor `networks` on any present `qumulo_tenants` entry, not even as an empty list, the
-replay keeps the newly formed edge's networks, which are all tenant 1's, and does not replay a network the formed edge
-lacks; the preflight reports each such network as drift, as [A network sent with no
-tenant](#a-network-sent-with-no-tenant) says. Once any network is listed, an empty `networks` included, the replay keeps only the listed networks and removes
-the rest, so the listing has to hold every network the edge keeps, and once a present tenant declares `networks`, every
-present tenant does, `[]` for none. A network the old edge binds to a tenant the replay builds again, that the replay
-would not bind to it, is drift in the `tenant_networks` area, since the inventory does not declare that binding; a
-tenant that is itself drift is reported without its networks. A network the old edge holds in no tenant, one on the
-backend bond included, whose id the listing leaves out is drift in the `unbound_networks` area, since the replay drops
-it and the inventory does not declare that. A network on the old edge's backend bond counts as held in no tenant, since
-a backend network takes no tenant, even where a cluster of one tenant shows it in its only tenant, so with networks
-listed it is never `tenant_networks` drift. On a replay of one tenant at step 3, a network a tenant holds on the old
-edge's frontend that `qumulo_network.managed_interfaces.backend_bond_config` puts on the backend bond is not
-`tenant_networks` drift either, since the cluster shows it in its only tenant. That count is the replay's, not the old
-edge's: the newly formed edge's tenant 1, under any rename and even when the inventory declares it absent, since the
-replay deletes it only at the end, and the tenants the inventory creates. The id decides, because the rebuilt edge takes its network ids
-from the inventory, so a network listed under another id is a different network and the old edge's id is the one reported. The drift reason ends
-with where to list each, and for a network this edge carries on a frontend VLAN, on a run that owns interfaces, to list it under its tenant with that `vlan_id`, and its `mtu` where the VLAN has one, so the replay derives the VLAN as this edge has it. The reason writes each network's name escaped, as the `network` area's details do. The replay leaves every frontend network in a tenant, as
-[A network sent with no tenant](#a-network-sent-with-no-tenant) explains, and a backend one takes none. [Rebuild an unprotected
+`networks` is that tenant's. One in `qumulo_network.frontend_networks` is the tenant its `tenant` names. A listed
+network sent with no tenant comes back in tenant 1, or the preflight refuses it; [A network sent with no
+tenant](#a-network-sent-with-no-tenant) says which. When the inventory sets neither `qumulo_network.frontend_networks`
+nor `networks` on any present `qumulo_tenants` entry, not even as an empty list, the replay keeps the newly formed
+edge's networks, which are all tenant 1's, and does not replay a network the formed edge lacks; the preflight reports
+each such network as drift, as [A network sent with no tenant](#a-network-sent-with-no-tenant) says. Once any network is
+listed, an empty `networks` included, the replay keeps only the listed networks and removes the rest, so the listing has
+to hold every network the edge keeps, and once a present tenant declares `networks`, every present tenant does, `[]` for
+none. A network the old edge binds to a tenant the replay builds again, that the replay would not bind to it, is drift
+in the `tenant_networks` area, since the inventory does not declare that binding; a tenant that is itself drift is
+reported without its networks. A network the old edge holds in no tenant, one on the backend bond included, whose id the
+listing leaves out is drift in the `unbound_networks` area, since the replay drops it and the inventory does not declare
+that. A network on the old edge's backend bond counts as held in no tenant, since a backend network takes no tenant,
+even where a cluster of one tenant shows it in its only tenant, so with networks listed it is never `tenant_networks`
+drift. On a replay of one tenant at step 3, a network a tenant holds on the old edge's frontend that
+`qumulo_network.managed_interfaces.backend_bond_config` puts on the backend bond is not `tenant_networks` drift either,
+since the cluster shows it in its only tenant. That count is the replay's, not the old edge's: the newly formed edge's
+tenant 1, under any rename and even when the inventory declares it absent, since the replay deletes it only at the end,
+and the tenants the inventory creates. The id decides, because the rebuilt edge takes its network ids from the
+inventory, so a network listed under another id is a different network and the old edge's id is the one reported. The
+drift reason ends with where to list each, and for a network this edge carries on a frontend VLAN, on a run that owns
+interfaces, to list it under its tenant with that `vlan_id`, and its `mtu` where the VLAN has one, so the replay derives
+the VLAN as this edge has it. The reason writes each network's name escaped, as the `network` area's details do. The
+replay leaves every frontend network in a tenant, as [A network sent with no tenant](#a-network-sent-with-no-tenant)
+explains, and a backend one takes none. [Rebuild an unprotected
 edge](../how-to/edge-rebuild.md#check-the-inventory-against-the-edge) has the keys.
 
 An edge on host-managed networking forms again with no frontend network, and the baseline creates tenants before it
 writes the network document, so on its own it would refuse the second tenant: with two tenants and no frontend network,
 REST would listen on no network. So when the replay creates a tenant on such an edge, it first runs the baseline's
 tenancy step with tenant 1 alone, holding tenant 1's own networks. Those are its entry's `networks` and the networks in
-`qumulo_network.frontend_networks` that step 2 resolves to tenant 1 or to no tenant, such as a `tenant_id` the newly
-formed edge lacks. Each is sent with no tenant, so each lands in tenant 1. The baseline then creates the other tenants,
-and its step 3 adds their own networks and binds each network to its tenant. Step 2 places the play on the one HOST
-network the pass leaves, from the newly formed edge's network status, so tenant 1 on HOST 0 beside a second tenant on
-its own HOST 1 needs nothing inferred from the old edge when the play reaches the edge on tenant 1's network. A play on
-the second tenant's network is not on the network step 2 places it on, and step 2 can't see that. The preflight reads
-this edge's tenants' REST switches to find the play's network, refuses a play on a network the pass does not write,
-and warns where it cannot tell. [A play on a network the pass does not write](#a-play-on-a-network-the-pass-does-not-write)
-has the rule and the ways through, and the troubleshooting reference's [Rebuilds](../reference/troubleshooting.md#rebuilds)
-has the messages. Where the newly
+`qumulo_network.frontend_networks` that step 2 resolves to tenant 1 or to no tenant. Each is sent with no tenant, so
+each lands in tenant 1. The baseline then creates the other tenants, and its step 3 adds their own networks and binds
+each network to its tenant. Step 2 places the play on the one HOST network the pass leaves, from the newly formed edge's
+network status, so tenant 1 on HOST 0 beside a second tenant on its own HOST 1 needs nothing inferred from the old edge
+when the play reaches the edge on tenant 1's network. A play on the second tenant's network is not on the network step 2
+places it on, and step 2 can't see that. The preflight reads this edge's tenants' REST switches to find the play's
+network, refuses a play on a network the pass does not write, and warns where it cannot tell. [A play on a network the
+pass does not write](#a-play-on-a-network-the-pass-does-not-write) has the rule and the ways through, and the
+troubleshooting reference's [Rebuilds](../reference/troubleshooting.md#rebuilds) has the messages. Where the newly
 formed edge doesn't answer its network status (G-NET-APPLY), step 2 cannot place the play and refuses the create after
 the destroy unless `qumulo_management_network` is set. The preflight judges that case from this edge's status, as the
 same section says. A host-managed cluster with two tenants declares the variable anyway
@@ -571,12 +575,11 @@ addresses, so it waits for the replay, and the flag still skips it there.
 
 ### A network sent with no tenant
 
-A network in `qumulo_network.frontend_networks` is sent with no tenant when it has no `tenant`, or has a `tenant_id`
-that the newly formed edge lacks. The baseline's step 3 then sends the network document without a tenant for it, and the
-cluster keeps the tenant it already gives that network. On a newly formed edge that is tenant 1, for a network the edge
-holds when step 2 runs. A network it does not hold is new, and step 2 refuses a new network with no tenant once the run
-has more than one tenant, counting the tenants it creates and those it deletes only at the end, since the cluster would
-hold it in no tenant.
+A network in `qumulo_network.frontend_networks` is sent with no tenant when it has no `tenant`. The baseline's step 3
+then sends the network document without a tenant for it, and the cluster keeps the tenant it already gives that network.
+On a newly formed edge that is tenant 1, for a network the edge holds when step 2 runs. A network it does not hold is
+new, and step 2 refuses a new network with no tenant once the run has more than one tenant, counting the tenants it
+creates and those it deletes only at the end, since the cluster would hold it in no tenant.
 
 Step 2 runs after the old edge is gone, so the preflight refuses the same inventory before the drain. It needs to know
 which networks the formed edge holds, so it reads the old edge's network document first, and the refusal comes straight

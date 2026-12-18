@@ -1537,6 +1537,69 @@ def test_paginate_refuses_repeated_cursor(fake_api):
         QumuloClient(client_params(api_token="t")).paginate(QUOTAS, "quotas")
 
 
+JOBS = Route("/v1/frozen/bridges/{uuid}/jobs/", ("GET",))
+JOBS_PAGE = "/v1/frozen/bridges/u-1/jobs/"
+
+
+# A Frozen job list stops a page at 100 matches or after visiting 400 records, so a filtered page can be empty, or short,
+# and still not be the last.
+@pytest.mark.parametrize("last_next", ["absent", None, ""], ids=["no next", "a null next", "an empty next"])
+def test_iterate_that_reads_through_empty_pages_stops_only_on_a_page_without_a_next(fake_api, last_next):
+    fake = fake_api()
+    fake.expect("GET", f"{JOBS_PAGE}?state=IN_PROGRESS&limit=100", response={"entries": [{"id": "1"}], "paging": {"next": f"{JOBS_PAGE}?after=a"}})
+    fake.expect("GET", f"{JOBS_PAGE}?after=a", response={"entries": [], "paging": {"next": f"{JOBS_PAGE}?after=b"}})
+    last = {"entries": [{"id": "9"}]} | ({} if last_next == "absent" else {"paging": {"next": last_next}})
+    fake.expect("GET", f"{JOBS_PAGE}?after=b", response=last)
+
+    found = QumuloClient(client_params(api_token="t")).paginate(
+        JOBS, "entries", params={"uuid": "u-1"}, query={"state": "IN_PROGRESS"}, limit=100, empty_page_ends=False
+    )
+
+    assert found == [{"id": "1"}, {"id": "9"}]
+
+
+def test_iterate_that_reads_through_empty_pages_still_refuses_a_repeated_cursor(fake_api):
+    fake = fake_api()
+    fake.expect("GET", f"{JOBS_PAGE}?limit=100", response={"entries": [], "paging": {"next": f"{JOBS_PAGE}?after=a"}})
+    fake.expect("GET", f"{JOBS_PAGE}?after=a", response={"entries": [], "paging": {"next": f"{JOBS_PAGE}?after=a"}})
+
+    with pytest.raises(QumuloError, match=r"pagination loop at /v1/frozen/bridges/u-1/jobs/\?after=a"):
+        QumuloClient(client_params(api_token="t")).paginate(JOBS, "entries", params={"uuid": "u-1"}, limit=100, empty_page_ends=False)
+
+
+TUNABLE_HINT = (
+    "the cluster refuses every portal and bridge create while the fs_api_file_id_omit_fs_id tunable is set; Qumulo support can say whether it may be cleared"
+)
+TUNABLE = {
+    "error_class": "portal_creation_disabled_by_api_id_format_error",
+    "description": "Cannot create new portal while `fs_api_file_id_omit_fs_id` tunable is set",
+}
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "body", "hint"),
+    [
+        (
+            "/v1/object-portal/bridges/",
+            403,
+            {"error_class": "object_bridges_api_license_forbids_error", "description": "This cluster's license permits only READ_ONLY bridges"},
+            "the cluster's license permits only READ_ONLY bridges",
+        ),
+        ("/v1/object-portal/bridges/", 412, TUNABLE, TUNABLE_HINT),
+        ("/v2/portal/spokes/", 412, TUNABLE, TUNABLE_HINT),
+    ],
+    ids=["the license permits only READ_ONLY", "the file ID tunable on a bridge create", "the file ID tunable on a portal spoke create"],
+)
+def test_a_create_refusal_carries_its_class_hint_over_the_status_hint(fake_api, path, status, body, hint):
+    route = Route(path, ("POST",))
+    fake_api().expect("POST", path, status=status, response=body)
+
+    with pytest.raises(QumuloApiError) as caught:
+        QumuloClient(client_params(api_token="t")).post(route, body={})
+
+    assert str(caught.value) == f"POST {path} failed: HTTP {status} {body['error_class']}: {body['description']} ({hint})"
+
+
 @pytest.mark.parametrize(("etag_policy", "attempts"), [("send", 3), ("drift", 5)])
 def test_rmw_gives_up_after_3_attempts_or_5_on_drift_routes(fake_api, fake_clock, etag_policy, attempts):
     route = Route("/v1/settings", ("GET", "PUT"), etag=etag_policy, why="test")

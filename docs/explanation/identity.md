@@ -300,12 +300,13 @@ The keys are a secret that the cluster returns, so the module compares them thro
 ([why](authentication.md#where-secrets-live)).
 [kerberos_settings](../../plugins/modules/kerberos_settings.py) sets the one Kerberos setting, which maps a principal to
 an Active Directory user through the user's `altSecurityIdentities` attribute.
-The keytab route needs four work-arounds. Its ETag is the same for any keytab, so the module sends no `If-Match`
-(QUIRK-160). A PUT keeps only the low 8 bits of a key version, so the module compares versions by them and warns about
-one above 255 (QUIRK-162). A PUT in the JSON form that GET returns, when the server cannot decode an entry, is refused
-with a message that quotes the entries, keys included, so the module sends the keytab file instead and reports a
-failure by its status and error class only (QUIRK-163). A DELETE also turns the setting above off, so the module turns
-it back on afterwards when it was on (QUIRK-161).
+The module works around four behaviours of the keytab route. Before Qumulo Core 7.11.2, its ETag is the same for any
+keytab, so the module sends no `If-Match`, on every release it supports (QUIRK-160). A PUT keeps only the low 8 bits of
+a key version, so the module compares versions by them and warns about one above 255 (QUIRK-162). Before 7.11.2, a PUT
+in the JSON form that GET returns, when the server cannot decode an entry, is refused with a message that quotes the
+entries, keys included, so the module sends the keytab file instead and reports a failure by its status and error class
+only (QUIRK-163). Before 7.11.2, a DELETE also turns the setting above off, so the module turns it back on afterwards
+when it was on (QUIRK-161).
 
 ## SAML sign-in
 

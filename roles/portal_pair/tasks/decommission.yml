@@ -4,6 +4,13 @@
 # Drain, then delete: the spoke hands its outstanding writes to the hub while
 # the portal turns read-only, and only then is the spoke portal deleted, which
 # removes the hub portal too.
+
+# Noted before the read, so it is never later than the read it stands for: the wait for a pause under way below passes it
+# to portal_hub as pause_seen_at.
+- name: Note when the role reads the hub's portal
+  ansible.builtin.set_fact:
+    portal_pair_hub_read_at: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+
 - name: Read the hub's portal for the spoke
   qumulo.cluster.portal_info:
     cluster: "{{ portal_pair_hub }}"
@@ -118,11 +125,17 @@
 # the spoke, ended on a portal ACCEPTED and paused or suspended: that pause or
 # suspension drained the spoke, so the role goes on as for one it found settled,
 # and the deletes below decide whether the unreachable spoke lets them through.
+# A pause that finishes before portal_hub's first read is one the module did not
+# see under way, so the role tells it when it read the portal PAUSING; a recent
+# time gets that pause the grace, and the wait fails with drained after it
+# rather than at portal_pair_wait_timeout. A suspension settles INACTIVE and
+# needs none.
 - name: Wait until the pause or the suspension under way has drained the spoke
   qumulo.cluster.portal_hub:
     cluster: "{{ portal_pair_hub }}"
     spoke_cluster_uuid: "{{ portal_pair_spoke_uuid }}"
     wait_timeout: "{{ portal_pair_wait_timeout }}"
+    pause_seen_at: "{{ portal_pair_hub_read_at if portal_pair_hub_portal.state == 'PAUSING' else omit }}"
   throttle: 1
   register: portal_pair_pause_settled
   failed_when: portal_pair_pause_settled.failed | default(false) and not portal_pair_pause_settled.drained | default(false)
@@ -154,8 +167,13 @@
       the hub reads the portal for spoke {{ portal_pair_spoke_uuid }} ACCEPTED and {{ portal_pair_hub_portal.type }}, but
       its wait for the change under way failed, as when the hub cannot reach the spoke; the
       {{ {'paused': 'pause', 'suspended': 'suspension'}[portal_pair_hub_portal.type] }} drained the spoke into the hub,
-      so the role goes on to the deletes without a drain
+      so the role goes on to the deletes without a drain{{ '; pause_seen_at ' ~ portal_pair_wait_msg.split('; pause_seen_at ')[-1]
+      if '; pause_seen_at ' in portal_pair_wait_msg else '' }}
   when: portal_pair_pause_settled.drained | default(false)
+  vars:
+    # portal_hub ends its failure with why it gave no grace when it did not trust pause_seen_at; the role does not fail
+    # on a drained wait, so at default verbosity this note is the only place a user sees it.
+    portal_pair_wait_msg: "{{ portal_pair_pause_settled.msg | default('') }}"
 
 - name: Drain the spoke by making the portal read-only on the hub
   qumulo.cluster.portal_hub:

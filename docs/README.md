@@ -40,6 +40,10 @@ Configuring clusters:
 - [Serve NFS with Kerberos from a standalone KDC](how-to/nfs-kerberos.md): install the KDC's keytab, turn on `krb5`, `krb5i` or
   `krb5p`, and require one on an export.
 - [Serve a directory as an S3 bucket](how-to/s3.md): S3 settings, a bucket, its policy and an access key.
+- [Serve a bucket's objects through a bridge](how-to/bridges.md): show an S3 bucket's or an Azure container's objects as
+  files on a Cloud Native Qumulo cluster, refresh a file from its object, and remove the bridge.
+- [Archive files with a Frozen bridge](how-to/frozen-bridges.md): archive a directory's files to the cloud's offline
+  storage, thaw them, and delete or remove them.
 - [Register a cluster with Nexus](how-to/nexus.md): monitoring, the Nexus connection and registration, and retiring a
   UUID.
 - [Look up identities, DNS names and paths](how-to/look-up-identities-and-paths.md): check trustees before an ACL or a

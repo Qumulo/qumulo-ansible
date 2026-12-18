@@ -242,7 +242,10 @@ def test_unset_tenant_keeps_the_network_s_tenant(fake_api, run_module):
     result = run_module(network_config, {**CONNECTION, "frontend_networks": [{"id": 1, "name": "Default", "type": "HOST"}]})
 
     assert result["changed"] is False, result.get("msg")
-    assert result["network_config"]["frontend_networks"][0]["tenant_id"] == 3
+    assert writes(fake) == []
+    # A run that names no tenant and changes nothing reads no tenant list, so the result names no tenant.
+    assert result["network_config"]["frontend_networks"][0]["tenant"] is None
+    assert "tenant_id" not in result["network_config"]["frontend_networks"][0]
 
 
 def test_given_tenant_that_differs_is_written(fake_api, run_module):
@@ -251,11 +254,11 @@ def test_given_tenant_that_differs_is_written(fake_api, run_module):
     fake.expect("PUT", NETWORK, body=document(host(tenant=2)), status=202)
     fake.expect("GET", NETWORK, response=document(host(tenant=2)), etag='"2"')
 
-    entry = {"id": 1, "name": "Default", "type": "HOST", "tenant_id": 2}
+    entry = {"id": 1, "name": "Default", "type": "HOST", "tenant": "eng"}
     result = run_module(network_config, {**CONNECTION, "frontend_networks": [entry], "management_network": [1]})
 
     assert result["changed"] is True, result.get("msg")
-    assert result["network_config"]["frontend_networks"][0]["tenant_id"] == 2
+    assert result["network_config"]["frontend_networks"][0]["tenant"] == "eng"
 
 
 def test_new_network_needs_a_name_and_a_type(fake_api, run_module):
@@ -349,6 +352,7 @@ def test_check_mode_validates_the_new_document_without_writing_it(fake_api, run_
     assert result["changed"] is True, result.get("msg")
     assert result["diff"]["before"]["frontend_networks"][0]["name"] == "Default"
     assert result["diff"]["after"]["frontend_networks"][0]["name"] == "it-network"
+    assert not any("tenant_id" in n for side in ("before", "after") for n in result["diff"][side]["frontend_networks"])
     assert [e.path for e in writes(fake)] == [VALIDATE]
 
 
@@ -826,37 +830,8 @@ def test_a_network_takes_its_tenant_by_name_and_every_network_keeps_its_tenant_i
 
     assert result["changed"] is True, result.get("msg")
     assert [n["tenant_id"] for n in puts(fake)[0]["frontend_networks"]] == [1, 3]
-    assert [(n["tenant"], n["tenant_id"]) for n in result["network_config"]["frontend_networks"]] == [("Default", 1), ("finance", 3)]
-
-
-def test_tenant_and_tenant_id_are_accepted_together_when_they_name_one_tenant(fake_api, run_module):
-    fake = fake_api(*TWO_TENANTS)
-    fake.expect("GET", NETWORK, response=two_networks(), etag='"1"')
-
-    result = run_module(network_config, {**CONNECTION, "frontend_networks": [DEFAULT_NET, {**ENG_NET, "tenant": "eng", "tenant_id": 2}]})
-
-    assert result["changed"] is False, result.get("msg")
-
-
-def test_tenant_and_tenant_id_that_differ_are_refused_naming_both(fake_api, run_module):
-    fake = fake_api(*TWO_TENANTS)
-    fake.expect("GET", NETWORK, response=two_networks(), etag='"1"')
-
-    result = run_module(network_config, {**CONNECTION, "frontend_networks": [DEFAULT_NET, {**ENG_NET, "tenant": "eng", "tenant_id": 1}]})
-
-    assert result["failed"] is True
-    assert result["msg"] == "frontend_networks[1] names tenant 'eng' and tenant_id 1, which is tenant 'Default'; give tenant alone"
-    assert puts(fake) == []
-
-
-def test_a_tenant_id_the_cluster_lacks_is_dropped_with_a_warning_and_the_network_keeps_its_tenant(fake_api, run_module):
-    fake = fake_api(*TWO_TENANTS)
-    fake.expect("GET", NETWORK, response=two_networks(), etag='"1"')
-
-    result = run_module(network_config, {**CONNECTION, "frontend_networks": [DEFAULT_NET, {**ENG_NET, "tenant_id": 9}]})
-
-    assert result["changed"] is False, result.get("msg")
-    assert any(w.startswith("frontend_networks[1]: tenant_id 9 is no tenant on the cluster") for w in result["warnings"])
+    assert [n["tenant"] for n in result["network_config"]["frontend_networks"]] == ["Default", "finance"]
+    assert not any("tenant_id" in n for n in result["network_config"]["frontend_networks"])
 
 
 def test_a_tenant_the_cluster_lacks_fails_naming_the_tenants(fake_api, run_module):
@@ -882,7 +857,7 @@ def test_in_check_mode_a_pending_tenants_network_is_validated_without_tenant_id(
     assert result["changed"] is True, result.get("msg")
     assert "tenant_id" not in puts(fake, VALIDATE)[0]["frontend_networks"][1]
     assert result["network_config"]["frontend_networks"][1]["tenant"] == "finance"
-    assert result["network_config"]["frontend_networks"][1]["tenant_id"] is None
+    assert "tenant_id" not in result["network_config"]["frontend_networks"][1]
     assert result["notes"] == ["tenant 'finance' does not exist yet; an earlier task is expected to create it"]
 
 
@@ -904,19 +879,32 @@ def test_a_tenant_on_a_backend_network_is_refused(fake_api, run_module):
     assert result["msg"].startswith("frontend_networks[1]: network 4 is on the backend bond, and a backend network takes no tenant")
 
 
-def test_a_tenant_id_on_a_backend_network_is_dropped_and_no_backend_network_carries_a_tenant_in_the_put(fake_api, run_module):
+def test_no_backend_network_carries_a_tenant_in_the_put(fake_api, run_module):
+    """The cluster put the backend network in tenant 1; a write that renames it sends it with no tenant."""
     fake = fake_api()
     fake.expect("GET", NETWORK, response=with_backend(), etag='"1"')
     fake.expect("PUT", NETWORK, status=202)
     fake.expect("GET", NETWORK, response=with_backend(name="backend-2"), etag='"2"')
 
-    entries = [DEFAULT_NET, {"id": 4, "name": "backend-2", "type": "STATIC", "tenant_id": 1}]
+    entries = [DEFAULT_NET, {"id": 4, "name": "backend-2", "type": "STATIC"}]
     result = run_module(network_config, {**CONNECTION, "frontend_networks": entries})
 
     assert result["changed"] is True, result.get("msg")
     assert "tenant_id" not in puts(fake)[0]["frontend_networks"][1]
     assert puts(fake)[0]["frontend_networks"][0]["tenant_id"] == 1
-    assert "frontend_networks[1]: network 4 is on the backend bond, which takes no tenant, so tenant_id 1 is dropped" in result["warnings"]
+
+
+def test_tenant_id_is_no_suboption_of_frontend_networks(fake_api, run_module):
+    """Removed in 0.3.0. The action plugin refuses it by name before the module runs; the module alone refuses it as
+    Ansible refuses any suboption it does not take, before any request."""
+    fake = fake_api()
+
+    result = run_module(network_config, {**CONNECTION, "frontend_networks": [{**DEFAULT_NET, "tenant_id": 1}]})
+
+    assert "tenant_id" not in network_config.ARGUMENT_SPEC["frontend_networks"]["options"]
+    assert result["failed"] is True
+    assert "tenant_id" in result["msg"]
+    assert fake.log == []
 
 
 def test_two_tenants_on_one_vlan_are_refused(fake_api, run_module):
@@ -1147,8 +1135,9 @@ def test_a_run_that_changes_nothing_and_names_no_tenant_reads_no_tenant_list_and
     assert result["changed"] is False, result.get("msg")
     assert reads(fake, TENANTS) == []
     networks = result["network_config"]["frontend_networks"]
-    assert [(network["tenant"], network["tenant_id"]) for network in networks] == [(None, 1), (None, 1)]
-    assert list(networks[0]).index("tenant") == list(networks[0]).index("tenant_id") - 1
+    assert [network["tenant"] for network in networks] == [None, None]
+    assert not any("tenant_id" in network for network in networks)
+    assert list(networks[0])[:4] == ["id", "name", "type", "tenant"]
 
 
 ON_ENG = {**CONNECTION, "api_host": "10.30.0.5"}  # a node address of network 2, which eng holds

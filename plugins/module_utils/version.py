@@ -45,6 +45,11 @@ GATES = {
         probe=("patch", "/v1/authoritative-dns/settings", "record_ttl_seconds"),
         why="absent from 7.10.0.3, whose settings PATCH does not take it and whose read leaves it out",
     ),
+    # By release, with no probe: an ETag is in no request schema.
+    "authoritative_dns.if_match": Gate(
+        (7, 11, 2),
+        why="7.10.3 to 7.11.1 return from the settings GET an ETag the PATCH refuses once the settings were written (QUIRK-024)",
+    ),
     "nfs_export.require_tls": Gate(
         (7, 11, 0),
         probe=("post", "/v3/nfs/exports/", "restrictions[].require_tls"),
@@ -64,6 +69,21 @@ GATES = {
     # By release, with no probe: 7.10.3's refusal reads "not enabled", a feature switch, so its request enum is no guide.
     # The portal_pair role compares the hub's release with the same 7.11.0 in roles/portal_pair/tasks/pair.yml.
     "portal.paused_suspended": Gate((7, 11, 0), why="7.10.3 refuses both types"),
+    # By release, with no probe: a support floor, not an API fact.
+    "bridges": Gate(
+        (7, 11, 0),
+        why="a support floor: 7.10.3 already serves the object portal routes, and its Frozen bridges are Azure only",
+    ),
+    # By release, with no probe: a GET, whose request the probe cannot read.
+    "bridges.availability": Gate((7, 11, 1), why="7.11.0 has no GET /v1/object-portal/bridge-availability"),
+    # By release, with no probe: a create's refusal, which a probe could find only by making the bridge.
+    "bridges.store_check": Gate(
+        (7, 11, 1),
+        why=(
+            "7.11.1 refuses a public create over an S3-compatible endpoint at its credential check and over a memory:// "
+            "store at its client-build check; 7.11.0 stores either"
+        ),
+    ),
     # By release, with no probe: the waiver is a query parameter, which the probe's request bodies cannot show.
     "upgrade.compatibility_overrides": Gate(
         (7, 11, 0),

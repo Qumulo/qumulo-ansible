@@ -97,7 +97,7 @@ argument_specs:
         in V(network),
         its networks' C(floating_ip_ranges) in V(network.floating_ips), its C(smb_settings) and C(smb_shares) in V(smb),
         and its C(nfs_settings) and C(nfs_exports) in V(nfs). V(tenants) covers O(qumulo_tenants), and each entry of
-        O(qumulo_smb_shares) and O(qumulo_nfs_exports) that names its tenants with C(tenants) or C(tenant_id).
+        O(qumulo_smb_shares) and O(qumulo_nfs_exports) that names its tenants with C(tenants).
       - 2, continued. Whenever the inventory declares O(qumulo_tenants), O(qumulo_network), O(qumulo_smb_shares),
         O(qumulo_nfs_exports), O(qumulo_nfs_settings) or O(qumulo_factory_defaults), the role reads the tenants with
         M(qumulo.cluster.tenant_info), the network document with M(qumulo.cluster.network_info), and its status
@@ -450,8 +450,8 @@ argument_specs:
           smb_shares:
             description:
               - The tenant's SMB shares, each as M(qumulo.cluster.smb_share) takes it, without C(tenant) and C(tenants);
-                step 2 refuses C(tenant) and C(tenants) in such an entry, and a C(tenant_id) that names another
-                tenant, since the entry belongs to its tenant.
+                step 2 refuses C(tenant), C(tenants) and C(tenant_id) in such an entry, since the entry belongs to its
+                tenant.
             type: list
             elements: dict
             options: &smb_share_options
@@ -466,8 +466,10 @@ argument_specs:
                 type: list
                 elements: str
               tenant_id:
-                description: See O(qumulo.cluster.smb_share#module:tenant_id).
-                type: int
+                description:
+                  - Removed in release 0.3.0 of this collection. Step 2 refuses an entry that sets it, and its message
+                    says what to do.
+                type: raw
               fs_path:
                 description: See O(qumulo.cluster.smb_share#module:fs_path).
                 type: str
@@ -538,8 +540,8 @@ argument_specs:
           nfs_exports:
             description:
               - The tenant's NFS exports, each as M(qumulo.cluster.nfs_export) takes it, without C(tenant) and
-                C(tenants); step 2 refuses C(tenant) and C(tenants) in such an entry, and a C(tenant_id) that names
-                another tenant, since the entry belongs to its tenant.
+                C(tenants); step 2 refuses C(tenant), C(tenants) and C(tenant_id) in such an entry, since the entry
+                belongs to its tenant.
             type: list
             elements: dict
             options: &nfs_export_options
@@ -554,8 +556,10 @@ argument_specs:
                 type: list
                 elements: str
               tenant_id:
-                description: See O(qumulo.cluster.nfs_export#module:tenant_id).
-                type: int
+                description:
+                  - Removed in release 0.3.0 of this collection. Step 2 refuses an entry that sets it, and its message
+                    says what to do.
+                type: raw
               fs_path:
                 description: See O(qumulo.cluster.nfs_export#module:fs_path).
                 type: str
@@ -657,9 +661,9 @@ argument_specs:
               tenant: {description: The name of the tenant the network belongs to., type: str}
               tenant_id:
                 description:
-                  - The id of the tenant the network belongs to. Deprecated; step 2 translates it to C(tenant), with a
-                    warning.
-                type: int
+                  - Removed in release 0.3.0 of this collection. Step 2 refuses an entry that sets it, and its message
+                    says what to do.
+                type: raw
               netmask: {description: The netmask., type: str}
               default_gateway:
                 description:
@@ -1138,8 +1142,8 @@ argument_specs:
             type: bool
       qumulo_smb_shares:
         description:
-          - SMB shares, each as M(qumulo.cluster.smb_share) takes it. Step 2 refuses C(tenant) in an entry, and
-            C(tenants) with C(tenant_id); give C(tenants).
+          - SMB shares, each as M(qumulo.cluster.smb_share) takes it. Step 2 refuses C(tenant) and C(tenant_id) in an
+            entry; give C(tenants).
           - An entry's C(tenants), a list of tenant names or V(all), gives the tenants it applies to. When the
             cluster, with the tenants the run creates, holds two or more, an entry needs C(tenants).
         type: list
@@ -1169,8 +1173,8 @@ argument_specs:
             type: str
       qumulo_nfs_exports:
         description:
-          - NFS exports, each as M(qumulo.cluster.nfs_export) takes it. Step 2 refuses C(tenant) in an entry, and
-            C(tenants) with C(tenant_id); give C(tenants).
+          - NFS exports, each as M(qumulo.cluster.nfs_export) takes it. Step 2 refuses C(tenant) and C(tenant_id) in
+            an entry; give C(tenants).
           - An entry's C(tenants), a list of tenant names or V(all), gives the tenants it applies to. When the
             cluster, with the tenants the run creates, holds two or more, an entry needs C(tenants).
         type: list

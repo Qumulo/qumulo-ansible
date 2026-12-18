@@ -24,7 +24,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.common import Subse
 from ansible_collections.qumulo.cluster.plugins.module_utils.continuity import Unavailable, require_continuity
 from ansible_collections.qumulo.cluster.plugins.module_utils.identity import Pending
 from ansible_collections.qumulo.cluster.plugins.module_utils.resource import Action, Field, Settings
-from ansible_collections.qumulo.cluster.plugins.module_utils.version import require
+from ansible_collections.qumulo.cluster.plugins.module_utils.version import require, supports
 
 DNS = Route("/v1/dns/configs/system", ("GET", "PATCH"))
 TIME = Route("/v2/time/settings", ("GET", "PATCH"))
@@ -239,14 +239,13 @@ NETWORK_VALIDATE = Route(
 NETWORK_STATUS = Route("/v3/network/status", ("GET",))
 PARTS = ("interfaces", "networks", "floating_ips")
 ADDRESS_KEYS = {"STATIC": "static_addresses", "DHCP": "dhcp_addresses", "HOST": "host_addresses"}
-NETWORK_FIELDS = ("name", "type", "tenant", "tenant_id", "netmask", "default_gateway", "ip_ranges")
+NETWORK_FIELDS = ("name", "type", "tenant", "netmask", "default_gateway", "ip_ranges")
 # network_config's options for one frontend network, which tenancy_plan takes for the networks of an inventory too.
 NETWORK_OPTIONS = {
     "id": {"type": "int", "required": True},
     "name": {"type": "str"},
     "type": {"type": "str", "choices": ["DHCP", "STATIC", "HOST"]},
     "tenant": {"type": "str"},
-    "tenant_id": {"type": "int", "removed_in_version": "0.3.0", "removed_from_collection": "qumulo.cluster"},
     "netmask": {"type": "str"},
     "default_gateway": {"type": "str"},
     "ip_ranges": {"type": "list", "elements": "str"},
@@ -401,12 +400,29 @@ def canonical_document(document):
     }
 
 
-def wire_document(document):
-    """A canonical document, such as network_info's document subset, back in the wire shape desired_document reads.
+def wire_document(document, tenants):
+    """network_info's document subset back in the wire shape desired_document reads, each network's tenant given by
+    id as identified_document finds it in tenants, the tenant list."""
+    identified = identified_document(document, tenants)
+    return {"managed_interfaces": identified["managed_interfaces"], "frontend_networks": [_wire(network) for network in identified["frontend_networks"]]}
 
-    A network's tenant name, which network_info gives beside tenant_id, is dropped; tenant_id is kept.
+
+def identified_document(document, tenants):
+    """network_info's document subset, whose networks name their tenant, as a canonical document whose networks carry
+    tenant_id instead.
+
+    tenants is the tenant list, as tenant_info gives it. A network's tenant_id is the id of the tenant it names, else of
+    the tenant whose networks list it, else None. The list shows a backend-bond network in the tenant the cluster put it
+    in, which the subset's null tenant leaves out.
     """
-    return {"managed_interfaces": document["managed_interfaces"], "frontend_networks": [_wire(network) for network in document["frontend_networks"]]}
+    by_name = {tenant["name"]: tenant["id"] for tenant in tenants}
+    holder = {network_id: tenant["id"] for tenant in tenants for network_id in tenant.get("networks") or ()}
+    networks = []
+    for network in document["frontend_networks"]:
+        identified = {key: value for key, value in network.items() if key not in ("tenant", "tenant_id")}
+        identified["tenant_id"] = by_name.get(network.get("tenant"), holder.get(network["id"]))
+        networks.append(identified)
+    return {**document, "frontend_networks": networks}
 
 
 def same_document(want, have):
@@ -688,11 +704,11 @@ def _tenant_in(document, network_id):
     return next((network["tenant_id"] for network in document["frontend_networks"] if network["id"] == network_id), None)
 
 
-def named_document(document, name_of, id_of=lambda tenant_id: tenant_id):
-    """A canonical document whose networks carry tenant, the name, before tenant_id.
+def named_document(document, name_of):
+    """A canonical document whose networks carry tenant, the name name_of gives their tenant_id, in its place.
 
     A backend-bond network's tenant is null: the cluster puts one in the only tenant, but the network takes no tenant,
-    so a document read back can be given to network_config again (spec 014, FR-013, FR-031).
+    so a document read back can be given to network_config again (spec 014, FR-013).
     """
     backend = backend_networks(document)
     networks = []
@@ -701,7 +717,6 @@ def named_document(document, name_of, id_of=lambda tenant_id: tenant_id):
         for key, value in network.items():
             if key == "tenant_id":
                 named["tenant"] = None if network["id"] in backend else name_of(value)
-                named["tenant_id"] = id_of(value)
             else:
                 named[key] = value
         networks.append(named)
@@ -1220,7 +1235,7 @@ class NetworkConfig:
 
     def run(self):
         response = self.client.get(NETWORK)
-        if self.wanted is not None and any(entry.get("tenant") is not None or entry.get("tenant_id") is not None for entry in self.wanted):
+        if self.wanted is not None and any(entry.get("tenant") is not None for entry in self.wanted):
             self._resolve_tenants(response.data)
         before = canonical_document(response.data)
         document = self.desired(response.data)
@@ -1267,24 +1282,19 @@ class NetworkConfig:
         return self.tenants
 
     def _resolve_tenants(self, live):
-        """Each entry's tenant, by name, as the id the document carries; a deprecated tenant_id is checked against the list."""
+        """Each entry's tenant, by name, as the id the document carries; none on a network of the backend bond."""
         from ansible_collections.qumulo.cluster.plugins.module_utils import tenancy  # it imports this module
 
-        ids = self._read_tenants()
+        self._read_tenants()
         backend = backend_networks(desired_document(live, self.wanted, self.params.get("managed_interfaces"), self.owned))
         for index, entry in enumerate(self.wanted):
-            where = f"frontend_networks[{index}]"
-            name, given_id = entry.get("tenant"), entry.get("tenant_id")
+            name = entry.get("tenant")
             if entry["id"] in backend:
                 if name is not None:
                     raise QumuloError(
-                        f"{where}: network {entry['id']} is on the backend bond, and a backend network takes no tenant: "
+                        f"frontend_networks[{index}]: network {entry['id']} is on the backend bond, and a backend network takes no tenant: "
                         "with two tenants a tenant network without a frontend interface aborts every node "
                         "(G-TENANT-BACKEND). Leave tenant out"
-                    )
-                if given_id is not None:
-                    self.client.warnings.append(
-                        f"{where}: network {entry['id']} is on the backend bond, which takes no tenant, so tenant_id {given_id} is dropped"
                     )
                 entry["tenant_id"] = None
                 continue
@@ -1293,18 +1303,7 @@ class NetworkConfig:
                 note = tenancy.pending_note(name)
                 if isinstance(resolved, Pending) and note not in self.notes:
                     self.notes.append(note)
-                if given_id is not None and resolved != given_id:
-                    raise QumuloError(
-                        f"{where} names tenant '{name}' and tenant_id {given_id}, which is "
-                        f"{repr(ids.by_id[given_id]).join(('tenant ', '')) if given_id in ids.by_id else 'no tenant on the cluster'}; give tenant alone"
-                    )
                 entry["tenant_id"] = resolved
-            elif given_id is not None and given_id not in ids.by_id:
-                self.client.warnings.append(
-                    f"{where}: tenant_id {given_id} is no tenant on the cluster, since tenant ids are never reused, so it is "
-                    "dropped and the network keeps the tenant the cluster reports; name its tenant with tenant"
-                )
-                entry["tenant_id"] = None
 
     def _tenant_name(self, tenant_id):
         if isinstance(tenant_id, Pending):
@@ -1312,8 +1311,8 @@ class NetworkConfig:
         return None if tenant_id is None or self.tenants is None else self.tenants.by_id.get(tenant_id)
 
     def _named(self, document):
-        """A canonical document with each network's tenant by name beside its tenant_id: null where the run read no tenant list."""
-        return named_document(document, self._tenant_name, lambda tenant_id: None if isinstance(tenant_id, Pending) else tenant_id)
+        """A canonical document with each network's tenant by name: null where the run read no tenant list."""
+        return named_document(document, self._tenant_name)
 
     def _tenants_after(self):
         """The tenants' switches by name as they will be immediately after the write: the role's plan in check mode."""
@@ -1469,21 +1468,32 @@ class NetworkConfig:
         return observed
 
 
-AUTHORITATIVE_DNS = Route(
+# Every release reads the settings through this route. The PATCH goes through it, with If-Match, from Qumulo Core 7.11.2,
+# the release of IF_MATCH_GATE, whose GET returns the ETag the PATCH checks.
+AUTHORITATIVE_DNS = Route("/v1/authoritative-dns/settings", ("GET", "PATCH"))
+# The route the PATCH goes through before IF_MATCH_GATE's release, without If-Match; 7.10.0.3 would take the GET's ETag
+# too.
+AUTHORITATIVE_DNS_WITHOUT_ETAG = Route(
     "/v1/authoritative-dns/settings",
     ("GET", "PATCH"),
     etag="omit",
     why=(
-        "on Qumulo Core 7.10.3 and later, once the settings were written, the GET ETag never matches what PATCH checks, so an If-Match "
+        "on Qumulo Core 7.10.3 to 7.11.1, once the settings were written, the GET ETag never matches what PATCH checks, so an If-Match "
         "from it fails 412 (QUIRK-024)"
     ),
 )
+IF_MATCH_GATE = "authoritative_dns.if_match"
 FQDN_AREA = "dns.fqdn"  # the part of the dns area the Terraform provider can own: the name, and whether the server answers
 FQDN_OPTIONS = ("enabled", "fqdn")
 MAX_RECORD_TTL = 3600
 TTL_GATE = "authoritative_dns.record_ttl_seconds"
-DNS_LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
-MAX_NAME = 253
+DNS_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")  # with fullmatch, so a trailing newline fails
+# The longest fqdn, counted with its final dot. The server answers for ns<network id>.<fqdn>, up to ns4294967295., and a
+# DNS name holds 255 bytes: its text with the final dot, and one byte more. Qumulo Core 7.11.2 refuses a longer fqdn,
+# and an earlier release stores one up to 255 characters with its final dot. The labels are ASCII, so characters are
+# bytes.
+LONGEST_NAME_SERVER = "ns4294967295."
+MAX_NAME = 255 - 1 - len(LONGEST_NAME_SERVER)
 
 
 def _mapped_range(text):
@@ -1539,6 +1549,9 @@ class AuthoritativeDns(Settings):
             require(self.client, TTL_GATE, "record_ttl_seconds")
         return super().fetch()
 
+    def write_route(self):
+        return AUTHORITATIVE_DNS if supports(self.client, IF_MATCH_GATE) else AUTHORITATIVE_DNS_WITHOUT_ETAG
+
     def _check_ownership(self):
         if FQDN_AREA not in self.params["terraform_owned_areas"] or self.params["take_over_from_terraform"]:
             return
@@ -1554,13 +1567,18 @@ class AuthoritativeDns(Settings):
         """The name with its final dot; "" stays "", which desired() takes only where the cluster has no name."""
         if not name:
             return name
-        bare = name.removesuffix(".")
-        if len(bare) > MAX_NAME or not all(DNS_LABEL.match(label) for label in bare.split(".")):
+        if not all(DNS_LABEL.fullmatch(label) for label in name.removesuffix(".").split(".")):
             raise QumuloError(
                 f"fqdn: '{name}' is not a DNS name; each label between dots takes 1 to 63 of the characters a-z, A-Z, 0-9 "
-                f"and -, neither starting nor ending with -, and the name at most {MAX_NAME}"
+                "and -, neither starting nor ending with -"
             )
-        return fully_qualified(name)
+        fqdn = fully_qualified(name)
+        if len(fqdn) > MAX_NAME:
+            raise QumuloError(
+                f"fqdn: '{name}' is {len(fqdn)} characters with its final dot, over the limit of {MAX_NAME}: the cluster "
+                f"answers for names under it as long as {LONGEST_NAME_SERVER}<fqdn>, which must fit in a DNS name's 255 bytes"
+            )
+        return fqdn
 
     @staticmethod
     def _host_restrictions(ranges):
@@ -1610,7 +1628,7 @@ def _network_document(client):
 
 
 def _document_subset(client):
-    """The canonical document, with each network's tenant by name beside its tenant_id when the tenant list answers."""
+    """The canonical document, with each network's tenant by name: null where the tenant list does not answer."""
     from ansible_collections.qumulo.cluster.plugins.module_utils import tenancy  # it imports this module
 
     document = _network_document(client)

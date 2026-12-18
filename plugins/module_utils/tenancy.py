@@ -431,23 +431,16 @@ def tenants_facts(client):
 def run_scoped(module, client, cls):
     """smb_share's and nfs_export's run: the object in the tenant O(tenant) names, or one run per tenant of O(tenants).
 
-    cls is the area's Resource, built with tenant_id fixed, with check_creatable() to refuse from its list read alone.
-    tenant_id, deprecated, is accepted beside tenant only when both name one tenant. Alone, it is refused where the
-    tenant list shows no tenant holds it, and used as given where the list cannot be read. A tenant the cluster lacks
-    satisfies state: absent, and in check mode is pending for a create. Results name each tenant beside its id, where the tenant list can be read: a run without
-    tenant or tenants still works for a user without PRIVILEGE_TENANT_READ, or on a release without multitenancy.
+    cls is the area's Resource, built with tenant_id fixed, with check_creatable() to refuse from its list read alone. A
+    tenant the cluster lacks satisfies state: absent, and in check mode is pending for a create. Results name each
+    tenant, where the tenant list can be read: a run without tenant or tenants still works for a user without
+    PRIVILEGE_TENANT_READ, or on a release without multitenancy.
     """
     params = module.params
     cls(module, client)  # checks the options before any request
     if params.get("tenant") is None and params.get("tenants") is None:
         names = smb.tenant_names(client)  # before the write, so a failure to read it cannot follow one
-        tenant_id = params.get("tenant_id")
-        if tenant_id is not None and names and tenant_id not in names:
-            # Tenant ids are never reused, so this one names no tenant: nothing in it to remove, and none to create in.
-            if params["state"] == "absent":
-                return {"changed": False, cls.RETURN_KEY: {}, **_empty_diff(module)}
-            raise QumuloError(f"tenant_id {tenant_id} is no tenant on the cluster; name its tenant with tenant")
-        return _named_result(cls.RETURN_KEY, cls(module, client, tenant_id=tenant_id).run(), names)
+        return _named_result(cls.RETURN_KEY, cls(module, client).run(), names)
     ids = tenant_ids(client)
     absent = params["state"] == "absent"
 
@@ -458,15 +451,8 @@ def run_scoped(module, client, cls):
 
     names = params.get("tenants")
     if names is None:
-        tenant_id = params.get("tenant_id")
         name = params.get("tenant")
         found = resolved(name)
-        # Under state: absent a tenant the cluster lacks and a tenant_id no tenant holds both name nothing, so they agree.
-        if tenant_id is not None and found != tenant_id and not (found is None and tenant_id not in ids.by_id):
-            other = ids.by_id.get(tenant_id)
-            raise QumuloError(
-                f"tenant {name!r} and tenant_id {tenant_id}, which is {f'tenant {other!r}' if other else 'no tenant on the cluster'}, differ; give tenant alone"
-            )
         if found is None:
             return _named_result(cls.RETURN_KEY, {"changed": False, cls.RETURN_KEY: {}, **_empty_diff(module)}, ids.by_id)
         return _named_result(cls.RETURN_KEY, _scoped(module, client, cls, name, found).run(), ids.by_id)
@@ -521,7 +507,7 @@ def _empty_diff(module):
 
 
 def _named_result(key, result, names):
-    """A result whose object, and diff sides, carry tenant by name before tenant_id; a pending tenant has a null id.
+    """A result whose object, and diff sides, carry tenant by name in the place of tenant_id; a pending tenant is named.
 
     names maps tenant ids to names; an id it lacks is named None.
     """

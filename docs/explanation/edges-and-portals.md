@@ -7,7 +7,8 @@ SPDX-License-Identifier: MIT
 
 An edge holds a cache of data that lives on a hub, and a portal is what connects the two. This page explains the model
 the collection implements: what a portal carries, why some paths on an edge are not the edge's to manage, how the cache
-is sized, why the inventory declares every address by hand, and why a portal is drained before it is deleted.
+is sized, why the inventory declares every address by hand, and why a portal is drained before it is deleted. It also says why a
+bridge, which shows a bucket's objects as files, is not a portal.
 
 To pair an edge with its hub, see [Pair an edge with its hub through a portal](../how-to/pair-edge-with-hub.md). To
 bring a hub and an edge you already run under one inventory first, see [Your first fleet](../tutorials/first-fleet.md).
@@ -473,6 +474,22 @@ exception. It reads ACCEPTED, suspended and INACTIVE whether the old edge is up 
 replay deletes it whatever its status, says that it cannot tell a lost old edge from a live one, and says that a live
 one drops its own record once it next reaches the hub. The check that the old edge is gone is the reader's.
 [Rebuilds](rebuilds.md) has the whole sequence.
+
+## Bridges are not portals
+
+A bridge is a directory on a cluster that shows the objects of a cloud bucket as files. No second cluster takes part, so
+a bridge has nothing to do with `portal_hub`, `portal_spoke` or an edge. No portal module reads or writes a bridge, and
+no bridge module reads a portal. Bridges are a preview feature of Qumulo Core, and
+[Serve a bucket's objects through a bridge](../how-to/bridges.md) says what that means for your cluster.
+
+The two share the privileges PORTAL_SPOKE_READ and PORTAL_SPOKE_WRITE, which Qumulo Core's bridge routes check, and
+machinery that Qumulo Core built for spokes. That machinery is why a bridge, like a spoke root, moves when a directory
+above it is renamed, and the bridge's path then differs from the one an inventory lists ([A root moves when a directory
+above it is renamed](#a-root-moves-when-a-directory-above-it-is-renamed) describes what the portal modules do about a
+moved root). It is also why creating or deleting a bridge pauses file access across the whole cluster briefly.
+
+An edge cannot hold a bridge. A bridge needs an object-backed cluster, such as Cloud Native Qumulo, and an unprotected
+edge is not one.
 
 ## What the collection leaves alone
 

@@ -76,7 +76,6 @@ def test_every_subset_in_its_modules_shape(fake_api, run_module):
                 "id": 1,
                 "name": "Default",
                 "type": "HOST",
-                "tenant_id": 1,
                 "tenant": "Default",
                 "netmask": "255.255.255.0",
                 "default_gateway": None,

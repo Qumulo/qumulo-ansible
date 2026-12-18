@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from urllib.error import URLError
 
 import pytest
@@ -2749,6 +2750,256 @@ def test_a_task_on_a_portal_already_paused_and_disconnected_waits_until_wait_tim
     assert (result["failed"], result["changed"]) == (True, False)
     assert result["msg"].startswith(f"the hub portal for spoke {SPOKE_UUID} is ACCEPTED (status DISCONNECTED, type paused) after {GRACE + 15}s; waited for")
     assert fake_clock.sleeps == [5.0] * (POLLS + 3)
+
+
+# portal_pair's decommission reads the portal PAUSING and then waits for the pause with portal_hub, naming no type. A pause
+# that finishes between the two reads is one the task did not see under way, so pause_seen_at passes the time of the role's
+# read, and a recent one counts as the task's own read of PAUSING (#646). The seconds a pause_seen_at stays recent are part
+# of the option's contract, so the tests write them out.
+NOW = datetime(2026, 12, 8, 10, 0, 0, tzinfo=timezone.utc)  # noqa: UP017
+RECENT = 120
+
+
+@pytest.fixture
+def now(monkeypatch):
+    monkeypatch.setattr(portal, "utc_now", lambda: NOW)
+
+
+def seen(seconds_ago):
+    """A pause_seen_at seconds_ago before NOW."""
+    return (NOW - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def role_wait(seen_at, **options):
+    """The options of portal_pair's wait for a pause under way: no type, and the time the role read the portal PAUSING."""
+    return {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID, "pause_seen_at": seen_at, **options}
+
+
+@pytest.mark.parametrize("age", [0, RECENT], ids=["just-read", "at-the-limit"])
+def test_a_pause_the_role_read_under_way_that_finished_before_the_first_read_is_refused_after_the_grace(fake_api, run_module, fake_clock, now, age):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    expect_root_path(fake)
+    for _attempt in range(POLLS + 1):
+        fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+
+    result = run_module(portal_hub, role_wait(seen(age)))
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"] == settled_pause_refusal(f"still DISCONNECTED after {GRACE}s")
+    assert (result["drained"], result["drained_type"]) == (True, "paused")
+    assert writes(fake) == []
+    assert fake_clock.sleeps == [5.0] * POLLS
+
+
+def test_a_spoke_back_within_the_grace_after_a_pause_the_role_read_is_waited_for(fake_api, run_module, fake_clock, now):
+    """An edge that only restarted is back within the grace, and the task ends as it would without pause_seen_at."""
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    expect_root_path(fake)
+    for _attempt in range(POLLS):
+        fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED"))
+
+    result = run_module(portal_hub, role_wait(seen(5)))
+
+    assert result.get("failed") is not True, result.get("msg")
+    assert (result["changed"], result["portal"]["status"]) == (False, "ACTIVE")
+    assert "notes" not in result
+    assert fake_clock.sleeps == [5.0] * POLLS
+
+
+# A trusted pause_seen_at gives the grace only to a portal ACCEPTED and paused: one suspended, set back to read_only or
+# read_write since, or never paused, is waited for until wait_timeout as without the option, and so is the task's own
+# portal when only another spoke's portal on the hub is paused.
+@pytest.mark.parametrize(
+    ("wire", "kind", "other"),
+    [
+        ("PORTAL_SUSPENDED", "suspended", None),
+        ("PORTAL_READ_ONLY", "read_only", None),
+        ("PORTAL_READ_WRITE", "read_write", None),
+        ("PORTAL_READ_WRITE", "read_write", accepted(spoke="9d1c2b3a-0000-4000-8000-000000000001", type_="PORTAL_PAUSED", status="DISCONNECTED")),
+    ],
+    ids=["suspended", "set-back-to-read-only", "never-paused", "another-spoke-paused"],
+)
+@pytest.mark.parametrize("seen_at", [None, seen(0)], ids=["without", "trusted"])
+def test_a_trusted_pause_seen_at_gives_no_grace_to_a_portal_that_is_not_paused(fake_api, run_module, fake_clock, now, wire, kind, other, seen_at):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, *([other] if other else []), accepted(type_=wire, status="DISCONNECTED"))
+    expect_root_path(fake)
+    for _attempt in range(POLLS + 4):
+        fake.expect("GET", HUB, response=accepted(type_=wire, status="DISCONNECTED"))
+
+    task = {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID, "wait_timeout": GRACE + 15}
+    result = run_module(portal_hub, {**task, "pause_seen_at": seen_at} if seen_at else task)
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"].startswith(f"the hub portal for spoke {SPOKE_UUID} is ACCEPTED (status DISCONNECTED, type {kind}) after {GRACE + 15}s; waited for")
+    assert result.get("drained_type") == ("suspended" if kind == "suspended" else None)
+    assert writes(fake) == []
+    assert fake_clock.sleeps == [5.0] * (POLLS + 3)
+
+
+# The age of a pause_seen_at is taken once, when the task starts: time that passes in the wait neither ends the trust of
+# a recent one nor gives it to one that was later than the time now.
+def test_a_pause_seen_at_trusted_at_the_start_stays_trusted_through_the_wait(fake_api, run_module, fake_clock, monkeypatch):
+    monkeypatch.setattr(portal, "utc_now", lambda: NOW + timedelta(seconds=fake_clock.now))
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    expect_root_path(fake)
+    for _attempt in range(POLLS + 1):
+        fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+
+    result = run_module(portal_hub, role_wait(seen(RECENT - 5)))
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"] == settled_pause_refusal(f"still DISCONNECTED after {GRACE}s")
+    assert (result["drained"], result["drained_type"]) == (True, "paused")
+    assert fake_clock.sleeps == [5.0] * POLLS
+
+
+def test_a_pause_seen_at_later_than_the_time_at_the_start_stays_untrusted_through_the_wait(fake_api, run_module, fake_clock, monkeypatch):
+    monkeypatch.setattr(portal, "utc_now", lambda: NOW + timedelta(seconds=fake_clock.now))
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    expect_root_path(fake)
+    for _attempt in range(POLLS + 4):
+        fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+
+    result = run_module(portal_hub, role_wait(seen(-5), wait_timeout=GRACE + 15))
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"].startswith(f"the hub portal for spoke {SPOKE_UUID} is ACCEPTED (status DISCONNECTED, type paused) after {GRACE + 15}s; waited for")
+    assert fake_clock.sleeps == [5.0] * (POLLS + 3)
+
+
+# A pause_seen_at older than RECENT, or later than the time now, is not trusted: the task waits as one that did not see the
+# pause, until wait_timeout, and still returns drained from its last read. Why it gave no grace is a note on success,
+# and ends the message of any failure.
+UNTRUSTED = pytest.mark.parametrize(
+    ("seen_at", "why"),
+    [(seen(RECENT + 1), f"is {RECENT + 1}s old, older than the {RECENT}s the module trusts"), (seen(-1), "is later than the time now")],
+    ids=["stale", "future"],
+)
+
+
+def untrusted_note(seen_at, why):
+    return f"pause_seen_at {seen_at} {why}, so the module gives a paused portal no grace for a spoke it cannot reach"
+
+
+@UNTRUSTED
+def test_a_pause_seen_at_that_is_stale_or_later_than_now_gives_no_grace_and_the_timeout_says_why(fake_api, run_module, fake_clock, now, seen_at, why):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    expect_root_path(fake)
+    for _attempt in range(POLLS + 4):
+        fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+
+    result = run_module(portal_hub, role_wait(seen_at, wait_timeout=GRACE + 15))
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"] == (
+        f"the hub portal for spoke {SPOKE_UUID} is ACCEPTED (status DISCONNECTED, type paused) after {GRACE + 15}s; waited for ACCEPTED and "
+        f"ACTIVE, or INACTIVE once suspended; {untrusted_note(seen_at, why)}"
+    )
+    assert (result["drained"], result["drained_type"]) == (True, "paused")
+    assert fake_clock.sleeps == [5.0] * (POLLS + 3)
+
+
+@UNTRUSTED
+def test_any_failure_of_a_task_whose_pause_seen_at_is_not_trusted_ends_saying_why(fake_api, run_module, fake_clock, now, seen_at, why):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake)
+
+    result = run_module(portal_hub, role_wait(seen_at))
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        f"spoke {SPOKE_UUID} has proposed no portal to this hub; run qumulo.cluster.portal_spoke on the spoke first; {untrusted_note(seen_at, why)}"
+    )
+
+
+# A task that reads the pause under way itself gives a pause that finishes during it the grace whatever pause_seen_at
+# says, so its failures do not say it gave none.
+@UNTRUSTED
+def test_a_task_that_read_the_pause_itself_does_not_say_it_gave_no_grace(fake_api, run_module, fake_clock, now, seen_at, why):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(state="PAUSING", type_="PORTAL_READ_ONLY"))
+    expect_root_path(fake)
+    for _attempt in range(POLLS + 1):
+        fake.expect("GET", HUB, response=accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+
+    result = run_module(portal_hub, role_wait(seen_at))
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"] == settled_pause_refusal(f"still DISCONNECTED after {GRACE}s")
+    assert (result["drained"], result["drained_type"]) == (True, "paused")
+
+
+# A suspension under way that reads DISCONNECTED gets the grace too, so its refusal does not say the module gave none.
+@UNTRUSTED
+def test_a_task_that_read_a_suspension_under_way_does_not_say_it_gave_no_grace(fake_api, run_module, fake_clock, now, seen_at, why):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(state="SUSPENDING", status="DISCONNECTED"))
+    for _attempt in range(POLLS):
+        fake.expect("GET", HUB, response=accepted(state="SUSPENDING", status="DISCONNECTED"))
+
+    result = run_module(portal_hub, role_wait(seen_at))
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"] == pending_refusal("suspended", "suspension", f"still DISCONNECTED after {GRACE}s")
+
+
+@UNTRUSTED
+def test_a_pause_seen_at_the_module_does_not_trust_is_noted(fake_api, run_module, fake_clock, now, seen_at, why):
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(type_="PORTAL_PAUSED"))
+    expect_root_path(fake)
+
+    result = run_module(portal_hub, role_wait(seen_at))
+
+    assert result.get("failed") is not True, result.get("msg")
+    assert result["notes"] == [untrusted_note(seen_at, why)]
+
+
+@pytest.mark.parametrize(
+    "seen_at",
+    [
+        "2026-12-08 10:00:00",
+        "2026-12-08T10:00:00+00:00",
+        "2026-12-08T10:00:00.5Z",
+        "2026-12-08T10:00Z",
+        "2026-13-01T00:00:00Z",
+        "２０２６-12-08T10:00:00Z",
+        "yesterday",
+        "",
+    ],
+    ids=["space", "offset", "fraction", "no-seconds", "no-such-month", "full-width-digits", "words", "empty"],
+)
+def test_a_pause_seen_at_that_is_not_a_utc_time_is_refused_before_any_request(fake_api, run_module, now, seen_at):
+    fake = fake_api(version="7.11.0")
+
+    result = run_module(portal_hub, role_wait(seen_at))
+
+    assert (result["failed"], result["changed"]) == (True, False)
+    assert result["msg"] == f"pause_seen_at {seen_at!r} is not a UTC time in the form 2026-12-08T10:00:00Z"
+    assert fake.log == []
+
+
+@pytest.mark.parametrize("seen_at", [None, seen(0)], ids=["without", "with"])
+def test_in_check_mode_pause_seen_at_changes_nothing(fake_api, run_module, fake_clock, now, seen_at):
+    """Check mode does not wait for a portal to settle, so it has no grace to give."""
+    fake = fake_api(version="7.11.0")
+    expect_listed(fake, accepted(type_="PORTAL_PAUSED", status="DISCONNECTED"))
+    expect_root_path(fake)
+
+    task = {**CONNECTION, "spoke_cluster_uuid": SPOKE_UUID}
+    result = run_module(portal_hub, role_wait(seen_at) if seen_at else task, check_mode=True)
+
+    assert result.get("failed") is not True, result.get("msg")
+    assert (result["changed"], result["portal"]["status"]) == (False, "DISCONNECTED")
+    assert "notes" not in result
+    assert fake_clock.sleeps == []
 
 
 # A task whose PATCH carries spoke_hosts is bringing the link up, as the task's own accept does, so no grace starts until

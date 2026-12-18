@@ -324,11 +324,12 @@ def test_a_failback_checks_both_new_targets_tenants_before_its_first_step():
 
 
 def test_an_address_on_a_network_of_another_tenant_is_judged_by_that_tenant():
+    """network_info's document names the network's tenant, which the verdict finds in the tenant list."""
     tenancy = {
         "tenants": [{"id": 1, "name": "Default", "replication_enabled": True}, {"id": 2, "name": "finance", "replication_enabled": False}],
         "document": {
             "frontend_networks": [
-                {"id": 2, "name": "fin", "type": "STATIC", "tenant_id": 2, "ip_ranges": ["203.0.113.11-203.0.113.12"], "floating_ip_ranges": [],
+                {"id": 2, "name": "fin", "type": "STATIC", "tenant": "finance", "ip_ranges": ["203.0.113.11-203.0.113.12"], "floating_ip_ranges": [],
                  "netmask": "255.255.255.0", "gateway": "203.0.113.1", "dns_servers": [], "dns_search_domains": [], "mtu": 1500, "vlan_id": 0},
             ],
             "managed_interfaces": [],

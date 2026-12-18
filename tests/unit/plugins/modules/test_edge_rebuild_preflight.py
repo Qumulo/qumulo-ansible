@@ -1001,9 +1001,10 @@ def test_a_flat_entry_naming_a_tenant_only_the_old_edge_holds_is_refused(fake_ap
     assert result["msg"].startswith("the replay onto the rebuilt edge would refuse the inventory: qumulo_smb_shares[0] (projects) names tenant eng")
 
 
-def test_tenant_id_1_is_tenant_1_and_another_id_is_skipped_as_the_replay_skips_it(fake_api, run_module):
-    # The rebuilt edge numbers its tenants again, so the replay knows only tenant 1's id.
-    expect_edge(fake_api(), tenants=(DEFAULT_TENANT, ENG), shares=("Files", "projects", ("builds", 2)))
+def test_a_flat_entry_s_tenant_id_is_refused_before_the_destroy_as_the_replay_refuses_it(fake_api, run_module):
+    """Release 0.3.0 removed tenant_id. The rebuilt edge numbers its tenants again, so the replay names tenant 1 for id 1
+    and no tenant for another id."""
+    fake = fake_api()
 
     result = run_module(
         edge_rebuild_preflight,
@@ -1014,8 +1015,17 @@ def test_tenant_id_1_is_tenant_1_and_another_id_is_skipped_as_the_replay_skips_i
         },
     )
 
-    assert result["drift"] == [{"area": "smb_shares", "tenant": "eng", "name": "builds", "declared_absent": False}]
-    assert any("tenant_id 2 is no tenant on the cluster" in warning for warning in result["warnings"])
+    assert result["failed"]
+    assert result["msg"].startswith("the replay onto the rebuilt edge would refuse the inventory: ")
+    assert (
+        "qumulo_smb_shares[0] (projects) sets tenant_id 1, which release 0.3.0 of qumulo.cluster removed. Write tenants: [Default] in its place."
+        in result["msg"]
+    )
+    assert (
+        "qumulo_smb_shares[1] (builds) sets tenant_id 2, which release 0.3.0 of qumulo.cluster removed, and no tenant on the cluster has that id. "
+        "Name the entry's tenants with tenants." in result["msg"]
+    )
+    assert fake.log == []
 
 
 def test_qumulo_factory_defaults_claims_tenant_1s_files_share_as_the_baseline_does(fake_api, run_module):
@@ -1247,16 +1257,21 @@ def test_a_network_without_a_tenant_on_the_backend_bond_is_refused_when_the_run_
     assert result["msg"] == NEW_WITHOUT_A_TENANT
 
 
-def test_a_flat_network_whose_tenant_id_the_formed_edge_lacks_is_refused_on_a_replay_of_two_tenants(fake_api, run_module):
-    """Step 3 sends it with no tenant, as it sends a network with neither tenant nor tenant_id."""
-    fake_api().expect("GET", "/v3/network", response=TWO_WITH_SPARE, etag='"n1"')
+def test_a_flat_network_s_tenant_id_is_refused_before_the_edge_is_read(fake_api, run_module):
+    """Release 0.3.0 removed tenant_id; an id the formed edge lacks names no tenant."""
+    fake = fake_api()
     inventory = captured_inventory(TWO_WITH_SPARE_CAPTURE)
     inventory["network"] = {**inventory["network"], "frontend_networks": [{**inventory["network"]["frontend_networks"][0], "tenant_id": 7}]}
 
     result = run_module(edge_rebuild_preflight, {**CONNECTION, **inventory})
 
     assert result["failed"]
-    assert result["msg"] == NEW_WITHOUT_A_TENANT
+    assert result["msg"].startswith(
+        "the replay onto the rebuilt edge would refuse the inventory: qumulo_network.frontend_networks[0] (network 2) sets tenant_id 7, which "
+        "release 0.3.0 of qumulo.cluster removed, and no tenant on the cluster has that id. Name the network's tenant with tenant. Or leave "
+        "tenant out to keep the tenant the cluster reports."
+    )
+    assert [e.path for e in fake.log if e.path == "/v3/network"] == []
 
 
 def test_network_1_listed_with_no_tenant_is_drift_for_the_tenant_that_holds_it_on_a_replay_of_two_tenants(fake_api, run_module):
@@ -2693,8 +2708,9 @@ def test_a_static_network_this_edge_holds_with_no_netmask_listed_as_capture_writ
     assert (result["drift"], result["unreplayable"]) == ([], [])
 
 
-def test_a_flat_network_with_tenant_id_1_is_tenant_1s(fake_api, run_module):
-    expect_edge(fake_api(), tenants=BOUND, network=TWO_NETWORKS)
+def test_a_flat_network_with_tenant_id_1_is_refused_naming_tenant_1(fake_api, run_module):
+    """Before the edge is read: the newly formed edge's tenant 1 is Default."""
+    fake = fake_api()
 
     result = run_module(
         edge_rebuild_preflight,
@@ -2706,7 +2722,12 @@ def test_a_flat_network_with_tenant_id_1_is_tenant_1s(fake_api, run_module):
         },
     )
 
-    assert not result.get("failed"), result["msg"]
+    assert result["failed"]
+    assert (
+        "qumulo_network.frontend_networks[0] (network 1) sets tenant_id 1, which release 0.3.0 of qumulo.cluster removed. Write tenant: "
+        "Default in its place. Or leave tenant out to keep the tenant the cluster reports." in result["msg"]
+    )
+    assert fake.log == []
 
 
 def test_a_renamed_tenants_networks_are_read_by_its_new_name(fake_api, run_module):
@@ -3437,11 +3458,6 @@ ABSENT_FACTORY = {"smb_files_share": "absent", "nfs_root_export": "absent"}
             [{"name": "it-second", "networks": []}], {"frontend_networks": [{**HOST0, "tenant": "Default"}]}, id="tenant 1 undeclared, tenant Default"
         ),
         pytest.param(
-            [{"name": "it-one", "previous_name": "Default", "networks": []}, {"name": "it-second", "networks": []}],
-            {"frontend_networks": [{**HOST0, "tenant_id": 7}]},
-            id="a tenant_id the formed edge lacks",
-        ),
-        pytest.param(
             [{"name": "it-one", "previous_name": "Default"}, {"name": "it-second"}],
             {"frontend_networks": [{**HOST0, "tenant": "it-second"}]},
             id="the network flat for the second tenant",
@@ -3511,7 +3527,7 @@ def test_two_networks_no_tenant_holds_are_drift_in_one_reason_on_a_replay_of_one
         {
             **CONNECTION,
             "tenants": [{"name": "Default", "networks": [{"id": 1, "name": "Default", "type": "DHCP"}]}],
-            "network": {"frontend_networks": [{"id": 2, "name": "a", "type": "DHCP"}, {"id": 3, "name": "b", "type": "DHCP", "tenant_id": 7}]},
+            "network": {"frontend_networks": [{"id": 2, "name": "a", "type": "DHCP"}, {"id": 3, "name": "b", "type": "DHCP"}]},
             "network_declared": True,
         },
     )
@@ -4220,7 +4236,6 @@ def hosted_after_pass(network_id, name, tenant_name):
         "name": name,
         "type": "HOST",
         "tenant": tenant_name,
-        "tenant_id": 1,
         "netmask": None,
         "default_gateway": None,
         "ip_ranges": [],
@@ -4241,8 +4256,12 @@ def step_2_runs(tenants, management, status, options):
     qumulo_api_host_after unset, so that its network write does not move the play's connection."""
     passed = tenancy_first_pass(tenants, *FORMED_EDGE, options.get("network"))
     common = {"api_host": PLAY_ADDRESS, **options, **({} if management is None else {"management_network": management})}
-    factory = {"smb_shares": [{"share_name": "Files", "tenant_id": 1}], "nfs_exports": [{"export_path": "/", "tenant_id": 1}]}
-    formed = {"tenants": [plan_tenant("Default")], "network": FORMED_EDGE[1], **factory, "nfs_overrides": {}, "nfs_settings": {}}
+
+    def factory(tenant):
+        """The factory share and export, as smb_info and nfs_info name tenant 1."""
+        return {"smb_shares": [{"share_name": "Files", "tenant": tenant}], "nfs_exports": [{"export_path": "/", "tenant": tenant}]}
+
+    formed = {"tenants": [plan_tenant("Default")], "network": FORMED_EDGE[1], **factory("Default"), "nfs_overrides": {}, "nfs_settings": {}}
     in_pass = {**common, **passed, "smb_shares": [], "nfs_exports": [], "factory_defaults": {}, "api_host_after": None, "cluster": formed}
     name, written = passed["tenants"][0]["name"], passed["network"]["frontend_networks"]
     document = {"managed_interfaces": None, "frontend_networks": [hosted_after_pass(item["id"], item["name"], name) for item in written]}
@@ -4250,7 +4269,7 @@ def step_2_runs(tenants, management, status, options):
         read = {"status_unavailable": "500 net_read_error"}
     else:
         read = {"status": status["response"]}
-    after = {**formed, "tenants": [plan_tenant(name, [item["id"] for item in written])], "network": document, **read}
+    after = {**formed, "tenants": [plan_tenant(name, [item["id"] for item in written])], "network": document, **factory(name), **read}
     return in_pass, {**common, "tenants": tenants, "cluster": after}
 
 
@@ -5218,14 +5237,12 @@ def edge_option(tenants, held_by, addresses=(PLAY_ADDRESS,)):
     document = {
         "managed_interfaces": None,
         "frontend_networks": [
-            {
-                **hosted_after_pass(network_id, ("Default", "second", "third")[network_id], None if index is None else tenants[index][0]),
-                "tenant_id": None if index is None else index + 1,
-            }
+            hosted_after_pass(network_id, ("Default", "second", "third")[network_id], None if index is None else tenants[index][0])
             for network_id, index in held_by.items()
         ],
     }
-    factory = {"smb_shares": [{"share_name": "Files", "tenant_id": 1}], "nfs_exports": [{"export_path": "/", "tenant_id": 1}]}
+    first = entries[0]["name"]
+    factory = {"smb_shares": [{"share_name": "Files", "tenant": first}], "nfs_exports": [{"export_path": "/", "tenant": first}]}
     return {
         "tenants": entries,
         "network": document,
@@ -5791,8 +5808,8 @@ def test_a_rebuild_with_no_tenant_1_pass_is_judged_by_step_2_on_the_newly_formed
     expect_edge(fake_api(), tenants=(tenant(1, "it-one", networks=[0]),), network=HOSTED)
 
     result = run_module(edge_rebuild_preflight, {**AT_ADDRESS, "tenants": ONLY_REST_OFF, "network_declared": True})
-    formed = {"tenants": [plan_tenant("Default")], "network": FORMED_EDGE[1], "smb_shares": [{"share_name": "Files", "tenant_id": 1}]}
-    formed |= {"nfs_exports": [{"export_path": "/", "tenant_id": 1}], "nfs_overrides": {}, "nfs_settings": {}}
+    formed = {"tenants": [plan_tenant("Default")], "network": FORMED_EDGE[1], "smb_shares": [{"share_name": "Files", "tenant": "Default"}]}
+    formed |= {"nfs_exports": [{"export_path": "/", "tenant": "Default"}], "nfs_overrides": {}, "nfs_settings": {}}
     step_2 = run_module(tenancy_plan_module, {"api_host": PLAY_ADDRESS, "tenants": ONLY_REST_OFF, "cluster": formed})
 
     assert result["failed"]
@@ -6373,7 +6390,8 @@ def test_the_preflight_returns_its_model_of_the_edge_the_tenant_1_pass_leaves(fa
         {"id": 1, "name": "it-one", **dict.fromkeys(SWITCHES, True), "networks": [0], "identity_config_id": 1},
     ]
     [network] = result["pass_model"]["network"]["frontend_networks"]
-    assert (network["id"], network["name"], network["tenant_id"], network["tenant"], network["type"]) == (0, "Default", 1, "it-one", "HOST")
+    assert (network["id"], network["name"], network["tenant"], network["type"]) == (0, "Default", "it-one", "HOST")
+    assert "tenant_id" not in network
     assert result["pass_model"]["network"]["managed_interfaces"] is None
     assert set(result["pass_model"]) == {"tenants", "network"}
 

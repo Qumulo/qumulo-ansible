@@ -134,7 +134,9 @@ notes:
     areas fails; V(tenants) GET /v1/cluster/protection/status; V(s3) GET /v1/s3/settings, /v1/s3/buckets/ and each
     bucket's /v1/s3/buckets/{name}/policy, and /v1/s3/access-keys/; V(ftp) GET /v0/ftp/settings; V(quotas) GET
     /v1/files/quotas/status/; V(snapshots) GET /v3/snapshots/policies/status/; V(replication) GET
-    /v2/replication/source-relationships/status/ and /v2/replication/target-relationships/status/."
+    /v2/replication/source-relationships/status/ and /v2/replication/target-relationships/status/. From Qumulo Core
+    7.11.0, every capture, whatever O(gather_subset) and O(leave_out) name, also reads GET /v1/object-portal/bridges/,
+    which needs the PRIVILEGE_PORTAL_SPOKE_READ privilege."
   - "Noted in RV(capture.left_out): a cloud cluster's tenant services, since no cloud cluster accepts a tenant write
     (G-TENANT-CLOUD); a missing tenant 1, written as the rename of V(Default) to the tenant that holds the network on
     networking the host manages, else as V(Default) absent, and not written when another tenant is named V(Default) or a
@@ -146,6 +148,13 @@ notes:
     cluster leaves the network unbound and a rebuild puts it in tenant 1. A cluster of one tenant that lacks tenant 1
     gets the note for two or more tenants instead, with or without the V(tenants) area, since a rebuild adds V(Default)
     beside its tenant."
+  - From Qumulo Core 7.11.0, whatever O(gather_subset) and O(leave_out) name, RV(capture.left_out) also holds one line for
+    each bridge the cluster holds, a Frozen one included, whose C(what) is C(the bridge at <path> (<protocol_access>\))
+    and whose C(why) says that bridges are outside cluster_baseline. No area writes a
+    bridge. The capture reads the bridges from GET /v1/object-portal/bridges/, which needs the
+    PRIVILEGE_PORTAL_SPOKE_READ privilege. Below Qumulo Core 7.11.0 the list is not read, and when it answers 404, 405, 406
+    or 501 no bridge line is written. A 403, for an API user without PRIVILEGE_PORTAL_SPOKE_READ, writes one line whose
+    C(what) is C(the bridges) in their place, saying that any bridges are not named; any other error fails the capture.
   - The cluster lists no identity that has attributes, so C(qumulo_identity_attributes) is never captured
     (G-ID-ATTRIBUTES).
   - The cluster returns neither its certificate nor the key (G-SSL-READBACK), nor the configured domain controllers
@@ -272,6 +281,8 @@ capture:
         - What was read but is not in RV(capture.host_vars), or is written there in a form its note explains, such as a
           missing tenant 1 written as V(Default) absent or as the rename of V(Default), each with C(what) and C(why), sorted by
           C(what).
+        - From Qumulo Core 7.11.0, one line for each bridge on the cluster, with the bridge's path and its protocol_access in
+          C(what) and, in C(why), that bridges are outside cluster_baseline.
       type: list
       elements: dict
       sample: [{what: the floating IP ranges, why: "leave_out names network.floating_ips, as Terraform owns them"}]

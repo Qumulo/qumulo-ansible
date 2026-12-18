@@ -344,14 +344,45 @@ without a `tenant`.
 
 ## Update an inventory that names `tenant_id`
 
-`tenant_id` on a network, share or export is deprecated, and release 0.3.0 removes it. Until then the baseline accepts it,
-translates the id to the tenant's name, and warns once for each entry. Write `tenants: [<name>]` or `tenant: <name>`
-instead.
+Release 0.3.0 removed `tenant_id` on a network, a share and an export. The results of `smb_share`, `nfs_export`,
+`smb_info`, `nfs_info` and `network_info`, and `network_config`'s result and diff, name a tenant with `tenant`, the
+tenant's name. Two results still show the cluster's own form: `network_config`'s `expected` and `observed`, and the
+sessions of `smb_info`, carry the cluster's `tenant_id`.
 
-1. Run the check and read the warnings. Each gives the name to use.
-2. On a share or export, write `tenants: [<name>]` in place of `tenant_id`. On a flat network, write `tenant: <name>`. An
-   entry names its tenant once: `tenant` beside `tenant_id`, or `tenants` beside `tenant_id`, is refused.
-3. A `tenant_id` the cluster lacks skips a share or export with a warning, because ids are never reused: name the tenant.
+A task of `smb_share`, `nfs_export` or `network_config` that sets it is refused before any connection or request. The
+baseline refuses an entry of the inventory that sets it at step 2, in a check run too. The preflight of `edge_rebuild`
+refuses it by the same rules, before the drain and before it reads the edge. A replay on its own
+(`edge_rebuild_phase: replay`) refuses it in its preconditions, from the inventory alone, before it deletes the hub's
+record of the old edge, retires the old UUID or forms the edge. Each message says what to write, and the cases are
+below.
+
+1. Run the check, or the play, and read each refusal.
+   [Troubleshooting](../reference/troubleshooting.md#the-inventorys-tenants) has the messages for an inventory, and
+   [A task that sets tenant_id](../reference/troubleshooting.md#a-task-that-sets-tenant_id) those of a task.
+2. On a flat share or export, write `tenants: [<name>]` in place of `tenant_id`. The step 2 message names the tenant
+   when the id is one the cluster has, after any rename the inventory declares. On a flat network, write
+   `tenant: <name>`, or leave `tenant` out to keep the tenant the cluster holds the network in. In a task of
+   `smb_share` or `nfs_export`, write `tenant: <name>`, or `tenants: [<names>]` for several. A task's refusal names no
+   tenant.
+3. Remove `tenant_id` from a share or export nested under a tenant, and write nothing in its place: the entry belongs
+   to that tenant. The message names the tenant the entry is under, never one from the id.
+4. Remove `tenant_id` from a flat network on the backend bond, and leave `tenant` out: the backend bond takes no
+   tenant.
+5. A flat network whose `tenant_id` is the id of a tenant that `qumulo_tenants` declares `state: absent` is told to be
+   listed under a tenant that stays, or left out, so the run removes it.
+6. An id that no tenant on the cluster has is refused without a name, because the cluster never reuses an id. Write
+   the tenant the entry belongs to. The preflight of `edge_rebuild` reads the tenants of the newly formed edge, which
+   holds tenant 1 alone, so it names a tenant only for id 1, `Default` or the name the inventory renames it to; for any
+   other id it says that no tenant has the id, even where the old edge has that tenant. Write the tenant's name in
+   `qumulo_tenants`, its new name where the entry renames it. A replay on its own names no tenant for any id, since
+   from the inventory alone it cannot tell which tenant an id named on the old edge, and
+   lists each place that sets `tenant_id`.
+7. A task or template that reads `tenant_id` from the result of `smb_share`, `nfs_export`, `smb_info`'s shares,
+   `nfs_info` or `network_info`, or from `network_config`'s result or diff, reads `tenant` instead. It is the tenant's
+   name; the info modules return null when the user lacks `PRIVILEGE_TENANT_READ`. A task that reads the `tenant_id` of
+   an `smb_info` session or of `network_config`'s `expected` or `observed` still gets the cluster's id.
+
+An inventory that `capture.yml` wrote never held `tenant_id`.
 
 ## Regain REST access
 

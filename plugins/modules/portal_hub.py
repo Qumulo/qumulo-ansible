@@ -130,16 +130,16 @@ options:
         state, so a pause that read DISCONNECTED while PAUSING starts the 60 seconds afresh at its first ACCEPTED read of
         DISCONNECTED; a read of INACTIVE does not end it. A portal that already reads ACCEPTED and paused at the task's
         first read, which the task did not pause, gets no grace, whatever type the task names: it is waited for until
-        O(wait_timeout), as a baseline run again while the edge reboots must. After the task's own accept or change of
-        O(spoke_hosts), this grace too starts only once the portal has read ACTIVE. After 60 seconds the task fails with
-        "the hub portal for spoke <uuid> is ACCEPTED, paused and still DISCONNECTED after <N>s, so the hub cannot reach
-        the spoke: the pause has drained the spoke into the hub, so a forced delete loses no spoke writes; restore the
-        link and run again once both sides read the portal ACTIVE; if the spoke is gone for good, delete the portal
-        instead (state=absent with allow_data_loss=true, or the edge_rebuild role)", with "ACCEPTED, paused and
-        INACTIVE, and not ACTIVE since it read DISCONNECTED <N>s ago" in place of "ACCEPTED, paused and still
-        DISCONNECTED after <N>s" when the last read is not DISCONNECTED, such as INACTIVE. The task has C(changed) true
-        only when it wrote, and RV(drained) true. Without the refusal
-        the wait would run to O(wait_timeout).
+        O(wait_timeout), as a baseline run again while the edge reboots must. A recent O(pause_seen_at) gives it the
+        grace, as that option says. After the task's own accept or change of O(spoke_hosts), this grace too starts only
+        once the portal has read ACTIVE. After 60 seconds the task fails with "the hub portal for spoke <uuid> is
+        ACCEPTED, paused and still DISCONNECTED after <N>s, so the hub cannot reach the spoke: the pause has drained the
+        spoke into the hub, so a forced delete loses no spoke writes; restore the link and run again once both sides
+        read the portal ACTIVE; if the spoke is gone for good, delete the portal instead (state=absent with
+        allow_data_loss=true, or the edge_rebuild role)", with "ACCEPTED, paused and INACTIVE, and not ACTIVE since it
+        read DISCONNECTED <N>s ago" in place of "ACCEPTED, paused and still DISCONNECTED after <N>s" when the last read
+        is not DISCONNECTED, such as INACTIVE. The task has C(changed) true only when it wrote, and RV(drained) true.
+        Without the refusal the wait would run to O(wait_timeout).
       - Both drain the spoke first, as a change to V(read_only) does, so the portal reads PAUSING or SUSPENDING until it
         settles ACCEPTED. With the link up, one that was read-write reads V(read_only) within seconds of the change;
         with the link already down when the change is sent, the hub reads it PAUSING or SUSPENDING with the type still
@@ -297,6 +297,36 @@ options:
       - Seconds to wait, including for a delete that a portal transition blocks.
     type: int
     default: 600
+  pause_seen_at:
+    description:
+      - The UTC time, in the form C(2026-12-08T10:00:00Z), taken from the controller's clock just before the
+        C(qumulo.cluster.portal_pair) role's read that showed the portal PAUSING. The role passes it to the wait of a
+        decommission whose read showed the portal PAUSING; this option is not for direct use.
+      - >-
+        The module measures its age once, at the start of the task, against the clock of the host it runs on. The 120
+        seconds count from the given time to that start. A time between 0 and 120 seconds old, both included, makes the
+        module treat the pause as one it read PAUSING itself, so a portal that reads ACCEPTED, paused and not ACTIVE
+        gets the grace O(type) describes for a pause that finished during the task, and nothing else changes. A time
+        older than 120 seconds, or later than the time now, is not trusted: the module waits as without the option, and
+        gives this sentence, "pause_seen_at <time> is <age>s old, older than the 120s the module trusts, so the module
+        gives a paused portal no grace for a spoke it cannot reach", or "pause_seen_at <time> is later than the time
+        now, so the module gives a paused portal no grace for a spoke it cannot reach". A successful run returns the
+        sentence in RV(notes). A failure raised once the module has measured the age, in its reads, writes and waits,
+        ends its message with the sentence, after "; ", and keeps its other details, such as C(drained) and
+        C(drained_type). A failure of a task that sent the pause itself, or read the portal PAUSING itself, does not
+        carry the sentence, since the module gave the grace anyway, and neither does one of a task that read the portal
+        SUSPENDING, since a suspension under way gets the grace too. Nor does a failure raised before the age is
+        measured: one of the argument checks, the checks of the connection options, the check that each
+        O(authorized_roots) path is absolute, or the refusal of a value that is not a time, below. The
+        C(qumulo.cluster.portal_pair) role says when its wait starts too late.
+      - >-
+        A value that is not exactly such a time, with a real date, ASCII digits, no offset, no fraction and no space,
+        fails the task before any request, with C(changed) false and "pause_seen_at '<value>' is not a UTC time in the
+        form 2026-12-08T10:00:00Z". Check mode, O(wait=false) and O(state=absent) have no such wait, so the option
+        changes nothing there but the note, or the ending of a failure's message, that an untrusted time adds, and a
+        value that is not such a time is still refused.
+    type: str
+    version_added: 0.3.0
 extends_documentation_fragment:
   - qumulo.cluster.connection
   - qumulo.cluster.attributes
@@ -533,6 +563,7 @@ ARGUMENT_SPEC = {
     "allow_data_loss": {"type": "bool", "default": False},
     "wait": {"type": "bool", "default": True},
     "wait_timeout": {"type": "int", "default": 600},
+    "pause_seen_at": {"type": "str"},
 }
 
 

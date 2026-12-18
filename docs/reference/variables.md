@@ -632,10 +632,11 @@ Variable: `qumulo_network`. Step 3.
   lets it through.
 - On a cluster whose network the host manages, such as a host-managed cloud cluster, every network has type `HOST`,
   and only its name, tenant, netmask and floating ranges can change.
-- A flat network names its tenant with `tenant`, a tenant's name. `tenant_id` is deprecated: the role accepts it for one
-  release, with a warning, and translates it to the tenant's name, and a network entry that sets both `tenant` and
-  `tenant_id` is refused. A network of the backend bond takes no tenant, and a `tenant_id` there is dropped with a
-  warning.
+- A flat network names its tenant with `tenant`, a tenant's name. Release 0.3.0 removed `tenant_id`: step 2 refuses a
+  network entry that sets it. For a network of the backend bond, which takes no tenant, the message says to remove
+  `tenant_id` and leave `tenant` out. For another network it names the tenant to write with `tenant` when the id is a
+  tenant's, says to list the network under a tenant that stays, or leave it out, when that tenant is one
+  `qumulo_tenants` declares `state: absent`, and names no tenant when no tenant has the id.
 - With more than one tenant, a new network that is not on the backend bond needs a `tenant`.
 - At most one STATIC network, across `frontend_networks` and the tenants' `networks`, carries an IPv4 `default_gateway`,
   and at most one an IPv6 one. Step 2 refuses a second on every cluster, before any write. Networks the cluster already
@@ -678,10 +679,12 @@ it is. `ansible-doc -t role qumulo.cluster.cluster_baseline` lists the keys.
   `qumulo_network`, `qumulo_smb_shares`, `qumulo_nfs_exports`, `qumulo_nfs_settings` or `qumulo_factory_defaults`: the
   tenant list, which needs `PRIVILEGE_TENANT_READ`, the network document, the shares and the exports, the NFS settings
   and each tenant's. A failure to read the tenant list stops the run.
-- A flat entry of `qumulo_smb_shares` or `qumulo_nfs_exports` takes `tenants`, a list of tenant names or `all`. It
-  is needed once the inventory or the cluster, with the tenants the run creates, has more than one tenant; which pairs
-  it claims is under [Lists add, unless they purge](#lists-add-unless-they-purge). A flat entry's `tenant_id` is
-  deprecated, counts as `tenants: [<that tenant's name>]` with a warning, and cannot be given beside `tenants`.
+- A flat entry of `qumulo_smb_shares` or `qumulo_nfs_exports` takes `tenants`, a list of tenant names or `all`. It is
+  needed once the inventory or the cluster, with the tenants the run creates, has more than one tenant; which pairs it
+  claims is under [Lists add, unless they purge](#lists-add-unless-they-purge). Release 0.3.0 removed a flat entry's
+  `tenant_id`: step 2 refuses an entry that sets it. For a flat entry the message names the tenant to write in `tenants`
+  when the id is a tenant's, and names none when no tenant has the id. For an entry nested under a tenant it says to
+  remove `tenant_id`, since the entry belongs to that tenant.
 - The factory `Files` share and `/` export are tenant 1's. `qumulo_factory_defaults` applies there, and does nothing,
   saying so, when tenant 1 is gone.
 
@@ -1206,11 +1209,11 @@ reads only `cluster_baseline_area_variables`, so these matchers add no area. The
 | `network.floating_ips` | `floating_ip_ranges` in each of a tenant's `networks` |
 | `smb` | `smb_settings` and `smb_shares` of a `qumulo_tenants` item |
 | `nfs` | `nfs_settings` and `nfs_exports` of a `qumulo_tenants` item |
-| `tenants` | `tenants` and `tenant_id` of each entry of `qumulo_smb_shares` and `qumulo_nfs_exports` |
+| `tenants` | `tenants` of each entry of `qumulo_smb_shares` and `qumulo_nfs_exports` |
 
 A tenant's override, shares and exports are in `smb` or `nfs` and in `tenants`, since `qumulo_tenants` as a whole is in
-`tenants` through the area map. A flat share or export that names its tenants, with `tenants` or the deprecated
-`tenant_id`, is in `tenants` as well as in `smb` or `nfs`; a flat entry that names none is in `smb` or `nfs` alone.
+`tenants` through the area map. A flat share or export that names its tenants with `tenants` is in `tenants` as well as
+in `smb` or `nfs`; a flat entry that names none is in `smb` or `nfs` alone.
 `qumulo_network.frontend_networks[].tenant` is not matched: capture writes it when `tenants` is among the areas Terraform
 owns, so matching it would refuse capture's own output. Each key is named in a refusal with the item's `id`, `name`,
 `share_name` or `export_path`, else its index.

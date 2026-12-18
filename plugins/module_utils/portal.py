@@ -14,7 +14,9 @@ record and re-runs its connectivity checks (QUIRK-005), so every PATCH here foll
 from __future__ import annotations
 
 import posixpath
+import re
 from collections import Counter
+from datetime import datetime, timezone
 from typing import ClassVar
 
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import (
@@ -75,12 +77,30 @@ UNREACHABLE_REMEDY = "if the spoke is gone for good, delete the portal instead (
 # a longer grace only delays a true refusal, so 60 leaves room on a slower pair without making the refusal wait
 # wait_timeout.
 UNREACHABLE_GRACE = 60
+# The seconds a pause_seen_at, the time portal_pair noted just before the read that showed the portal PAUSING, counts
+# as the task's own read of the pause. They count from that time to the start of the wait, where the module measures
+# the age once. A wait that starts later gives a pause that finished meanwhile no grace, as a task that did not see it
+# under way gives none, since that pause may have finished long before the spoke dropped. A wait starts later for two
+# reasons: the role's reads of the portal and of the hub's version, which the client retries for up to retry_timeout
+# after a lost connection or a 502, 503 or 504 as while the hub restarts, by this spoke or, since a linear play runs
+# each task on every host before the next, by another spoke in the play; and a wait that queues behind the same wait
+# for other spokes, which runs one host at a time. With neither, the wait follows the read by a few tasks on the
+# controller.
+PAUSE_SEEN_RECENT = 120
+PAUSE_SEEN_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# datetime.UTC needs Python 3.11, and ansible-core 2.16 runs modules on the controller's Python 3.10 too.
+UTC = timezone.utc  # noqa: UP017
 DIRECTORY = "FS_FILE_TYPE_DIRECTORY"
 BLOCKED = "blocked_by_portal_transition_error"  # a delete refused while the portal changes type
 
 
 def _close(a, b):
     return abs(a - b) < FLOAT_TOLERANCE
+
+
+def utc_now():
+    """The time now, in UTC. The unit tests replace it."""
+    return datetime.now(UTC)
 
 
 class EvictionSettings(Settings):
@@ -634,10 +654,35 @@ class PortalHub(_Portal):
         self.unreachable_since = None
         self.unreachable_state = None
         self.link_coming_up = False  # this task accepted the portal or changed its spoke_hosts, and no read since has been ACTIVE
-        self.pause_seen = False  # this task sent a pause or read the portal PAUSING, so a finished pause finished during it
+        # This task sent a pause or read the portal PAUSING, or pause_seen_at says portal_pair read it so just before the
+        # task, so a finished pause finished during it.
+        self.untrusted = None  # why the module did not trust pause_seen_at, which a success notes and a failure ends with
+        self.pause_seen = self._pause_seen_before()
+        self.suspension_seen = False  # this task read the portal SUSPENDING, which gets the grace of a change under way
 
     def describe(self):
         return f"the hub portal for spoke {self.spoke_uuid}"
+
+    def _pause_seen_before(self):
+        """Whether pause_seen_at names a time at most PAUSE_SEEN_RECENT seconds ago. One later than now or older is not
+        trusted, and noted; a value that is not a time in PAUSE_SEEN_FORMAT is refused before any request."""
+        given = self.params["pause_seen_at"]
+        if given is None:
+            return False
+        try:
+            # strptime alone takes single digits, such as 2026-1-8T1:2:3Z.
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", given):
+                raise ValueError(given)
+            seen = datetime.strptime(given, PAUSE_SEEN_FORMAT).replace(tzinfo=UTC)
+        except ValueError:
+            raise QumuloError(f"pause_seen_at {given!r} is not a UTC time in the form 2026-12-08T10:00:00Z", changed=False) from None
+        age = (utc_now() - seen).total_seconds()
+        if 0 <= age <= PAUSE_SEEN_RECENT:
+            return True
+        why = "is later than the time now" if age < 0 else f"is {int(age)}s old, older than the {PAUSE_SEEN_RECENT}s the module trusts"
+        self.untrusted = f"pause_seen_at {given} {why}, so the module gives a paused portal no grace for a spoke it cannot reach"
+        self.notes.append(self.untrusted)
+        return False
 
     def fetch(self):
         matches = [hub for hub in self.client.get(HUBS).data["entries"] if _same_uuid(hub["spoke_cluster_uuid"], self.spoke_uuid)]
@@ -742,13 +787,15 @@ class PortalHub(_Portal):
     def _see_pause(self, record):
         if record["state"] == "PAUSING":
             self.pause_seen = True
+        self.suspension_seen = self.suspension_seen or record["state"] == "SUSPENDING"
 
     def _paused_and_not_active(self, record):
         """Whether the wait for a paused portal to read ACTIVE reads it ACCEPTED, paused and not ACTIVE, after a pause that
         finished during this task: INACTIVE or DISCONNECTED for a few seconds once the pause has finished, and INACTIVE,
         then DISCONNECTED, for good once the spoke is lost (R13). A portal already paused at the task's first read, which
         the task did not pause, is waited for until wait_timeout, whatever type the task names: its spoke may be
-        restarting, as when a baseline runs again while the edge reboots."""
+        restarting, as when a baseline runs again while the edge reboots. A recent pause_seen_at is the exception: the
+        pause was under way when portal_pair read it, so it finished just before the task."""
         return self.pause_seen and record["state"] == ACCEPTED and self._type(record) == "paused" and record["status"] != ACTIVE
 
     def _watch_pending(self, record, **details):
@@ -978,7 +1025,19 @@ class PortalHub(_Portal):
         return keys
 
     def run(self):
-        """As Resource.run(), and with wait=true an unchanged portal that is still settling is waited for too."""
+        """As Resource.run(), and with wait=true an unchanged portal that is still settling is waited for too. A failure
+        of a task whose pause_seen_at was not trusted ends saying why, since its notes reach only a result that succeeds,
+        and the wait that runs to wait_timeout for want of the grace is the failure the reason explains. One that sent or
+        read the pause itself gave the grace all the same, and one that read a suspension under way gave that the grace,
+        so their failures do not say the module gave none."""
+        try:
+            return self._run_and_settle()
+        except QumuloError as e:
+            if self.untrusted is None or self.pause_seen or self.suspension_seen:
+                raise
+            raise QumuloError(f"{e}; {self.untrusted}", **e.details) from None
+
+    def _run_and_settle(self):
         result = super().run()
         if self.unsettled and not result["changed"]:
             try:

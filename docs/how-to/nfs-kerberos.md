@@ -105,8 +105,8 @@ cluster knows.
   user's `altSecurityIdentities` attribute; the cluster takes it joined or not.
 - To remove the keytab, set `keytab_state: absent` under `qumulo_kerberos`.
   The role then ignores `keytab` and `keytab_path`.
-  Deleting the keytab turns `use_alt_security_identities_mapping` off on the cluster, and `kerberos_keytab` turns it back
-  on when it was on ([QUIRK-161](../reference/quirks.md)).
+  Before Qumulo Core 7.11.2, deleting the keytab turns `use_alt_security_identities_mapping` off on the cluster, and
+  `kerberos_keytab` turns it back on when it was on ([QUIRK-161](../reference/quirks.md)).
 - A cluster is moved from a standalone KDC to Active Directory in one run: `keytab_state: absent` beside `qumulo_ad`
   deletes the keytab, then joins ([Join a cluster to Active Directory](active-directory.md#if-the-join-is-refused)).
 - `keytab_path` takes a plain file on the controller instead of base64, and cannot read a vaulted file

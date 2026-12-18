@@ -44,9 +44,9 @@ newer ansible-core can stop every baseline, rebuild, cache resize, failover, cap
 with the filter's message, `qumulo.cluster.stored_vars cannot read the inventory's variables under ansible-core
 <version>`, until a release of the collection supports it.
 
-The live lanes (Docker edge, VM edge, Hardware and CNQ) and the check before each release install the ansible-core the
-collection's own lock file pins, a 2.21 release today. The release matrix also runs the Docker edge lane a second time
-on ansible-core 2.16, which [the lane columns](#lane-columns) describe.
+The live lanes (Docker edge, VM edge, Hardware, CNQ and CNQ on Azure) and the check before each release install the
+ansible-core the collection's own lock file pins, a 2.21 release today. The release matrix also runs the Docker edge
+lane a second time on ansible-core 2.16, which [the lane columns](#lane-columns) describe.
 
 ## Controller Python
 
@@ -110,29 +110,31 @@ whatever kind of run produced it.
 
 ### Lane columns
 
-Each build is tested on up to four lanes, each with a column, and on the Docker lane again on ansible-core 2.16, whose
+Each build is tested on up to five lanes, each with a column, and on the Docker lane again on ansible-core 2.16, whose
 column comes after the job columns.
 
 | Column | Lane | What runs |
 |---|---|---|
 | Docker edge | tier 1 | Single-node Qumulo Core containers, in the five groups of tests below. It does not test a build below 7.10.3: see [Builds below 7.10.3](#builds-below-7103) |
 | CNQ | tier 2 | A single-node Cloud Native Qumulo cluster in AWS that the Terraform provider forms |
+| CNQ on Azure | tier 2, on Azure | A single-node Cloud Native Qumulo cluster on Azure that the Terraform provider forms. It tests general availability builds and backfills of past releases from Qumulo Core 7.11.0 on. A release candidate, a build below 7.11.0 and a build whose results were recorded before the release matrix began running the lane read `not-tested` |
 | Hardware | tier 3 | A four-node cluster formed on leased lab hardware |
 | VM edge | tier 3, VMs | Qumulo Core's package installed on virtual machines, each forming one unprotected edge, and the edge's tests. Below 7.10.3 it stands in for the Docker edge lane |
 | Docker edge on ansible-core 2.16 | tier 1, run again on ansible-core 2.16 | The Docker edge lane's tests, run on ansible-core 2.16 instead of the ansible-core the lock pins |
 
-A lane's cell is its result, plain text with no link. The CNQ column shows the release matrix's `cnq` lane. A CNQ run
-outside the release matrix is not recorded, so its results are not in the table.
+A lane's cell is its result, plain text with no link. The CNQ column shows the release matrix's `cnq` lane, and the CNQ
+on Azure column its `cnq-azure` lane. A CNQ or CNQ on Azure run outside the release matrix is not recorded, so its
+results are not in the table.
 
-A `pass` or `fail` in the Docker edge, CNQ, Hardware, VM edge and 2.16 columns is followed by the ansible-core of the runs
-that gave it, as in `pass (ansible-core 2.21.6)`. When those runs ran on several versions, it names each, as in
-`pass (ansible-core 2.21.6, 2.21.5)`, and adds `, and one not recorded` when one of those runs' records names none.
-The runs a cell names are, for the Docker edge column and the 2.16 column, those of their Edge and Formation jobs once
-each job has a `pass` or `fail`, and otherwise the run of the result the cell shows; for CNQ and Hardware, the lane's run;
-and for VM edge, its own run and every run its record names for an entry's install, edge or jobs, below 7.10.3 its
-Formation, Pair, AD and Rebuild jobs' among them, though of those jobs only Formation decides an entry. A
-result recorded before the records named the ansible-core shows none, which is every row today. A `not-tested`,
-`superseded`, `skipped` or `cancelled` cell names none, and neither do the job columns, Edge to Rebuild.
+A `pass` or `fail` in the Docker edge, CNQ, CNQ on Azure, Hardware, VM edge and 2.16 columns is followed by the
+ansible-core of the runs that gave it, as in `pass (ansible-core 2.21.6)`. When those runs ran on several versions, it
+names each, as in `pass (ansible-core 2.21.6, 2.21.5)`, and adds `, and one not recorded` when one of those runs'
+records names none. The runs a cell names are, for the Docker edge column and the 2.16 column, those of their Edge and
+Formation jobs once each job has a `pass` or `fail`, and otherwise the run of the result the cell shows; for CNQ, CNQ on
+Azure and Hardware, the lane's run; and for VM edge, its own run and every run its record names for an entry's install,
+edge or jobs, below 7.10.3 its Formation, Pair, AD and Rebuild jobs' among them, though of those jobs only Formation
+decides an entry. A result recorded before the records named the ansible-core shows none, which is every row today. A
+`not-tested`, `superseded`, `skipped` or `cancelled` cell names none, and neither do the job columns, Edge to Rebuild.
 
 The 2.16 column shows only what the Docker lane on ansible-core 2.16 recorded, from its own jobs in a release matrix
 run. Its result never replaces the Docker edge column's, or the reverse. The cell is decided by its own Edge and
@@ -186,11 +188,12 @@ result:
 The note is plain text with no link.
 
 For a build of 7.10.3 or later the lane is advisory: a collection release needs the Docker, CNQ and Hardware lanes to
-pass, not this one; a fail in it does not make a build red. For a build below 7.10.3 the lane stands in for the Docker
-lane: a fail in it makes the build red, and a collection release that names the build needs the VM edge, CNQ and
-Hardware lanes to pass, not Docker. [Builds below 7.10.3](#builds-below-7103) says what it covers there. The lane's
-backfills so far reach back to 7.6.0, below the 7.10.0.3 the collection supports. Such a row reads `unsupported` in
-every result column ([Result values](#result-values)).
+pass, and for a build from 7.11.0 the CNQ on Azure lane as well, not this one; a fail in it does not make a build red.
+For a build below 7.10.3 the lane stands in for the Docker lane: a fail in it makes the build red, and a collection
+release that names the build needs the VM edge, CNQ and Hardware lanes to pass, not Docker. [Builds below
+7.10.3](#builds-below-7103) says what it covers there. The lane's backfills so far reach back to 7.6.0, below the
+7.10.0.3 the collection supports. Such a row reads `unsupported` in every result column ([Result
+values](#result-values)).
 
 ### Tier 1 job columns
 
@@ -233,7 +236,7 @@ tier 1's own Edge and Formation results alone, so a VM edge `fail` never changes
 |---|---|
 | `pass` | The lane ran and every test passed. |
 | `fail` | The lane ran and a test failed. |
-| `not-tested` | The lane did not run, or ran and could not test the build, for example when no lab hardware was free, when the VM edge lane's switch was off, when a job's container image could not test it, when the build is below 7.10.3 and tier 1 tests no such build, or, for an AD job, when the build's package cannot join a domain. |
+| `not-tested` | The lane did not run, or ran and could not test the build, for example when no lab hardware was free, when the VM edge lane's switch was off, when the build is a release candidate or below 7.11.0, which the CNQ on Azure lane does not test, when a job's container image could not test it, when the build is below 7.10.3 and tier 1 tests no such build, or, for an AD job, when the build's package cannot join a domain. |
 | `superseded` | A newer build of the same version was tested instead. |
 | `skipped` | The job was skipped. |
 | `cancelled` | The job was cancelled. |
@@ -527,6 +530,49 @@ These paths are not verified against a cluster within a rebuild; they wait for t
 - A cache larger than the container's disk.
 - A drain that fails after the spoke delete.
 - A portal to a hub the inventory does not declare.
+
+### Bridges
+
+A bridge needs an object-backed cluster, so of the lanes only the CNQ lane's cluster can hold one. Bridges and Frozen
+bridges are a preview feature of Qumulo Core.
+
+On the edge lanes, Docker edge and VM edge, each bridge module's integration target runs on an edge, which cannot hold a
+bridge, so each target shows its refusal there:
+
+- Below Qumulo Core 7.11.0, the version refusal. `bridge_info` lists each subset as unavailable instead of failing.
+- From 7.11.0, `object_portal_bridge` and `frozen_bridge` refuse a create because the cluster is not object-backed, and
+  `object_portal_refresh`, `frozen_job` and `frozen_delete` refuse a path that no bridge holds. `bridge_info` reads
+  empty lists.
+
+On the CNQ lane on AWS, from Qumulo Core 7.11.0, a READ_ONLY bridge, the refresh and `bridge_info` run against a live
+cluster. For a released build the lane also makes the SQS queues and EventBridge rules that writable and Frozen
+bridges need, and runs a writable bridge, a Frozen bridge, a freeze to its end, a thaw started and canceled, and a Frozen
+delete to its end; for a release candidate's build it does not. The CNQ result recorded for 7.11.0 on 2026-12-08 ran
+before the lane made bridges, so it ran none of these.
+No lane tests the license path: the license refusals, and a cluster whose license includes bridges.
+
+Runs of the CNQ lane by hand, outside the release matrix, ran these against a live cluster of Qumulo Core 7.11.0, and
+again against a live cluster of a 7.11.1 release candidate:
+
+- On AWS, on 2026-12-10: a writable bridge, a Frozen bridge, a freeze to its end, a thaw started and canceled, and a
+  Frozen delete to its end.
+- On Cloud Native Qumulo on Azure, on 2026-12-10: `bridge_info`, a READ_ONLY and a writable bridge, and the refresh.
+  A Frozen bridge was not made there: Cloud Native Qumulo on Azure does not yet support one. The release matrix has
+  not yet run the CNQ lane on Azure.
+
+On the 7.11.1 release candidate, on both clouds, `bridge_info` also read its `availability` subset, which Qumulo Core
+serves from 7.11.1, and on AWS each create checked that level before it wrote. Qumulo had set the cluster up for
+bridges, so the level was not read from a license. No bridge module has yet run against a released Qumulo Core 7.11.1
+or a later release.
+
+No lane proves these, even once the tests above run:
+
+- A lost answer to a create or a delete.
+- Qumulo Core's answer that storage for bridges is not ready yet. A first create may show it, but a test cannot force it.
+- A cluster of several nodes.
+- A directory renamed above a bridge.
+- A STANDARD or LOW thaw to its end, which takes hours, and a HIGH thaw to its end.
+- DEEP_ARCHIVE billing.
 
 ### Upgrades
 

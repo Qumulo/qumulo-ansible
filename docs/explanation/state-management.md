@@ -296,9 +296,9 @@ So each module finds its object by a key that the inventory can state and that s
   The cluster numbers tenants in the order it creates them and never reuses a number, so a tenant deleted and made again
   has a new id and a rebuilt cluster numbers them from the start.
   A rename is declared with `previous_name`, since a name that no tenant has would otherwise be a create.
-  A network's tenant is its tenant's name, `tenant`, and the deprecated `tenant_id` is translated to it with a warning.
-  A share or export with `tenant_id` is read as `tenants: [<that tenant's name>]`, an id that no tenant has skips the
-  entry, and a capture never writes an id.
+  A network's tenant is its tenant's name, `tenant`, and so is a share's or an export's: the result of a share, export or network carries the name and no id.
+  (`network_config`'s `expected` and `observed`, and the sessions of `smb_info`, show the cluster's own form, which has `tenant_id`.)
+  Release 0.3.0 removed `tenant_id`, which the collection now refuses wherever a task or an inventory sets it, and a capture never wrote an id.
 - A local user and a local group are found by name, without regard to case as the cluster matches it.
   Trustees, in role members and in bucket policies, are named and resolved on every run.
   [identity_attributes](../../plugins/modules/identity_attributes.py) names the identity and resolves it on every run.
@@ -489,14 +489,15 @@ A 412 there does not mean that someone else edited the settings, so [monitoring_
 The network document's ETag hashes the nodes' addresses, which change as they are allocated, so it changes without any client editing the document.
 A directory's ETag is its revision, which any change to its children bumps, so `directory` and `file_acl` also try up to five times.
 
-**No If-Match.**
+**No If-Match, on every release or on some.**
 Some routes return an ETag that cannot be used for a write, and the module sends those writes without one.
-The SMB settings route returns an ETag that never matches what it checks when the two `hide_shares` options differ, so `smb_settings` sends its global PATCH without one whatever the options ([QUIRK-001](../reference/quirks.md)).
-The authoritative DNS route returns one that never matches once the settings were written, on Qumulo Core 7.10.3 and later, so [authoritative_dns](../../plugins/modules/authoritative_dns.py) sends its PATCH without one on every version (QUIRK-024).
-The snapshot DELETE and the snapshot policy DELETE accept `If-Match` and ignore it (QUIRK-008), and `snapshot_policy` sends its DELETE without one.
+Before Qumulo Core 7.11.2 the SMB settings route returns an ETag that never matches what it checks when the two `hide_shares` options differ, so `smb_settings` sends its global PATCH without one whatever the options, on every release ([QUIRK-001](../reference/quirks.md)).
+The authoritative DNS route returns one that never matches once the settings were written, on Qumulo Core 7.10.3 to 7.11.1, so before 7.11.2 [authoritative_dns](../../plugins/modules/authoritative_dns.py) sends its PATCH without one, and the last writer wins (QUIRK-024).
+From 7.11.2 it sends the ETag of its read as `If-Match` and, after a 412, reads again and tries again, up to three attempts, as any settings document does.
+Before 7.11.2 the snapshot DELETE and the snapshot policy DELETE accept `If-Match` and ignore it, and from 7.11.2 they refuse a stale one with 412 (QUIRK-008); `snapshot_policy` sends its DELETE without one on every release.
 The S3 routes, the portal spoke and hub routes, the global NFS settings and the file system permissions document return no ETag.
 The portal eviction-settings route may return none too, and then [portal_eviction_settings](../../plugins/modules/portal_eviction_settings.py) sends its PATCH without one (G-PORTAL-ETAG).
-The Kerberos keytab route returns the same ETag whatever keytab the cluster holds, so [kerberos_keytab](../../plugins/modules/kerberos_keytab.py) sends its PUT and DELETE without one (QUIRK-160).
+Before 7.11.2 the Kerberos keytab route returns the same ETag whatever keytab the cluster holds, so [kerberos_keytab](../../plugins/modules/kerberos_keytab.py) sends its PUT and DELETE without one, on every release (QUIRK-160).
 The SSL certificate route has no GET to read an ETag from, so [ssl_certificate](../../plugins/modules/ssl_certificate.py) sends its PUT without one.
 The cluster's background Nexus secret rotation changes the ETag of the Nexus registration route, and no registration write depends on what the module read, so [nexus_registration](../../plugins/modules/nexus_registration.py) sends its PUT and DELETE without one.
 The access token routes return no ETag and ignore an `If-Match`, so [access_token](../../plugins/modules/access_token.py) sends its PATCH and DELETE without one.

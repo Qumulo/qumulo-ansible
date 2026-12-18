@@ -17,6 +17,13 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.modules.test_tenancy_
 from ansible_collections.qumulo.cluster.tests.unit.plugins.modules.test_tenancy_plan import export as plan_export
 from ansible_collections.qumulo.cluster.tests.unit.plugins.modules.test_tenancy_plan import held_export, held_share, net, plan, reads, refusals, tenant
 
+try:
+    # From 2.19 a variable that renders to omit reaches a filter as this sentinel, which ansible-core does not export.
+    from ansible._internal._templating._utils import Omit
+except ImportError:  # before 2.19 omit reaches a filter as its placeholder text
+    Omit = None
+OMIT_SENTINEL = pytest.param(Omit, id="omit from 2.19", marks=pytest.mark.skipif(Omit is None, reason="ansible-core before 2.19 has no omit sentinel"))
+
 FILES = {"share_name": "Files", "fs_path": "/", "description": ""}
 PROJECTS = {"share_name": "Projects", "fs_path": "/projects", "description": "", "access": []}
 ROOT_EXPORT = {"export_path": "/", "fs_path": "/", "description": ""}
@@ -153,17 +160,37 @@ def test_a_flat_entry_without_tenants_claims_the_only_tenant_and_no_tenant_of_se
     assert several["left_out"] == []
 
 
-def test_tenant_id_1_and_the_factory_removal_find_tenant_1_by_its_previous_name():
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(None, id="null"),
+        pytest.param("", id="empty"),
+        pytest.param("__omit_place_holder__5d4a2b1c", id="omit on 2.16"),
+        OMIT_SENTINEL,
+    ],
+)
+def test_a_flat_entry_whose_tenant_id_is_null_empty_or_omitted_is_judged_as_one_without_it(value):
+    """The baseline reads each as no tenant_id: ansible-core 2.16 renders a template that gives null as "", and gives a
+    filter the omit placeholder where step 2's module never gets the key. The entry claims the only tenant, and its
+    tenant_id is not compared."""
+    result = host_vars_duplicates({"qumulo_tenants": [DEFAULT]}, {"qumulo_smb_shares": [{**PROJECTS, "tenant_id": value}]})
+
+    assert shares(result) == ["Files"]
+    assert result["refusals"] == []
+
+
+def test_the_factory_removal_finds_tenant_1_by_its_previous_name_and_an_entry_with_tenant_id_is_not_judged():
+    """The baseline refuses tenant_id, which release 0.3.0 removed, so an entry with it claims nothing here."""
     renamed = {"qumulo_tenants": [{**DEFAULT, "name": "accounts", "previous_name": "Default"}, {"name": "Default", "smb_shares": [FILES]}]}
     inventory = {"qumulo_smb_shares": [{**PROJECTS, "tenant_id": 1}, {**PROJECTS, "tenant_id": 3}], "qumulo_factory_defaults": {"smb_files_share": "absent"}}
 
     result = host_vars_duplicates(renamed, inventory)
 
-    assert [entry["what"] for entry in result["left_out"]] == ["the SMB share Files of tenant accounts", "the SMB share Projects of tenant accounts"]
+    assert [entry["what"] for entry in result["left_out"]] == ["the SMB share Files of tenant accounts"]
     assert shares(result, 1) == ["Files"]
 
 
-def test_a_cluster_without_tenant_1_gives_its_factory_removal_and_tenant_id_1_no_tenant():
+def test_a_cluster_without_tenant_1_gives_its_factory_removal_no_tenant():
     # PR 300's form: capture declares Default absent and the factory share and export absent.
     written = {
         "qumulo_tenants": [{"name": "Default", "state": "absent"}, {"name": "Prod", "smb_shares": [PROJECTS]}],

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ansible_collections.qumulo.cluster.plugins.module_utils import network
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloError
 from ansible_collections.qumulo.cluster.plugins.module_utils.files import canonical_path
 from ansible_collections.qumulo.cluster.plugins.module_utils.replication import (
@@ -328,8 +329,8 @@ def refuse(params, hosts, found, names, notes, warnings):
             address,
             path,
             lambda given=given: given["tenants"],
-            # network_info's document subset is already in the canonical shape network.holding reads.
-            lambda given=given: given.get("document") or {"frontend_networks": []},
+            # network_info's document subset names each network's tenant; the verdict reads its id.
+            lambda given=given: network.identified_document(given.get("document") or {"frontend_networks": []}, given["tenants"]),
             lambda tenant: tenant["replication_enabled"],
         )
         if warning:

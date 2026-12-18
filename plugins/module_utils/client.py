@@ -166,6 +166,11 @@ MAX_BACKOFF = 15.0
 ERROR_HINTS = {
     "http_not_found_error": "this route does not exist on this Qumulo Core version",
     "fs_access_denied_error": "the file system's permissions deny the API user this access",
+    "object_bridges_api_license_forbids_error": "the cluster's license permits only READ_ONLY bridges",
+    "portal_creation_disabled_by_api_id_format_error": (
+        "the cluster refuses every portal and bridge create while the fs_api_file_id_omit_fs_id tunable is set; Qumulo support can say whether it "
+        "may be cleared"
+    ),
 }
 STATUS_HINTS = {
     403: "the API user lacks the RBAC privilege for this call",
@@ -454,14 +459,16 @@ class QumuloClient:
             raise QumuloApiError(method, path, status, payload, hint=hint, urls=self.redact_urls)
         return Response(status, payload, response_headers.get("etag"))
 
-    def paginate(self, route, items_key, *, params=None, query=None, limit=1000):
+    def paginate(self, route, items_key, *, params=None, query=None, limit=1000, empty_page_ends=True):
         """All items of a paged list, as iterate() reads them."""
-        return list(self.iterate(route, items_key, params=params, query=query, limit=limit))
+        return list(self.iterate(route, items_key, params=params, query=query, limit=limit, empty_page_ends=empty_page_ends))
 
-    def iterate(self, route, items_key, *, params=None, query=None, limit=1000):
+    def iterate(self, route, items_key, *, params=None, query=None, limit=1000, empty_page_ends=True):
         """The items of a paged list, one page read at a time, so a caller that stops early reads no further page.
 
-        Stops on an empty next (some lists end with "") or an empty page; fails on a repeated cursor.
+        Stops on an empty next (some lists end with "") or, unless empty_page_ends is False, an empty page; fails on a
+        repeated cursor. A list that stops a page after visiting a number of records, as a Frozen job list does, can
+        answer an empty page that is not the last, so its reader passes False.
         """
         url, seen = route.url(params, {**(query or {}), "limit": limit}), set()
         while url:
@@ -470,7 +477,7 @@ class QumuloClient:
             seen.add(url)
             page = self.get(url).data
             batch = page.get(items_key) or []
-            if not batch:
+            if not batch and empty_page_ends:
                 break
             yield from batch
             url = (page.get("paging") or {}).get("next")

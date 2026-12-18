@@ -10,7 +10,7 @@ version_added: 0.1.0
 author: Qumulo, Inc. (@Qumulo)
 description:
   - Creates, changes or removes one NFS export. The export is found by its export path, and by its tenant when
-    O(tenant) or O(tenant_id) is set, never by its id. With O(tenants) the module does this once for each tenant named.
+    O(tenant) is set, never by its id. With O(tenants) the module does this once for each tenant named.
   - Options left unset are not managed, so an existing export keeps the values it has.
   - A newly formed cluster has an export at C(/).
 options:
@@ -31,8 +31,8 @@ options:
       - A create makes the export in this tenant. Without a tenant, the create names none, and the cluster chooses one.
       - Outside check mode, a name that no tenant has fails, and the message lists the tenants. In check mode such a
         name is taken as a tenant an earlier task creates, so a create is reported as a change with a note in RV(notes),
-        and the result shows the export with that name and a V(null) C(tenant_id). With O(state=absent) such a name is
-        satisfied, and the task changes nothing.
+        and the result shows the export under that name. With O(state=absent) such a name is satisfied, and the task
+        changes nothing.
       - Needs the tenant list, which needs PRIVILEGE_TENANT_READ; a failure to read it fails the task.
     type: str
   tenants:
@@ -50,23 +50,9 @@ options:
         with the tenant's name in quotes, as in C(tenant 'eng':). Outside check mode, when earlier tenants were already
         changed, the message ends with C(; the task had already changed tenant 'eng'), or C(tenants 'a' and 'b'), and
         the result has C(changed) true.
-      - Mutually exclusive with O(tenant) and with O(tenant_id).
+      - Mutually exclusive with O(tenant).
     type: list
     elements: str
-  tenant_id:
-    description:
-      - Deprecated, and removed in release 0.3.0 of this collection; use O(tenant). The id of the tenant the export
-        belongs to.
-      - Accepted beside O(tenant) when both name one tenant, so an export read with M(qumulo.cluster.nfs_info) can be
-        given back, and refused when they differ, naming both.
-      - With O(state=absent), when no tenant has the name in O(tenant) and none has this id, the task changes nothing;
-        when this id belongs to a tenant, the task is refused.
-      - Used alone, it chooses the export and goes in the body of a create. It is refused when the tenant list can be
-        read and no tenant holds the id, with the message C(tenant_id <n> is no tenant on the cluster; name its tenant
-        with tenant), and with O(state=absent) the task then changes nothing. Where the list is not offered, or the
-        user may not read it (HTTP 403), the id is used without that check.
-      - Mutually exclusive with O(tenants).
-    type: int
   state:
     description:
       - Whether the export exists. Removing an export leaves its directory and data in place.
@@ -346,10 +332,9 @@ nfs_export:
     - The export after the task, with the option names above; an empty dict after O(state=absent).
     - In check mode, and when nothing is written, it is the export as read with the task's options laid over it.
       A create in check mode returns only the options the task set.
-    - Each export carries C(tenant), its tenant's name, before C(tenant_id), which is deprecated with O(tenant_id).
-      C(tenant) is V(null) when the tenant list does not name the id, and, in a task without O(tenant) or O(tenants),
-      when the cluster does not offer the list or the user may not read it (HTTP 403). In check mode a tenant that an
-      earlier task creates shows its name there, with a V(null) C(tenant_id).
+    - Each export carries C(tenant), its tenant's name. C(tenant) is V(null) when the tenant list does not name the
+      export's tenant, and, in a task without O(tenant) or O(tenants), when the cluster does not offer the list or the
+      user may not read it (HTTP 403). In check mode a tenant that an earlier task creates shows its name there.
     - With O(tenants) it is a dict keyed by tenant name, each value the export of that tenant as above, and V({}) for
       a tenant that has none.
     - O(restrictions[].require_tls) appears in a restriction when the cluster reports it. When the task sets
@@ -359,7 +344,6 @@ nfs_export:
   sample:
     export_path: /projects
     tenant: Default
-    tenant_id: 1
     fs_path: /data/projects
     description: Project data
     fields_to_present_as_32_bit: []
@@ -383,7 +367,7 @@ notes:
   sample: ["tenant 'finance' does not exist yet; an earlier task is expected to create it"]
 diff:
   description:
-    - The export before and after the task, with the option names above, and C(tenant) before C(tenant_id).
+    - The export before and after the task, with the option names above and C(tenant), its tenant's name.
     - With O(tenants), C(before) and C(after) each map a tenant's name to the export, V({}) where it is missing.
   returned: when the task runs with diff mode on
   type: dict
@@ -428,7 +412,6 @@ ARGUMENT_SPEC = {
     "export_path": {"type": "str", "required": True},
     "tenant": {"type": "str"},
     "tenants": {"type": "list", "elements": "str"},
-    "tenant_id": {"type": "int", "removed_in_version": "0.3.0", "removed_from_collection": "qumulo.cluster"},
     "state": {"type": "str", "choices": ["present", "absent"], "default": "present"},
     "fs_path": {"type": "str"},
     "create_fs_path": {"type": "bool", "default": False},
@@ -456,7 +439,7 @@ ARGUMENT_SPEC = {
 
 
 def main():
-    module = qumulo_module(ARGUMENT_SPEC, mutually_exclusive=[["tenant", "tenants"], ["tenant_id", "tenants"]])
+    module = qumulo_module(ARGUMENT_SPEC, mutually_exclusive=[["tenant", "tenants"]])
     run(module, lambda client: run_scoped(module, client, NfsExport))
 
 

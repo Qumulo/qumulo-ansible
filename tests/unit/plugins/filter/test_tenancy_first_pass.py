@@ -46,20 +46,18 @@ def test_tenant_1_named_default_goes_first_wherever_the_inventory_lists_it():
 
 
 def test_the_flat_networks_step_2_leaves_in_tenant_1_go_with_it_alone():
-    # Tenant 1's by its name or tenant_id 1, with no tenant, or with a tenant_id the formed edge lacks, which step 2 drops.
-    # The pass sends each with no tenant, which in a run of one tenant is tenant 1. Another tenant's stays for step 3.
+    # Tenant 1's by its name, or with no tenant. The pass sends each with no tenant, which in a run of one tenant is
+    # tenant 1. Another tenant's stays for step 3.
     own = {**HOST0, "tenant": "it-one"}
-    by_id = {"id": 3, "name": "by-id", "type": "HOST", "tenant_id": 1}
     unnamed = {"id": 4, "name": "unnamed", "type": "HOST"}
-    stale_id = {"id": 6, "name": "stale-id", "type": "HOST", "tenant_id": 2}
     other = {"id": 5, "name": "other", "type": "HOST", "tenant": "it-second"}
-    network = {"frontend_networks": [own, by_id, unnamed, stale_id, other]}
+    network = {"frontend_networks": [own, unnamed, other]}
 
     result = tenancy_first_pass([{"name": "it-one", "previous_name": "Default"}, {"name": "it-second"}], FORMED, NO_NETWORK, network)
 
     assert result == {
         "tenants": [{"name": "it-one", "previous_name": "Default"}],
-        "network": {"frontend_networks": [HOST0, {"id": 3, "name": "by-id", "type": "HOST"}, unnamed, {"id": 6, "name": "stale-id", "type": "HOST"}]},
+        "network": {"frontend_networks": [HOST0, unnamed]},
     }
 
 
@@ -117,7 +115,7 @@ def test_an_undeclared_tenant_1_goes_first_with_its_flat_network(named):
         pytest.param([{"name": "it-one", "previous_name": "Default", "networks": [HOST0]}], NO_NETWORK, id="a rename alone"),
         pytest.param(
             [{"name": "Default", "networks": [HOST0]}, SECOND],
-            {"managed_interfaces": None, "frontend_networks": [{"id": 0, "name": "Default", "type": "HOST", "tenant_id": 1}]},
+            {"managed_interfaces": None, "frontend_networks": [{"id": 0, "name": "Default", "type": "HOST", "tenant": "Default"}]},
             id="a frontend network already",
         ),
         pytest.param(

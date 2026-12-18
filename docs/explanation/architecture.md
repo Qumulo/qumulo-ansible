@@ -320,7 +320,8 @@ Step 12, the encryption key store (`encryption_key_store`), is not in this relea
 A primary group must exist before its users, so groups come first without members, then the users, then the members.
 The keytab of a standalone Kerberos KDC goes before the join, because the cluster refuses a join while it holds a keytab
 and a keytab once it is joined (G-KRB-AD), so a keytab declared absent beside a join is deleted first.
-The Kerberos setting comes after the keytab, since deleting the keytab turns that setting's mapping off (QUIRK-161).
+The Kerberos setting comes after the keytab, since before Qumulo Core 7.11.2 deleting the keytab turns that setting's
+mapping off (QUIRK-161).
 The domain join (step 14) needs DNS, time and the name from the steps above.
 Time's `use_ad_for_primary` takes effect only once the cluster has joined a domain, so it is set after the join.
 The user-defined mappings need the join, and so do identity attributes whose trustees name the domain (`ad:`).

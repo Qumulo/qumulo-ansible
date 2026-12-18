@@ -29,7 +29,7 @@ KEYTAB = Route(
     "/v1/auth/kerberos-keytab",
     ("GET", "PUT", "DELETE"),
     etag="omit",
-    why="the GET's ETag is the same whatever the keytab, and a write with it answers 412 once one is held (QUIRK-160)",
+    why="before Qumulo Core 7.11.2, the GET's ETag is the same whatever the keytab, and a write with it answers 412 once one is held (QUIRK-160)",
 )
 SETTINGS = Route("/v1/auth/kerberos-settings", ("GET", "PUT"))
 MAPPING = "use_alt_security_identities_mapping"
@@ -255,8 +255,8 @@ class KerberosKeytab(Resource):
         try:
             self.client.put(KEYTAB, raw=self.data)
         except QumuloApiError as e:
-            # The description can quote the keytab (QUIRK-163), so only the status and class are reported, with a reason
-            # of the module's own for the classes it knows.
+            # Before Qumulo Core 7.11.2 the description can quote the keytab (QUIRK-163), so only the status and class are
+            # reported, with a reason of the module's own for the classes it knows.
             if e.is_("keytab_parse_error"):
                 reason = "the cluster could not read the keytab"
             elif e.is_(JOINED_ERROR):
@@ -272,7 +272,8 @@ class KerberosKeytab(Resource):
         self.client.delete(KEYTAB)
 
     def settle_absent(self):
-        """Turn the mapping back on when the DELETE turned it off (QUIRK-161); a lost DELETE's reconcile runs this too.
+        """Turn the mapping back on when the DELETE turned it off, as it does before 7.11.2 (QUIRK-161); a lost DELETE's
+        reconcile runs this too.
 
         A keytab still held means a lost DELETE that did not happen, which turned nothing off: the reconcile then fails,
         and a rerun deletes and puts the setting back.

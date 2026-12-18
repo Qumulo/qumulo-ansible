@@ -1412,6 +1412,59 @@ def test_a_task_of_one_of_our_roles_on_a_play_host_without_connection_variables_
     assert HEADER_PASSWORD not in repr(ran.result)
 
 
+def routed(module):
+    """What the module loader resolves the task's action to: one of the collection's modules routed to the plugin."""
+    return SimpleNamespace(resolved=True, resolved_fqcn=f"qumulo.cluster.{module}", action_plugin="qumulo.cluster.cluster_connection")
+
+
+@pytest.mark.parametrize(
+    ("module", "args", "message"),
+    [
+        pytest.param(
+            "smb_share",
+            {"share_name": "projects", "tenant_id": 2},
+            "tenant_id was removed in release 0.3.0 of qumulo.cluster; name the tenant with tenant, or with tenants for several",
+            id="smb_share",
+        ),
+        pytest.param(
+            "nfs_export",
+            {"cluster": "bravo", "export_path": "/projects", "tenant_id": 2},
+            "tenant_id was removed in release 0.3.0 of qumulo.cluster; name the tenant with tenant, or with tenants for several",
+            id="nfs_export naming a cluster",
+        ),
+        pytest.param(
+            "network_config",
+            {"frontend_networks": [{"id": 1, "name": "Default", "type": "HOST", "tenant_id": 1}]},
+            "frontend_networks[0] sets tenant_id, which was removed in release 0.3.0 of qumulo.cluster; name a network's tenant with tenant, "
+            "or leave tenant out to keep the tenant the cluster reports",
+            id="network_config",
+        ),
+    ],
+)
+def test_a_removed_option_is_refused_before_any_connection_is_filled_and_runs_no_module(inventory, module, args, message):
+    ran = run_action(inventory, "alpha", args, module=routed(module))
+
+    assert ran.result == {"failed": True, "msg": message}
+    assert ran.runs == []
+
+
+def test_the_removed_option_s_refusal_comes_before_the_connection_s(inventory):
+    """hotel has no connection variables, so a task of our role there would get the connection refusal, were it first."""
+    ran = run_action(inventory, "hotel", {"share_name": "projects", "tenant_id": 2}, module=routed("smb_share"), role=role_of("qumulo.cluster"))
+
+    assert ran.result == {
+        "failed": True,
+        "msg": "tenant_id was removed in release 0.3.0 of qumulo.cluster; name the tenant with tenant, or with tenants for several",
+    }
+    assert ran.runs == []
+
+
+def test_a_task_that_gives_no_removed_option_runs_its_module(inventory):
+    ran = run_action(inventory, "alpha", {"share_name": "projects", "tenant": "eng"}, module=routed("smb_share"))
+
+    assert [run["module_args"]["tenant"] for run in ran.runs] == ["eng"]
+
+
 @pytest.mark.parametrize(
     "role",
     [None, role_of("myorg.storage"), role_of(None)],

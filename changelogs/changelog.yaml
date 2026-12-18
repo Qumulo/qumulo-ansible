@@ -1727,8 +1727,8 @@ releases:
           comes, and the upgrade's lock lease allows for it.
         - Networks and tenants - Before any write, the baseline now refuses a STATIC
           network with no ``ip_ranges``, a HOST network with a netmask and no floating
-          range, and, with two or more tenants, a tenant's network on no frontend interface.
-          Each message says how to change the listing.
+          range, and, with two or more tenants, a tenant's network on no frontend
+          interface. Each message says how to change the listing.
         - Passwords - In ``admin_password_rotate.yml``, a proxy's 401 to a read before
           the login no longer counts as the new password being refused. The login
           task now fails with the ``cluster_guard`` message, and nothing is changed.
@@ -1773,8 +1773,8 @@ releases:
           it. Run that command after the upgrade, then remove the locks the warning
           names.
         - 'Waits - A wait whose polls get no answer now quotes ``<address> unreachable:
-          <reason>``, not a retry limit of 0s, which pointed at ``retry_timeout``, a
-          setting no wait uses.'
+          <reason>``, not a retry limit of 0s, which pointed at ``retry_timeout``,
+          a setting no wait uses.'
       known_issues:
         - Forks - with fewer forks than hosts, a queued host's wait for its spoke
           in ``portal_pair``, which the baseline runs, can time out early. Set ``-f``
@@ -1828,10 +1828,10 @@ releases:
           spoke writes the hub has not received.
       release_summary: 0.2.2 is a bug-fix release. It fixes clones that name a removed
         tenant, the network and connection checks of the rebuild preflight, the messages
-        of restore locks, ``portal_hub``'s writes after a lost connection, and the messages
-        and timeouts of waits, and so closes several of 0.2.1's known issues. It was
-        tested on Qumulo Core 7.10.0.3 to 7.11.1 and is still a pre-release that is
-        not supported for production use.
+        of restore locks, ``portal_hub``'s writes after a lost connection, and the
+        messages and timeouts of waits, and so closes several of 0.2.1's known issues.
+        It was tested on Qumulo Core 7.10.0.3 to 7.11.1 and is still a pre-release
+        that is not supported for production use.
     fragments:
       - 584-preflight-one-tenant-verdicts.yml
       - 625-clone-earlier-release-host-vars.yml
@@ -1852,3 +1852,176 @@ releases:
       - 827-documentation-only-ci.yml
       - release-summary.yml
     release_date: '2026-12-08'
+  0.3.0:
+    changes:
+      breaking_changes:
+        - 'cluster_baseline, edge_rebuild - ``tenant_id`` on an inventory''s share,
+          export or network is refused before any change. Remove it, and where its
+          refusal says, write ``tenants: [<name>]`` on a flat share or export or ``tenant:
+          <name>`` on a flat network in its place.'
+        - network_info, network_config - the network document, and network_config's
+          result and diff, no longer carry ``tenant_id``, apart from ``expected``
+          and ``observed``. Read each network's ``tenant``, and ``tenant_info`` for
+          the networks each tenant holds.
+      bugfixes:
+        - Network, DNS and tenants - ``authoritative_dns`` refuses an ``fqdn`` over
+          241 characters, counted with its final dot, on every release and before
+          any request, where it took up to 253 without the dot and Qumulo Core 7.11.2
+          refused the write.
+        - Waits - When ``replication_target``'s wait for ESTABLISHED runs out after
+          the target stopped answering, the failure now gives the state as last read,
+          says nothing has been read since and quotes the last failed read, instead
+          of saying the record is still in that state.
+        - portal_pair, edge_rebuild - when the edge is lost, a decommission or a rebuild's
+          drain no longer waits the whole timeout for a pause that finished just before
+          ``portal_hub``'s first read; it fails that wait after the 60-second grace
+          and goes on to the deletes.
+      known_issues:
+        - Bridges - object portal bridges and Frozen bridges are a preview feature of Qumulo
+          Core and may change in later releases. A cluster can create one only when its license
+          includes bridges or, for an object portal bridge, when Qumulo has set the cluster
+          up for them, so ask Qumulo to enable them.
+        - Forks - with fewer forks than hosts, a queued host's wait for its spoke
+          in ``portal_pair``, which the baseline runs, can time out early. Set ``-f``
+          to the host count or more.
+        - Frozen bridges - no thaw that ``frozen_job`` starts has yet run to its end against
+          a cluster. Try a thaw on a few files first, and read the job with ``bridge_info``.
+        - Frozen bridges - they are not yet supported on Cloud Native Qumulo on Azure. Use
+          them on Cloud Native Qumulo on AWS.
+        - 'New portal pauses - a pause soon after another task''s ``wait: false``
+          accept, or after an interrupted accept and pause, is refused if the link
+          takes over a minute to come up. Run again once ACTIVE.'
+        - Rebuild connection - a replay run alone, or a rebuild on managed networking
+          to two or more tenants or of an edge with no managed interfaces, checks
+          that it keeps its connection only after the destroy. Keep ``qumulo_allow_management_disruption``
+          off so the replay stops before cutting itself off.
+        - Restored owners - local users' and groups' files replicate by NFS id, so
+          a restored file finds its owner only by id. Give users a ``uid`` and groups
+          a ``gid``, and turn on ``map_local_ids_to_nfs_ids``.
+        - Role wait timeouts - when ``replication_pair_wait_timeout`` runs out on
+          the wait for the source's record, the task fails with no message that names
+          the timeout. Raise the timeout and run again.
+        - S3 key rotation - ``s3_access_key`` removes a key before it makes the new
+          one, so clients lose access until they hold the new secret. Make a second
+          key by hand and move clients to it first.
+        - Second clone - recloning a target 0.1.0 cloned is usually refused with ``holds
+          other host_vars than this clone writes``, and so can one 0.2.0 or 0.2.1
+          cloned beside an inventory that removes a tenant the target lacks. Remove
+          the file and rerun with ``-e clone_edge_allow_configured_target=true``.
+        - Second tenant - creating a second tenant, or deleting down to one, rebinds
+          every listener and ends every NFS and replication connection on the cluster.
+          Make such a change in a maintenance window.
+        - Shared controllers - a host's restore directory is owner-only, so once one
+          user makes it, other users' restores and upgrades of that host fail. Run
+          them all as one user, or give each user their own inventory and artifact
+          directories.
+        - Spoke root proposals after a lost write - after a write whose answer is
+          lost, ``portal_spoke`` sends none of the root proposals after it, even when
+          the write landed. Run the task again.
+        - Static routes - creating a tenant, or binding a network to a tenant, removes
+          the static routes of every node, which the collection does not manage. Add
+          the routes again afterwards.
+        - Unlicensed edges - Qumulo Core does not upgrade an edge whose license expired,
+          or with none 30 days after forming. First run ``edge_license_complete.yml``
+          with its ``qumulo_capacity.license_document``.
+        - Unreachable spokes - a read-only drain, an unpause and some decommissions
+          of a paused portal wait out the whole timeout. Restore the link, or lower
+          ``wait_timeout`` or ``portal_pair_wait_timeout``.
+      minor_changes:
+        - Capture, adopt and clone - A capture lists each bridge in ``left_out`` from
+          Qumulo Core 7.11.0, since it never writes bridges, and writes one line instead
+          when the API user lacks ``PRIVILEGE_PORTAL_SPOKE_READ`` to list them.
+        - Network, DNS and tenants - From Qumulo Core 7.11.2, ``authoritative_dns``
+          sends its PATCH with ``If-Match``. When another client changes the settings
+          between the task's read and its write, the task builds its write and diff
+          again on a new read, up to three attempts.
+        - 'portal_hub - new option ``pause_seen_at``, which ``portal_pair`` passes:
+          the UTC time just before its read that showed the portal PAUSING. The module
+          names a time it does not trust in ``notes`` or at the end of a failure,
+          and the role''s note of a drained wait repeats that.'
+      release_summary: 0.3.0 adds object portal bridges, which show the objects of
+        an AWS S3 bucket or an Azure Blob container as files on a Cloud Native Qumulo
+        cluster, with ``object_portal_bridge``, ``object_portal_refresh`` and ``bridge_info``.
+        It also adds Frozen bridges, which archive files to an S3 bucket's archive
+        class, with ``frozen_bridge``, ``frozen_job`` and ``frozen_delete``. Both
+        need Qumulo Core 7.11.0 or later and are a preview feature of Qumulo Core,
+        and Frozen bridges are not yet supported on Cloud Native Qumulo on Azure.
+        The release removes the deprecated ``tenant_id`` option from ``smb_share``,
+        ``nfs_export`` and ``network_config``, so use ``tenant`` or ``tenants``, and
+        fixes the wait of a decommission or a rebuild's drain for a lost edge whose
+        pause had just finished, and the message of ``replication_target``'s wait.
+        It was tested on Qumulo Core 7.10.0.4, 7.11.0 and 7.11.1 and is still
+        a pre-release that is not supported for production use.
+      removed_features:
+        - network_config - the ``tenant_id`` suboption of ``frontend_networks`` is
+          removed. Name a network's tenant with ``tenant``; a task that still sets
+          ``tenant_id`` fails before any request.
+        - smb_share, nfs_export - the ``tenant_id`` option is removed, and so is the
+          ``tenant_id`` of the shares and exports these modules, ``smb_info`` and
+          ``nfs_info`` return. Name the tenant with ``tenant``, or ``tenants`` for
+          several; a task that still sets the option fails before any request.
+    fragments:
+      - 138-bridges.yml
+      - 138-cnq-azure-lane.yml
+      - 138-cnq-bridge-probe.yml
+      - 138-cnq-bridge-queues.yml
+      - 138-cnq-bridges-input.yml
+      - 138-cnq-build-input.yml
+      - 138-matrix-bridge-queues.yml
+      - 646-portal-pause-seen-at.yml
+      - 838-license-target-monitoring.yml
+      - 839-replication-target-wait-unanswered.yml
+      - 843-release-verify-equivalence.yml
+      - 846-authoritative-dns-7-11-2.yml
+      - 846-core-7-11-2-quirk-pins.yml
+      - 846-edge-diag-entrypoint-traceback.yml
+      - 859-network-address-ledger.yml
+      - 865-forks-clock-tests.yml
+      - 873-authoritative-dns-if-match.yml
+      - 876-authoritative-dns-fqdn-241.yml
+      - 892-overflow-after-5.yml
+      - 892-overflow-main-failure.yml
+      - 892-overflow-record.yml
+      - 892-overflow-recorder.yml
+      - 892-overflow-review-fixes.yml
+      - 892-overflow-routing.yml
+      - 892-overflow-spike-choice.yml
+      - 892-overflow-watcher.yml
+      - 892-spot-runners-existing-vpc.yml
+      - 892-spot-runners-managed-policy.yml
+      - 892-spot-runners.yml
+      - 896-dependabot.yml
+      - 897-dependabot.yml
+      - 898-dependabot.yml
+      - 900-spike-s2-s4.yml
+      - 905-staggered-idle-retire.yml
+      - 906-restore-files-order.yml
+      - 913-rerun-lost-continue-on-error.yml
+      - 919-remove-tenant-id.yml
+      - 931-ledger-since.yml
+      - release-summary.yml
+    modules:
+      - description: Read a Qumulo cluster's bridges, its bridge availability, and
+          its Frozen jobs and deletes.
+        name: bridge_info
+        namespace: ''
+      - description: Manage a Frozen bridge, a directory whose files can be archived
+          to the cloud's offline storage.
+        name: frozen_bridge
+        namespace: ''
+      - description: Start, cancel or remove a Frozen delete, which deletes files
+          and folders on a Frozen bridge.
+        name: frozen_delete
+        namespace: ''
+      - description: Start, cancel or remove a freeze or thaw job on a Frozen bridge.
+        name: frozen_job
+        namespace: ''
+      - description: Manage an object portal bridge, a directory that shows a bucket's
+          objects as files.
+        name: object_portal_bridge
+        namespace: ''
+      - description: Refresh one file or directory of an object portal bridge from
+          its bucket now.
+        name: object_portal_refresh
+        namespace: ''
+    release_date: '2026-12-17'

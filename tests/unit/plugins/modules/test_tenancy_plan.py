@@ -26,6 +26,12 @@ from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures_tenancy import TENANTS_LEFT_OUT, VLANS, listed_tenant, wire_document
 from ansible_collections.qumulo.cluster.tests.unit.plugins.module_utils.fixtures_tenancy import TWO as CAPTURED_TWO
 
+try:
+    # From 2.19 a variable that renders to omit reaches a filter as this sentinel, which ansible-core does not export.
+    from ansible._internal._templating._utils import Omit as OMIT
+except ImportError:  # before 2.19 omit reaches a filter as its placeholder text
+    OMIT = None
+
 SWITCHES = tenancy.SWITCHES
 API_HOST = "192.0.2.11"  # a node address of network 1, which Default holds
 
@@ -322,13 +328,84 @@ def test_tenant_on_a_nested_entry_is_refused(run_module, nested, place):
     assert refusals(result) == [f"{place} sets tenant, but an entry under a tenant belongs to that tenant. Remove tenant."]
 
 
-def test_tenants_with_tenant_id_on_a_flat_entry_is_refused(run_module):
-    result = plan(run_module, tenants=[entry("Default")], nfs_exports=[export("/home", tenants=["Default"], tenant_id=1)])
+# Release 0.3.0 removed tenant_id (FR-031, issue #919): step 2 refuses it, naming what to write in its place.
+REMOVED = "which release 0.3.0 of qumulo.cluster removed"
+KEEP_THE_CLUSTER_S = " Or leave tenant out to keep the tenant the cluster reports."
 
-    assert refusals(result) == ["qumulo_nfs_exports[0] (/home) sets both tenants and tenant_id; name its tenants once, with tenants."]
+
+@pytest.mark.parametrize("keys", [{"tenant_id": 1}, {"tenant_id": 1, "tenants": ["Default"]}, {"tenant_id": 1, "tenant": "Default"}])
+def test_tenant_id_on_a_flat_entry_is_refused_naming_the_tenant_to_write(run_module, keys):
+    result = plan(run_module, tenants=[entry("Default"), entry("finance")], nfs_exports=[export("/home", **keys)])
+
+    assert refusals(result) == [f"qumulo_nfs_exports[0] (/home) sets tenant_id 1, {REMOVED}. Write tenants: [Default] in its place."]
 
 
-@pytest.mark.parametrize("keys", [{"tenant": "Default"}, {"tenant": "Default", "tenant_id": 1}, {"tenant": "Default", "tenants": ["Default"]}])
+@pytest.mark.parametrize("value", [None, ""])
+def test_a_tenant_id_that_is_null_or_empty_reads_as_unset(run_module, value):
+    """ansible-core 2.16 renders a template that gives null as "", so "" is no tenant_id, as null is."""
+    result = plan(
+        run_module,
+        tenants=[entry("Default"), entry("finance", smb_shares=[share("ledger", tenant_id=value)])],
+        smb_shares=[share("home", tenants=["Default"], tenant_id=value)],
+        network={"frontend_networks": [net(1, "Default", tenant_id=value)]},
+    )
+
+    assert not any("tenant_id" in message for message in refusals(result)), refusals(result)
+
+
+@pytest.mark.parametrize(
+    ("value", "given"),
+    [
+        pytest.param(None, False, id="null"),
+        pytest.param("", False, id="empty"),
+        pytest.param("__omit_place_holder__5d4a2b1c", False, id="omit on 2.16"),
+        pytest.param(OMIT, False, id="omit from 2.19", marks=pytest.mark.skipif(OMIT is None, reason="ansible-core before 2.19 has no omit sentinel")),
+        pytest.param(0, True, id="zero"),
+        pytest.param(2, True, id="an id"),
+        pytest.param("2", True, id="an id as text"),
+    ],
+)
+def test_gives_tenant_id_reads_null_empty_and_omit_as_unset(value, given):
+    """A module never receives a key that templates to omit, but a filter does: as its placeholder text before 2.19 and
+    as a sentinel from 2.19."""
+    assert planning.gives_tenant_id({"share_name": "home", "tenant_id": value}) is given
+    assert planning.gives_tenant_id({"share_name": "home"}) is False
+
+
+def test_a_tenant_id_templated_to_text_names_its_tenant_as_an_integer_would(run_module):
+    """The role's spec takes the key as raw, and a template renders to text on ansible-core before 2.19."""
+    result = plan(run_module, tenants=[entry("Default"), entry("finance")], smb_shares=[share("home", tenant_id="1")])
+
+    assert refusals(result) == [f"qumulo_smb_shares[0] (home) sets tenant_id 1, {REMOVED}. Write tenants: [Default] in its place."]
+
+
+def test_tenant_id_on_a_flat_entry_names_the_tenant_after_the_renames(run_module):
+    result = plan(run_module, tenants=[entry("Main", previous_name="Default")], smb_shares=[share("home", tenant_id=1)])
+
+    assert refusals(result) == [f"qumulo_smb_shares[0] (home) sets tenant_id 1, {REMOVED}. Write tenants: [Main] in its place."]
+
+
+def test_a_tenant_id_no_tenant_on_the_cluster_has_is_refused_without_a_name(run_module):
+    """Tenant ids are never reused, so the id names no tenant."""
+    result = plan(run_module, tenants=[entry("Default")], nfs_exports=[export("/home", tenant_id=9)])
+
+    assert refusals(result) == [
+        f"qumulo_nfs_exports[0] (/home) sets tenant_id 9, {REMOVED}, and no tenant on the cluster has that id. Name the entry's tenants with tenants."
+    ]
+
+
+def test_an_old_inventory_s_tenant_id_on_a_single_tenant_cluster_is_refused_too(run_module):
+    """US4-4 as release 0.3.0 has it: an inventory with no qumulo_tenants is refused for tenant_id, before any write."""
+    result = plan(run_module, smb_shares=[share("home", tenant_id=1)], nfs_exports=[export("/home", tenant_id=1)])
+
+    assert refusals(result) == [
+        f"qumulo_smb_shares[0] (home) sets tenant_id 1, {REMOVED}. Write tenants: [Default] in its place.",
+        f"qumulo_nfs_exports[0] (/home) sets tenant_id 1, {REMOVED}. Write tenants: [Default] in its place.",
+    ]
+    assert "smb" not in result and "network" not in result
+
+
+@pytest.mark.parametrize("keys", [{"tenant": "Default"}, {"tenant": "Default", "tenants": ["Default"]}])
 def test_tenant_on_a_flat_share_is_refused_for_tenants(run_module, keys):
     """Question 8: an inventory names a flat entry's tenants one way, with tenants."""
     result = plan(run_module, tenants=[entry("Default")], smb_shares=[share("home", **keys)])
@@ -336,39 +413,25 @@ def test_tenant_on_a_flat_share_is_refused_for_tenants(run_module, keys):
     assert refusals(result) == ["qumulo_smb_shares[0] (home) sets tenant, which a qumulo_smb_shares entry does not take; write tenants: [Default]."]
 
 
-def test_tenant_with_tenant_id_on_a_flat_network_is_refused(run_module):
-    result = plan(run_module, tenants=[entry("Default")], network={"frontend_networks": [net(1, "Default", tenant="Default", tenant_id=1)]})
+@pytest.mark.parametrize("keys", [{"tenant_id": 1}, {"tenant": "Default", "tenant_id": 1}])
+def test_tenant_id_on_a_flat_network_is_refused_naming_the_tenant_to_write(run_module, keys):
+    result = plan(run_module, tenants=[entry("Default")], network={"frontend_networks": [net(1, "Default", **keys)]})
 
-    assert refusals(result) == ["qumulo_network.frontend_networks[0] (network 1) sets both tenant and tenant_id; give tenant alone."]
+    assert refusals(result) == [
+        f"qumulo_network.frontend_networks[0] (network 1) sets tenant_id 1, {REMOVED}. Write tenant: Default in its place.{KEEP_THE_CLUSTER_S}"
+    ]
 
 
-@pytest.mark.parametrize(
-    ("given", "warning"),
-    [
-        (1, "the SMB share home of tenant Default: tenant_id 1 is tenant Default, the tenant it is under, so tenant_id is dropped; remove it."),
-        (9, "the SMB share home of tenant Default: tenant_id 9 is no tenant on the cluster, so tenant_id is dropped; remove it."),
-    ],
-)
-def test_tenant_id_on_a_nested_entry_naming_its_own_tenant_or_none_is_dropped_with_a_warning(run_module, given, warning):
+@pytest.mark.parametrize("given", [1, 2, 9])
+def test_tenant_id_on_a_nested_entry_is_refused_whichever_tenant_it_names(run_module, given):
     """Question 7: an entry's place under a tenant names its tenant."""
-    result = passed(plan(run_module, tenants=[entry("Default", smb_shares=[share("home", tenant_id=given)])]))
-
-    assert warning in result["warnings"]
-
-
-def test_tenant_id_on_a_nested_entry_naming_another_tenant_is_refused(run_module):
     result = plan(
         run_module,
-        tenants=[entry("Default", nfs_exports=[export("/ledger", tenant_id=2)]), entry("finance")],
+        tenants=[entry("Default", smb_shares=[share("home", tenant_id=given)]), entry("finance")],
         cluster=reads(DEFAULT, FINANCE, document=TWO),
     )
 
-    assert refusals(result) == [
-        (
-            "the NFS export /ledger of tenant Default sets tenant_id 2, which is tenant finance, but an entry under a tenant "
-            "belongs to that tenant. Move it under finance, or remove tenant_id."
-        )
-    ]
+    assert refusals(result) == [f"the SMB share home of tenant Default sets tenant_id, {REMOVED}. Remove it: an entry under a tenant belongs to that tenant."]
 
 
 def test_an_inventory_deleting_every_tenant_is_refused_naming_the_entries(run_module):
@@ -486,14 +549,14 @@ def test_two_entries_renaming_one_tenant_are_refused(run_module):
 # T1452a: the pairs each share and export entry claims (FR-037, FR-028), and steps 18, 19 and 20a.
 
 
-def held_share(name, tenant_id):
-    """A share as smb_info returns it; tenancy_plan reads share_name and tenant_id."""
-    return {"share_name": name, "fs_path": f"/{name.lower()}", "tenant": None, "tenant_id": tenant_id}
+def held_share(name, tenant):
+    """A share as smb_info returns it; tenancy_plan reads share_name and tenant, the tenant's name on the cluster."""
+    return {"share_name": name, "fs_path": f"/{name.lower()}", "tenant": tenant}
 
 
-def held_export(path, tenant_id):
-    """An export as nfs_info returns it; tenancy_plan reads export_path and tenant_id."""
-    return {"export_path": path, "fs_path": path, "tenant": None, "tenant_id": tenant_id}
+def held_export(path, tenant):
+    """An export as nfs_info returns it; tenancy_plan reads export_path and tenant, the tenant's name on the cluster."""
+    return {"export_path": path, "fs_path": path, "tenant": tenant}
 
 
 HR = tenant(3, "hr")
@@ -524,7 +587,7 @@ def test_an_absent_tenant_s_pairs_are_claimed_for_removal_by_all_and_by_a_list(r
         plan(
             run_module,
             tenants=[entry("Default"), entry("finance", state="absent"), entry("hr")],
-            cluster=reads(*THREE, shares=[held_share("home", 2), held_share("forms", 2), held_share("home", 3), held_share("forms", 3)]),
+            cluster=reads(*THREE, shares=[held_share("home", "finance"), held_share("forms", "finance"), held_share("home", "hr"), held_share("forms", "hr")]),
             smb_shares=[share("home", tenants="all"), share("forms", tenants=["finance", "hr"])],
         )
     )
@@ -558,7 +621,7 @@ def test_a_tenant_leaving_a_list_keeps_its_copy_until_an_absent_pair_claims_it(r
         plan(
             run_module,
             tenants=[entry("Default"), entry("finance"), entry("hr", smb_shares=removal.get("hr", []))],
-            cluster=reads(*THREE, shares=[held_share("forms", 2), held_share("forms", 3)]),
+            cluster=reads(*THREE, shares=[held_share("forms", "finance"), held_share("forms", "hr")]),
             smb_shares=removal.get("smb_shares", [share("forms", tenants=["finance"])]),
         )
     )
@@ -573,7 +636,7 @@ def test_a_share_of_the_entry_s_name_in_a_tenant_it_does_not_claim_gets_no_item(
         plan(
             run_module,
             tenants=[entry("Default"), entry("finance"), entry("hr")],
-            cluster=reads(*THREE, shares=[held_share("forms", 3)]),
+            cluster=reads(*THREE, shares=[held_share("forms", "hr")]),
             smb_shares=[share("forms", tenants=["finance"])],
         )
     )
@@ -616,7 +679,9 @@ def test_an_absent_tenant_s_nested_exports_are_removed_first_in_step_19(run_modu
         plan(
             run_module,
             tenants=[entry("Default"), entry("finance", state="absent", nfs_exports=[export("/ledger"), export("/ledger/2026")])],
-            cluster=reads(DEFAULT, tenant(2, "finance"), exports=[held_export("/", 1), held_export("/ledger", 2), held_export("/ledger/2026", 2)]),
+            cluster=reads(
+                DEFAULT, tenant(2, "finance"), exports=[held_export("/", "Default"), held_export("/ledger", "finance"), held_export("/ledger/2026", "finance")]
+            ),
             nfs_exports=[export("/scratch", tenants=["Default"])],
             factory_defaults={"nfs_root_export": "absent"},
         )
@@ -664,7 +729,9 @@ def test_an_absent_tenant_holding_a_share_and_an_export_no_entry_claims_is_refus
     result = plan(
         run_module,
         tenants=[entry("Default"), entry("finance", state="absent", smb_shares=[share("ledger")])],
-        cluster=reads(DEFAULT, tenant(2, "finance"), shares=[held_share("ledger", 2), held_share("audit", 2)], exports=[held_export("/x", 2)]),
+        cluster=reads(
+            DEFAULT, tenant(2, "finance"), shares=[held_share("ledger", "finance"), held_share("audit", "finance")], exports=[held_export("/x", "finance")]
+        ),
     )
 
     assert refusals(result) == [
@@ -697,45 +764,6 @@ def test_an_empty_list_or_a_repeated_name_in_tenants_is_refused(run_module, tena
     assert refusals(result) == [message]
 
 
-def test_an_old_inventory_s_tenant_id_counts_as_tenants_with_a_warning_per_entry(run_module):
-    """US4-4: a flat tenant_id: 1 on two tenants is tenants: [Default], by its name."""
-    result = passed(
-        plan(
-            run_module,
-            tenants=[entry("Default"), entry("finance")],
-            cluster=reads(DEFAULT, tenant(2, "finance")),
-            smb_shares=[share("home", tenant_id=1)],
-            nfs_exports=[export("/home", tenant_id=1)],
-        )
-    )
-
-    assert result["smb"]["shares"] == [{**share("home"), "tenants": ["Default"]}]
-    assert result["nfs"]["exports"] == [{**export("/home"), "tenants": ["Default"]}]
-    assert result["warnings"] == [
-        "qumulo_smb_shares[0] (home): tenant_id 1 is translated to tenant Default; tenant_id is deprecated, so write tenants: [Default].",
-        "qumulo_nfs_exports[0] (/home): tenant_id 1 is translated to tenant Default; tenant_id is deprecated, so write tenants: [Default].",
-    ]
-
-
-def test_a_tenant_id_is_translated_to_the_tenant_s_name_after_the_renames(run_module):
-    result = passed(plan(run_module, tenants=[entry("Main", previous_name="Default")], smb_shares=[share("home", tenant_id=1)]))
-
-    assert result["smb"]["shares"] == [{**share("home"), "tenants": ["Main"]}]
-
-
-def test_a_tenant_id_the_cluster_lacks_skips_its_entry_with_a_warning(run_module):
-    """FR-031: tenant ids are never reused, so the id names no tenant."""
-    result = passed(plan(run_module, tenants=[entry("Default")], nfs_exports=[export("/home", tenant_id=9)]))
-
-    assert result["nfs"]["exports"] == []
-    assert result["warnings"] == [
-        (
-            "qumulo_nfs_exports[0] (/home): tenant_id 9 is no tenant on the cluster, since tenant ids are never reused, "
-            "so the entry is skipped; name its tenants with tenants."
-        )
-    ]
-
-
 @pytest.mark.parametrize(
     ("entries", "expected"),
     [
@@ -749,7 +777,7 @@ def test_the_factory_files_share_absent_removes_tenant_1_s_and_no_other(run_modu
         plan(
             run_module,
             tenants=entries,
-            cluster=reads(DEFAULT, tenant(2, "finance"), shares=[held_share("Files", 1), held_share("Files", 2)]),
+            cluster=reads(DEFAULT, tenant(2, "finance"), shares=[held_share("Files", "Default"), held_share("Files", "finance")]),
             factory_defaults={"smb_files_share": "absent"},
         )
     )
@@ -797,8 +825,8 @@ def test_tenant_1_declared_absent_takes_its_factory_share_and_export_as_its_cont
                 default,
                 finance,
                 document=doc(static(1, "Default", ["192.0.2.11-14"], ["192.0.2.21-24"], tenant=2)),
-                shares=[held_share("Files", 1)],
-                exports=[held_export("/", 1)],
+                shares=[held_share("Files", "Default")],
+                exports=[held_export("/", "Default")],
             ),
             factory_defaults=factory,
         )
@@ -820,7 +848,7 @@ def test_the_order_of_step_18_s_removals_and_overrides(run_module):
                 entry("finance", smb_settings={"session_encryption": "REQUIRED"}),
                 entry("hr", state="absent", smb_shares=[share("audit")]),
             ],
-            cluster=reads(*THREE, shares=[held_share("Files", 1), held_share("audit", 3), held_share("forms", 3)]),
+            cluster=reads(*THREE, shares=[held_share("Files", "Default"), held_share("audit", "hr"), held_share("forms", "hr")]),
             smb_shares=[share("forms", tenants=["finance", "hr"]), share("tmp", tenants=["Default"], state="absent")],
             factory_defaults={"smb_files_share": "absent"},
         )
@@ -1036,8 +1064,8 @@ def test_a_network_an_absent_tenant_still_holds_after_step_3_is_refused(run_modu
     assert refusals(result) == [f"tenant finance is state: absent but holds network 2 (finance), {kept}"]
 
 
-def test_a_flat_network_whose_tenant_id_is_a_tenant_declared_absent_is_refused(run_module):
-    """Decision D24, through the tenant_id translation."""
+def test_a_flat_network_whose_tenant_id_is_a_tenant_declared_absent_is_refused_with_the_remedy_of_d24(run_module):
+    """Decision D24: writing tenant: finance would be refused in turn, so the remedy is the absent tenant's."""
     result = plan(
         run_module,
         tenants=[entry("Default"), entry("finance", state="absent")],
@@ -1047,8 +1075,8 @@ def test_a_flat_network_whose_tenant_id_is_a_tenant_declared_absent_is_refused(r
 
     assert refusals(result) == [
         (
-            "qumulo_network.frontend_networks[1] (network 2) sets tenant_id 2, which is tenant finance, and qumulo_tenants "
-            "declares finance state: absent. List the network under a tenant that stays, or leave it out so the run removes it."
+            f"qumulo_network.frontend_networks[1] (network 2) sets tenant_id 2, {REMOVED}. It names tenant finance, which qumulo_tenants "
+            "declares state: absent. List the network under a tenant that stays, or leave it out so the run removes it."
         )
     ]
 
@@ -1915,57 +1943,62 @@ def test_a_tagged_or_static_tenant_network_on_host_managed_networking_is_refused
 # The flat forms that carry tenants over (FR-012, FR-031).
 
 
-def test_a_pre_feature_network_with_tenant_ids_on_two_tenants_carries_each_tenant_by_name(run_module):
-    """An old inventory, with no qumulo_tenants, on a two-tenant cluster: not refused."""
-    result = passed(
-        plan(run_module, cluster=reads(DEFAULT, FINANCE, document=TWO), network={"frontend_networks": [{**INV1, "tenant_id": 1}, {**FLAT2, "tenant_id": 2}]})
+def test_a_pre_feature_network_with_tenant_ids_on_two_tenants_is_refused_naming_each_tenant(run_module):
+    """An old inventory, with no qumulo_tenants, on a two-tenant cluster."""
+    result = plan(
+        run_module, cluster=reads(DEFAULT, FINANCE, document=TWO), network={"frontend_networks": [{**INV1, "tenant_id": 1}, {**FLAT2, "tenant_id": 2}]}
     )
 
-    assert result["network"]["frontend_networks"] == [option(INV1, "Default"), option(FLAT2, "finance")]
-    assert result["network_changes"] is False
-    assert result["warnings"] == [
-        "qumulo_network.frontend_networks[0] (network 1): tenant_id 1 is translated to tenant Default; tenant_id is deprecated, so write tenant: Default.",
-        "qumulo_network.frontend_networks[1] (network 2): tenant_id 2 is translated to tenant finance; tenant_id is deprecated, so write tenant: finance.",
+    assert refusals(result) == [
+        f"qumulo_network.frontend_networks[0] (network 1) sets tenant_id 1, {REMOVED}. Write tenant: Default in its place.{KEEP_THE_CLUSTER_S}",
+        f"qumulo_network.frontend_networks[1] (network 2) sets tenant_id 2, {REMOVED}. Write tenant: finance in its place.{KEEP_THE_CLUSTER_S}",
     ]
 
 
-def test_a_flat_network_s_tenant_id_draws_the_module_s_warning_alone():
-    """US2-11 warns once per entry, so the option leaves Ansible's own deprecation warning of tenant_id to network_config."""
+def test_a_flat_network_s_tenant_id_is_taken_only_to_be_refused():
+    """The option takes any value, so that step 2 refuses tenant_id by name rather than Ansible refusing an unknown key."""
     options = tenancy_plan.ARGUMENT_SPEC["network"]["options"]["frontend_networks"]["options"]
 
-    assert options["tenant_id"] == {"type": "int"}
+    assert options["tenant_id"] == {"type": "raw"}
 
 
-def test_a_backend_network_s_tenant_id_is_dropped_with_a_warning_and_sent_with_no_tenant(run_module):
-    """FR-013, FR-031: an old capture writes one."""
+def test_a_backend_network_s_tenant_id_is_refused_saying_to_leave_tenant_out(run_module):
+    """FR-013: a backend network takes no tenant, so step 2 would refuse tenant: Default there too."""
     default = tenant(1, "Default", networks=[1, 4])
     document = doc(NET1, static(4, "backend", ["10.0.0.11-14"], tenant=1), backend=BACKEND, tenants=(default,))
-    result = passed(
-        plan(
-            run_module,
-            tenants=[entry("Default")],
-            cluster=reads(default, document=document),
-            network={"frontend_networks": [INV1, {**INV4, "tenant_id": 1}]},
-        )
+    result = plan(
+        run_module, tenants=[entry("Default")], cluster=reads(default, document=document), network={"frontend_networks": [INV1, {**INV4, "tenant_id": 1}]}
     )
 
-    assert result["network"]["frontend_networks"] == [INV1, INV4]
-    assert result["network_changes"] is False
-    assert result["warnings"] == [
-        "qumulo_network.frontend_networks[1] (network 4): network 4 is on the backend bond, which takes no tenant, so tenant_id 1 is dropped."
+    assert refusals(result) == [
+        (
+            f"qumulo_network.frontend_networks[1] (network 4) sets tenant_id 1, {REMOVED}. Remove it and leave tenant out: network 4 is on "
+            "the backend bond, which takes no tenant."
+        )
     ]
 
 
-def test_a_flat_network_s_tenant_id_the_cluster_lacks_is_dropped_with_a_warning_and_the_entry_kept(run_module):
-    """FR-031: the network keeps the tenant the cluster reports."""
-    result = passed(plan(run_module, tenants=[entry("Default")], network={"frontend_networks": [{**INV1, "tenant_id": 9}]}))
+@pytest.mark.parametrize(
+    "interfaces",
+    [{"frontend_vlans": [{"networks": [3]}]}, {"backend_bond_config": "bond1"}, {"backend_bond_config": {"networks": 4}}],
+    ids=["a VLAN without vlan_id", "a bond that is not a dict", "bond networks that are not a list"],
+)
+def test_malformed_interfaces_beside_a_flat_network_s_tenant_id_leave_the_tenant_id_refusal(run_module, interfaces):
+    """The backend bond cannot be read from them, so the refusal takes no network as on it, rather than failing."""
+    result = plan(run_module, tenants=[entry("Default")], network={"frontend_networks": [{**INV1, "tenant_id": 1}], "managed_interfaces": interfaces})
 
-    assert result["network"]["frontend_networks"] == [INV1]
-    assert result["bindings"] == {"1": "Default"}
-    assert result["warnings"] == [
+    assert refusals(result) == [
+        f"qumulo_network.frontend_networks[0] (network 1) sets tenant_id 1, {REMOVED}. Write tenant: Default in its place.{KEEP_THE_CLUSTER_S}"
+    ]
+
+
+def test_a_flat_network_s_tenant_id_the_cluster_lacks_is_refused_without_a_name(run_module):
+    result = plan(run_module, tenants=[entry("Default")], network={"frontend_networks": [{**INV1, "tenant_id": 9}]})
+
+    assert refusals(result) == [
         (
-            "qumulo_network.frontend_networks[0] (network 1): tenant_id 9 is no tenant on the cluster, since tenant ids are "
-            "never reused, so it is dropped and the network keeps the tenant the cluster reports; name its tenant with tenant."
+            f"qumulo_network.frontend_networks[0] (network 1) sets tenant_id 9, {REMOVED}, and no tenant on the cluster has that id. Name "
+            f"the network's tenant with tenant.{KEEP_THE_CLUSTER_S}"
         )
     ]
 
@@ -2136,13 +2169,13 @@ def test_without_qumulo_tenants_a_new_flat_network_goes_to_the_only_tenant(run_m
 
 
 def test_without_qumulo_tenants_flat_shares_exports_and_the_factory_options_are_the_only_tenant_s(run_module):
-    """A flat tenant_id is translated with a warning, and the factory absent claims the share for tenant 1."""
+    """A flat entry names the only tenant, and the factory absent claims the share for tenant 1."""
     result = passed(
         plan(
             run_module,
-            cluster=reads(shares=[held_share("Files", 1)], exports=[held_export("/", 1)]),
-            smb_shares=[share("home"), share("docs", tenant_id=1)],
-            nfs_exports=[export("/home"), export("/old", tenant_id=1, state="absent")],
+            cluster=reads(shares=[held_share("Files", "Default")], exports=[held_export("/", "Default")]),
+            smb_shares=[share("home"), share("docs", tenants=["Default"])],
+            nfs_exports=[export("/home"), export("/old", tenants=["Default"], state="absent")],
             factory_defaults={"smb_files_share": "absent", "nfs_root_export": "present"},
         )
     )
@@ -2155,20 +2188,17 @@ def test_without_qumulo_tenants_flat_shares_exports_and_the_factory_options_are_
     assert result["nfs"] == {"removals": [{"export_path": "/old", "tenants": ["Default"], "state": "absent"}], "overrides": [], "exports": [export("/home")]}
     assert result["step_20a"] == []
     assert pick(result, "network", "network_changes", "bindings") == {"network": {}, "network_changes": False, "bindings": {"1": "Default"}}
-    assert result["warnings"] == [
-        "qumulo_smb_shares[1] (docs): tenant_id 1 is translated to tenant Default; tenant_id is deprecated, so write tenants: [Default].",
-        "qumulo_nfs_exports[1] (/old): tenant_id 1 is translated to tenant Default; tenant_id is deprecated, so write tenants: [Default].",
-    ]
+    assert result["warnings"] == []
 
 
 @pytest.mark.parametrize(
     ("smb_shares", "factory", "message"),
     [
         pytest.param(
-            [share("home"), share("HOME", tenant_id=1)],
+            [share("home"), share("HOME", tenants=["Default"])],
             {},
             "Default's SMB share home comes from both qumulo_smb_shares[0] (home) and qumulo_smb_shares[1] (HOME); a share comes from one entry only.",
-            id="with and without tenant_id",
+            id="with and without tenants",
         ),
         pytest.param(
             [share("Files", fs_path="/")],
@@ -2183,14 +2213,14 @@ def test_without_qumulo_tenants_flat_shares_exports_and_the_factory_options_are_
 )
 def test_without_qumulo_tenants_a_share_two_entries_claim_is_refused(run_module, smb_shares, factory, message):
     """FR-026, FR-037: on one tenant a flat entry with no tenant claims the only tenant's pair."""
-    result = plan(run_module, cluster=reads(shares=[held_share("Files", 1)]), smb_shares=smb_shares, factory_defaults=factory)
+    result = plan(run_module, cluster=reads(shares=[held_share("Files", "Default")]), smb_shares=smb_shares, factory_defaults=factory)
 
     assert refusals(result) == [message]
 
 
 # T1457a: the NFSv4.1 end state of each tenant (FR-016; US2-7, US2-18 and US2-19).
 
-LEDGER = (held_export("/ledger", 2), held_export("/ledger/2026", 2))  # finance's exports, one inside the other
+LEDGER = (held_export("/ledger", "finance"), held_export("/ledger/2026", "finance"))  # finance's exports, one inside the other
 V4_OFF = {"finance": {"v4_enabled": False}}  # finance's override keeps NFSv4.1 off
 
 
@@ -2230,7 +2260,7 @@ def test_turning_nfsv4_on_passes_once_the_run_removes_one_of_two_nested_exports(
 
 def test_exports_of_two_tenants_never_nest(run_module):
     """US2-9: / in Default and /home in finance, with NFSv4.1 turning on globally."""
-    exports = (held_export("/", 1), held_export("/home", 2))
+    exports = (held_export("/", "Default"), held_export("/home", "finance"))
     result = plan(
         run_module,
         tenants=[entry("Default"), entry("finance")],
@@ -2302,7 +2332,7 @@ def test_the_plan_s_example_turns_nfsv4_on_once_the_factory_export_goes(run_modu
     result = plan(
         run_module,
         tenants=[entry("Default", networks=[INV1], nfs_settings="inherit"), finance, entry("retired", state="absent", networks=[])],
-        cluster=reads(exports=[held_export("/", 1), held_export("/scratch", 1)]),
+        cluster=reads(exports=[held_export("/", "Default"), held_export("/scratch", "Default")]),
         nfs_exports=[export("/scratch", tenants=["Default", "finance"])],
         nfs_settings={"v4_enabled": True},
         factory_defaults=factory,
@@ -3286,8 +3316,8 @@ HOST1 = {"id": 1, "name": "Default", "type": "HOST"}
 FORMED = reads(
     tenant(1, "Default", networks=[1]),
     document=doc(host(1, "Default", tenant=1), managed=False),
-    shares=[{"share_name": "Files", "fs_path": "/", "tenant_id": 1}],
-    exports=[{"export_path": "/", "fs_path": "/", "tenant_id": 1}],
+    shares=[{"share_name": "Files", "fs_path": "/", "tenant": "Default"}],
+    exports=[{"export_path": "/", "fs_path": "/", "tenant": "Default"}],
 )
 
 
@@ -3442,7 +3472,7 @@ def hosted_net(network_id, name, **keys):
 
 ON = dict.fromkeys(SWITCHES, True)
 FORMED_TENANTS = [{"id": 1, "name": "Default"}]
-FACTORY_HELD = {"shares": (held_share("Files", 1),), "exports": (held_export("/", 1),)}
+FACTORY_HELD = {"shares": (held_share("Files", "Default"),), "exports": (held_export("/", "Default"),)}
 PASS_SHAPES = {
     "tenant 1 renamed with its network": (
         [entry("eng", previous_name="Default", networks=[hosted_net(0, "eng")], **ON), entry("ops", networks=[], **ON)],

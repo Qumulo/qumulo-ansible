@@ -50,7 +50,6 @@ FILES = {
 }
 FILES_OPTIONS = {
     "share_name": "Files",
-    "tenant_id": 1,
     "fs_path": "/",
     "description": "",
     "permissions": [
@@ -127,7 +126,9 @@ def test_shares_come_back_in_the_option_shape_of_smb_share(fake_api, run_module)
     result = run_module(smb_info, {**CONNECTION, "gather_subset": ["shares"]})
 
     assert result["smb"] == {"shares": [NAMED]}
-    assert list(result["smb"]["shares"][0])[:3] == ["share_name", "tenant", "tenant_id"]
+    # The tenant by name in the place of the cluster's tenant_id, which the share does not carry.
+    assert list(result["smb"]["shares"][0])[:3] == ["share_name", "tenant", "fs_path"]
+    assert "tenant_id" not in result["smb"]["shares"][0]
     assert "allow_fs_path_create" not in result["smb"]["shares"][0]
 
 

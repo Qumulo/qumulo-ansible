@@ -97,6 +97,14 @@ LEDGER_ENTRY = {"id": "x", "method": "PUT", "path": "/v1/x", "field": "a", "kind
         ({"kind": "enum", "sent": "SUN"}, ["x: sent must list the values the collection sends"]),
         ({"before": "7.11"}, []),
         ({"before": "next"}, ["x: before must be a release such as 7.11.0"]),
+        ({"since": "7.10"}, []),
+        ({"since": "next"}, ["x: since must be a release such as 7.10.0"]),
+        ({"since": "7.11", "before": "7.10.3"}, ["x: since must be a release before 7.10.3"]),
+        ({"since": "7.10", "before": "7.10.0"}, ["x: since must be a release before 7.10.0"]),
+        ({"since": "7.10.0", "before": "7.10"}, ["x: since must be a release before 7.10"]),
+        # An unquoted 7.10 in the ledger, which YAML reads as the number 7.1.
+        ({"since": 7.10}, ['x: since must be quoted, as in "7.10": YAML reads an unquoted 7.10 as the number 7.1']),
+        ({"since": "7.10.3", "before": 7.11}, ['x: before must be quoted, as in "7.10": YAML reads an unquoted 7.10 as the number 7.1']),
         ({"method": "get"}, ["x: method 'get' is not one of DELETE, GET, PATCH, POST, PUT"]),
         ({"why": ""}, ["x: missing why"]),
         ({"kind": "omitted", "field": None, "sent": None}, []),
@@ -110,6 +118,13 @@ LEDGER_ENTRY = {"id": "x", "method": "PUT", "path": "/v1/x", "field": "a", "kind
         "enum with a scalar sent",
         "two-part before",
         "bad before",
+        "two-part since",
+        "bad since",
+        "since not before before",
+        "since equal to a longer before",
+        "since equal to a shorter before",
+        "unquoted since",
+        "unquoted before",
         "bad method",
         "missing why",
         "omitted route without a field",
@@ -237,6 +252,50 @@ def test_wire_field_problems_skip_a_version_bounded_entry_only_before_its_releas
     assert checks.wire_field_problems(spec, "POST", "/v3/nfs/exports/", {"require_tls": "boolean"}, ledger, server_version) == problems
 
 
+def network_document(path, addresses_key):
+    """A document whose PUT of path takes a /v3/network document, each network's address union under addresses_key."""
+    network = {
+        "type": "object",
+        "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "tenant_id": {"type": "integer"}, addresses_key: {"type": "object"}},
+    }
+    schema = {"type": "object", "properties": {"frontend_networks": {"type": "array", "items": network}, "managed_interfaces": {"type": "object"}}}
+    return document(path, "PUT", schema)
+
+
+# Each network write's route, and the ledger entry for its address key.
+NETWORK_WRITES = {"network.NETWORK": "network-addresses", "network.NETWORK_VALIDATE": "network-validate-addresses"}
+
+
+@pytest.mark.parametrize("entry", [entry for entry in WIRE_FIELDS if entry["route"] in NETWORK_WRITES], ids=lambda entry: entry["route"])
+@pytest.mark.parametrize(
+    ("addresses_key", "server_version", "problem"),
+    [
+        ("api_v3_network_addresses", (7, 11, 1), None),
+        ("addresses", (7, 11, 2), None),
+        (
+            "api_v3_network_addresses",
+            (7, 11, 2),
+            "frontend_networks[].addresses: not in the request schema ({} applies only before 7.11.2; the server runs 7.11.2)",
+        ),
+    ],
+    ids=["7.11.1's document", "7.11.2's document", "a 7.11.2 server with 7.11.1's document"],
+)
+def test_the_network_writes_match_each_release_s_document(entry, addresses_key, server_version, problem):
+    """The key on the wire is addresses on every release; documents before 7.11.2 name it api_v3_network_addresses."""
+    path = ROUTES[entry["route"]].path
+    found = checks.wire_field_problems(network_document(path, addresses_key), "PUT", path, entry["fields"], LEDGER, server_version)
+
+    assert found == ([problem.format(NETWORK_WRITES[entry["route"]])] if problem else [])
+
+
+@pytest.mark.parametrize("entry", [entry for entry in LEDGER if entry["id"] in NETWORK_WRITES.values()], ids=lambda entry: entry["id"])
+def test_the_network_address_entries_hold_for_7_11_1_s_document_and_end_at_7_11_2(entry):
+    assert checks.applies(entry, (7, 11, 1)) == (True, "")
+    assert checks.mismatch_holds(network_document(entry["path"], "api_v3_network_addresses"), entry)[0]
+    assert not checks.applies(entry, (7, 11, 2))[0]
+    assert not checks.mismatch_holds(network_document(entry["path"], "addresses"), entry)[0]
+
+
 def test_wire_field_problems_report_a_nested_required_field_never_sent(show_document_names):
     tag = {"type": "object", "required": ["key"], "properties": {"key": {"type": "string"}, "value": {"type": "string"}}}
     spec = document("/v1/things/", "POST", {"type": "object", "properties": {"tags": {"type": "array", "items": tag}}})
@@ -357,6 +416,29 @@ def test_mismatch_does_not_hold_when_the_route_is_gone():
 
     assert not holds
     assert "PUT /v1/x is not in the document" in detail
+
+
+def test_an_entry_with_since_applies_only_from_its_release():
+    entry = {"id": "x", "since": "7.10"}
+
+    assert checks.applies(entry, (7, 10, 0, 3)) == (True, "")
+    assert checks.applies(entry, (7, 11, 2)) == (True, "")
+    # A server of an earlier release, named by its version.
+    assert checks.applies(entry, (7, 9, 0, 5)) == (False, "x applies only from 7.10; the server runs 7.9.0.5")
+    assert checks.applies(entry, None) == (False, "x applies from 7.10 and the server version is unknown; pass --server-version")
+
+
+@pytest.mark.parametrize(("bound", "release"), [("7.10", (7, 10, 0)), ("7.10.0.0", (7, 10, 0))], ids=["shorter_bound", "longer_bound"])
+def test_a_bound_names_the_same_release_written_with_more_or_fewer_parts(bound, release):
+    assert checks.applies({"id": "x", "since": bound}, release) == (True, "")
+    assert checks.applies({"id": "x", "before": bound}, release)[0] is False
+
+
+def test_an_entry_with_since_and_before_applies_between_them():
+    entry = {"id": "x", "since": "7.10.3", "before": "7.11.0"}
+
+    assert [checks.applies(entry, release)[0] for release in [(7, 10, 0, 3), (7, 10, 3), (7, 10, 3, 2), (7, 11, 0)]] == [False, True, True, False]
+    assert checks.applies(entry, None) == (False, "x applies from 7.10.3, before 7.11.0, and the server version is unknown; pass --server-version")
 
 
 def test_version_bounded_entry_applies_only_before_its_release():

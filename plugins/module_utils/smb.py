@@ -17,7 +17,7 @@ SETTINGS = Route(
     "/v1/smb/settings",
     ("GET", "PATCH"),
     etag="omit",
-    why="QUIRK-001: when the two hide_shares flags differ, the GET's ETag never matches what PATCH checks",
+    why="QUIRK-001: before Qumulo Core 7.11.2, when the two hide_shares flags differ, the GET's ETag never matches what PATCH checks",
 )
 
 
@@ -236,12 +236,13 @@ def tenant_names(client, warn=False):
 
 
 def with_tenant(entry, names):
-    """An entry with tenant, its tenant's name, before its tenant_id."""
+    """An entry with tenant, the name names gives its tenant_id, in that tenant_id's place."""
     out = {}
     for key, value in entry.items():
         if key == "tenant_id":
             out["tenant"] = names.get(value)
-        out[key] = value
+        else:
+            out[key] = value
     return out
 
 

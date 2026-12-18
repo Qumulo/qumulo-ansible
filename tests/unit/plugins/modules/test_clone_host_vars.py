@@ -32,20 +32,18 @@ DNS = {"servers": ["10.0.0.2"], "search_domains": ["corp.example.com"]}
 ROOT = Path(__file__).resolve().parents[4]
 SCRATCH_SHARE = {
     "share_name": "scratch",
-    "tenant_id": 1,
     "fs_path": "/local/scratch",
     "permissions": [{"type": "ALLOWED", "trustee": "local:Users", "rights": ["ALL"]}],
 }
 # On the declared portal's spoke root, whose data the hub holds.
 PROJECTS_SHARE = {
     "share_name": "projects",
-    "tenant_id": 1,
     "fs_path": "/projects/",
     "permissions": [{"type": "ALLOWED", "trustee": "world:Everyone", "rights": ["READ"]}],
 }
-SCRATCH_EXPORT = {"export_path": "/scratch", "tenant_id": 1, "fs_path": "/local/scratch", "restrictions": [{"host_restrictions": [], "read_only": True}]}
+SCRATCH_EXPORT = {"export_path": "/scratch", "fs_path": "/local/scratch", "restrictions": [{"host_restrictions": [], "read_only": True}]}
 # On the spoke root of a portal the capture only noted, which only spoke_roots names.
-CACHE_EXPORT = {"export_path": "/cache", "tenant_id": 1, "fs_path": "/cache/sub", "restrictions": [{"host_restrictions": [], "read_only": True}]}
+CACHE_EXPORT = {"export_path": "/cache", "fs_path": "/cache/sub", "restrictions": [{"host_restrictions": [], "read_only": True}]}
 LOCAL_DIRECTORIES = [{"path": "/", "mode": "0755"}, {"path": "/local", "mode": "0755"}, {"path": "/local/scratch", "mode": "0775"}]
 # The directory the source receives replication into, declared by its path alone.
 INCOMING = {"path": "/local/in"}

@@ -222,30 +222,60 @@ def wire_document():
     return {"managed_interfaces": interfaces, "frontend_networks": networks}
 
 
-def test_wire_document_puts_a_canonical_document_back_in_the_wire_shape():
-    """tenancy_plan reads network_info's canonical document and builds step 3's over it with desired_document, which reads the wire shape."""
+# The tenant list beside wire_document(): Default holds networks 1, 3 and 5, and the backend network 4, which the
+# cluster put in it; finance holds network 2.
+LISTED_TENANTS = [{"id": 1, "name": "Default", "networks": [1, 3, 4, 5]}, {"id": 2, "name": "finance", "networks": [2]}]
+
+
+def test_wire_document_puts_network_info_s_document_back_in_the_wire_shape():
+    """tenancy_plan reads network_info's document and builds step 3's over it with desired_document, which reads the wire shape."""
     canonical = network.canonical_document(wire_document())
+    named = network.named_document(canonical, {1: "Default", 2: "finance"}.get)
 
-    assert network.canonical_document(network.wire_document(canonical)) == canonical
+    wire = network.wire_document(named, LISTED_TENANTS)
 
-
-def test_wire_document_drops_the_tenant_names_and_keeps_tenant_id():
-    """network_info's document names each network's tenant beside its id; the wire shape carries only the id."""
-    names = {1: "Default", 2: "finance"}
-    canonical = network.canonical_document(wire_document())
-    named = network.named_document(canonical, names.get)
-
-    wire = network.wire_document(named)
-
+    backend = next(n for n in canonical["frontend_networks"] if n["id"] == 4)
+    assert backend["tenant_id"] is None  # the wire document leaves it out
+    backend["tenant_id"] = 1  # the tenant list's
     assert network.canonical_document(wire) == canonical
-    assert [network_["tenant_id"] for network_ in wire["frontend_networks"] if "tenant_id" in network_] == [1, 2, 1, 1]
     assert not any("tenant" in network_ for network_ in wire["frontend_networks"])
+
+
+def test_named_document_gives_each_network_its_tenant_s_name_and_no_tenant_id():
+    """network_info's document and network_config's result name the tenant; the id is the cluster's REST field alone."""
+    canonical = network.canonical_document(wire_document())
+
+    named = network.named_document(canonical, {1: "Default", 2: "finance"}.get)
+
+    assert [(n["id"], n["tenant"]) for n in named["frontend_networks"]] == [(1, "Default"), (2, "finance"), (3, "Default"), (4, None), (5, "Default")]
+    assert not any("tenant_id" in network_ for network_ in named["frontend_networks"])
+    assert list(named["frontend_networks"][0])[:4] == ["id", "name", "type", "tenant"]
+
+
+def test_identified_document_takes_each_network_s_tenant_id_from_its_name_else_from_the_tenant_list():
+    """The backend network's tenant is null in the document; the tenant list shows the tenant the cluster put it in."""
+    canonical = network.canonical_document(wire_document())
+    named = network.named_document(canonical, {1: "Default", 2: "finance"}.get)
+
+    identified = network.identified_document(named, LISTED_TENANTS)
+
+    assert [(n["id"], n["tenant_id"]) for n in identified["frontend_networks"]] == [(1, 1), (2, 2), (3, 1), (4, 1), (5, 1)]
+    assert not any("tenant" in network_ for network_ in identified["frontend_networks"])
+
+
+def test_identified_document_gives_a_network_no_tenant_holds_a_null_tenant_id():
+    named = network.named_document(network.canonical_document(wire_document()), {1: "Default", 2: "finance"}.get)
+
+    identified = network.identified_document(named, [{"id": 1, "name": "Default", "networks": [1]}])
+
+    assert [(n["id"], n["tenant_id"]) for n in identified["frontend_networks"]] == [(1, 1), (2, None), (3, 1), (4, None), (5, 1)]
 
 
 def test_wire_document_keeps_a_host_managed_document_without_interfaces():
     canonical = network.canonical_document({"managed_interfaces": None, "frontend_networks": [wire_host(0, ["192.0.2.60"])]})
+    named = network.named_document(canonical, {1: "Default"}.get)
 
-    wire = network.wire_document(canonical)
+    wire = network.wire_document(named, [{"id": 1, "name": "Default", "networks": [0]}])
 
     assert wire["managed_interfaces"] is None
     assert network.canonical_document(wire) == canonical

@@ -24,14 +24,16 @@
 ---
 - id: QUIRK-001
   behaviour: >-
-    When `hide_shares_from_unauthorized_users` and `hide_shares_from_unauthorized_hosts` differ, the ETag from
-    `GET /v1/smb/settings` never matches what PATCH checks, so a PATCH with that If-Match returns 412.
+    Before Qumulo Core 7.11.2, when `hide_shares_from_unauthorized_users` and `hide_shares_from_unauthorized_hosts`
+    differ, the ETag from `GET /v1/smb/settings` never matches what PATCH checks, so a PATCH with that If-Match returns
+    412. From 7.11.2 the GET returns the hash of the stored settings, which PATCH checks, so a PATCH with it succeeds.
   workaround: The SMB settings route never sends If-Match (`etag=omit`); last writer wins
   workaround_owner: smb_settings
   status: implemented
   unit_pin: tests/unit/plugins/modules/test_smb_settings.py::test_smb_settings_never_sends_if_match
   integration_pin: quirk_smb_settings_etag
   first_seen: "7.10.3"
+  fixed_in: "7.11.2"
 - id: QUIRK-002
   behaviour: An identical `PUT /v3/network` re-runs static and floating IP allocation.
   workaround: No PUT without a difference
@@ -60,8 +62,8 @@
   first_seen: "7.10.3"
 - id: QUIRK-005
   behaviour: >-
-    A same-value portal PATCH bumps the revision and re-checks connectivity. Portal GETs carry no ETag
-    (G-PORTAL-ETAG), and the hub GET has no revision field; a `PATCH /v2/portal/hubs/{id}` answers with an ETag that
+    A same-value portal PATCH bumps the revision and re-checks connectivity. Before Qumulo Core 7.11.2 portal GETs
+    carry no ETag (G-PORTAL-ETAG), and the hub GET has no revision field; a `PATCH /v2/portal/hubs/{id}` answers with an ETag that
     counts the hub record's revisions. An empty hub PATCH leaves the revision alone on Qumulo Core 7.10.3 and bumps it
     on Qumulo Core 7.10.0.3.
   workaround: Diff before any PATCH
@@ -87,7 +89,9 @@
   integration_pin: quirk_smb_fs_path_create
   first_seen: "7.10.3"
 - id: QUIRK-008
-  behaviour: Snapshot and snapshot policy DELETE advertise If-Match but ignore it.
+  behaviour: >-
+    Before Qumulo Core 7.11.2, snapshot and snapshot policy DELETE advertise If-Match but ignore it. From 7.11.2 they
+    refuse a stale If-Match with 412 and keep the snapshot or policy.
   workaround: >-
     Neither DELETE carries If-Match: `snapshot_policy` deletes the policy, and `replication_reverse` the snapshot a
     reconnect takes to compare the directory with the recovery point; both routes also declare `etag=omit`
@@ -96,8 +100,11 @@
   unit_pin: tests/unit/plugins/modules/test_snapshot_policy.py::test_policy_delete_never_sends_if_match
   integration_pin: quirk_snapshot_delete_etag
   first_seen: "7.10.3"
+  fixed_in: "7.11.2"
 - id: QUIRK-009
-  behaviour: "`free_threshold` is 0.05 on a new cluster, but the API documentation says 0.15."
+  behaviour: >-
+    `free_threshold` is 0.05 on a new cluster, but the API documentation of releases before Qumulo Core 7.11.2 says
+    0.15. The documentation of 7.11.2 says 0.05.
   workaround: Documents 0.05; the module requires `free_threshold`, so it never applies the documented default
   workaround_owner: portal_eviction_settings
   status: implemented
@@ -105,6 +112,7 @@
   docs_only: true
   integration_pin: portal_eviction_settings
   first_seen: "7.10.3"
+  fixed_in: "7.11.2"
 - id: QUIRK-010
   behaviour: >-
     PUT `/v1/support/settings` with a null `nexus_registration_key` clears a pending join key, and the PUT bypasses the
@@ -260,17 +268,20 @@
   first_seen: "7.10.3A"
 - id: QUIRK-024
   behaviour: >-
-    Once the authoritative DNS settings were written, the ETag from `GET /v1/authoritative-dns/settings` never matches
-    what `PATCH` checks, so a PATCH that sends it is refused with 412 `db_revision_mismatch_error` although nothing
-    changed in between. On a cluster whose settings were never written, the first such PATCH passes.
-    Qumulo Core 7.10.0.3 does not show it: there a PATCH with the GET's ETag succeeds after the settings were written,
-    where Qumulo Core 7.10.3 refuses it.
-  workaround: The authoritative DNS route never sends If-Match (`etag=omit`); last writer wins
+    On Qumulo Core 7.10.3 to 7.11.1, once the authoritative DNS settings were written, the ETag from
+    `GET /v1/authoritative-dns/settings` never matches what `PATCH` checks, so a PATCH that sends it is refused with 412
+    `db_revision_mismatch_error` although nothing changed in between. On a cluster whose settings were never written,
+    the first such PATCH passes. Qumulo Core 7.10.0.3, and 7.11.2 and later, accept a PATCH with the GET's ETag after
+    the settings were written.
+  workaround: >-
+    `authoritative_dns` sends its PATCH without If-Match before Qumulo Core 7.11.2 (`etag=omit`), so the last writer
+    wins there, and with the GET's ETag from 7.11.2
   workaround_owner: authoritative_dns
   status: implemented
-  unit_pin: tests/unit/plugins/modules/test_authoritative_dns.py::test_authoritative_dns_never_sends_if_match
+  unit_pin: tests/unit/plugins/modules/test_authoritative_dns.py::test_before_7_11_2_the_write_carries_no_if_match
   integration_pin: quirk_authoritative_dns_etag
   first_seen: "7.10.3A"
+  fixed_in: "7.11.2"
 - id: QUIRK-030
   behaviour: >-
     `GET /v1/auth/roles/{name}` and `GET /v1/auth/roles/{name}/members` for a role that does not exist answer 404
@@ -326,14 +337,15 @@
 - id: QUIRK-051
   behaviour: >-
     The S3 routes answer a missing directory, bucket or access key with HTTP 404 and error class
-    `http_not_found_error`, the class the API gives a route the release lacks.
+    `http_not_found_error`, the class the API gives a route the release lacks. From 7.11.2, `POST /v1/s3/buckets/` at a
+    missing directory answers 404 `fs_no_such_entry_error` instead.
   workaround: >-
     Checks that a directory the S3 modules name exists, and finds buckets and keys by listing them, before any request
-    that names one, so that a 404 on a read or a create means a missing route; s3_access_key takes a DELETE's 404 as
-    another client's delete only when a new listing of the user's keys then lacks the key; and s3_bucket and
-    s3_bucket_policy take a 404 to their delete, or to s3_bucket's read of the bucket's unfinished uploads, as a bucket
-    already deleted when the bucket list then lacks it, so the delete reports no change, unless s3_bucket had already
-    aborted an unfinished upload
+    that names one, so that a 404 with `http_not_found_error` on a read or a create means a missing route;
+    s3_access_key takes a DELETE's 404 as another client's delete only when a new listing of the user's keys then lacks
+    the key; and s3_bucket and s3_bucket_policy take a 404 to their delete, or to s3_bucket's read of the bucket's
+    unfinished uploads, as a bucket already deleted when the bucket list then lacks it, so the delete reports no change,
+    unless s3_bucket had already aborted an unfinished upload
   workaround_owner: [s3_access_key, s3_bucket, s3_bucket_policy, s3_settings, resource.Resource._delete, resource.Resource._check_delete]
   status: implemented
   unit_pin: tests/unit/plugins/modules/test_s3_settings.py::test_missing_base_path_fails_before_the_patch
@@ -564,10 +576,11 @@
   first_seen: "7.10.3"
 - id: QUIRK-114
   behaviour: >-
-    `DELETE /v1/multitenancy/nfs/settings/{tenant_id}` runs no NFSv4.1 nesting check: with NFSv4.1 on in the global
-    settings, it removes an override that keeps NFSv4.1 off from a tenant one of whose exports is inside another, so
-    the tenant serves NFSv4.1 over the nested exports. A PUT or PATCH of the override that turns NFSv4.1 on answers 409
-    `nfs_export_tree_name_is_prefix_error` for the same exports.
+    Before Qumulo Core 7.11.2, `DELETE /v1/multitenancy/nfs/settings/{tenant_id}` runs no NFSv4.1 nesting check: with
+    NFSv4.1 on in the global settings, it removes an override that keeps NFSv4.1 off from a tenant one of whose exports
+    is inside another, so the tenant serves NFSv4.1 over the nested exports. A PUT or PATCH of the override that turns
+    NFSv4.1 on answers 409 `nfs_export_tree_name_is_prefix_error` for the same exports, and from 7.11.2 so does the
+    DELETE, which then keeps the override.
   workaround: >-
     `nfs_settings` with `tenant` and `state: inherit` refuses, in check mode too, while the global settings have
     NFSv4.1 on, the override has it off, and an export of the tenant is inside another, naming the pair
@@ -576,6 +589,7 @@
   unit_pin: tests/unit/plugins/modules/test_nfs_settings.py::test_inherit_checks_the_tenants_exports_when_the_global_settings_turn_v4_on
   integration_pin: nfs_settings
   first_seen: "7.10.3"
+  fixed_in: "7.11.2"
 - id: QUIRK-115
   behaviour: >-
     `PUT /v1/multitenancy/nfs/settings/{tenant_id}` needs only `v4_enabled`, and gives each field it leaves out its
@@ -620,8 +634,10 @@
   first_seen: "7.11.0"
 - id: QUIRK-160
   behaviour: >-
-    `GET /v1/auth/kerberos-keytab` answers the same ETag, `"AAAAAA"`, whatever keytab the cluster holds, and a PUT or
-    DELETE of the keytab that sends it as If-Match answers 412 `db_revision_mismatch_error` once a keytab is held.
+    Before Qumulo Core 7.11.2, `GET /v1/auth/kerberos-keytab` answers the same ETag, `"AAAAAA"`, whatever keytab the
+    cluster holds, and a PUT or DELETE of the keytab that sends it as If-Match answers 412 `db_revision_mismatch_error`
+    once a keytab is held. From 7.11.2 the GET returns the hash of the stored Kerberos record, which the PUT and DELETE
+    check, so a write with it succeeds.
   workaround: >-
     The keytab route sends no If-Match (`etag=omit`); last writer wins. The settings route's ETag covers the keytab
     too, but sending it on a keytab write would cost a read of the settings for no protection the module needs
@@ -630,10 +646,12 @@
   unit_pin: tests/unit/plugins/modules/test_kerberos_keytab.py::test_install_puts_the_file_without_if_match_and_returns_entries_without_keys
   integration_pin: kerberos_keytab
   first_seen: "7.10.3"
+  fixed_in: "7.11.2"
 - id: QUIRK-161
   behaviour: >-
-    `DELETE /v1/auth/kerberos-keytab` also turns `use_alt_security_identities_mapping` off in
-    `/v1/auth/kerberos-settings`, whether or not a keytab was held. A PUT of a keytab leaves the setting alone.
+    Before Qumulo Core 7.11.2, `DELETE /v1/auth/kerberos-keytab` also turns `use_alt_security_identities_mapping` off
+    in `/v1/auth/kerberos-settings`, whether or not a keytab was held. A PUT of a keytab leaves the setting alone, and
+    from 7.11.2 so does the DELETE.
   workaround: >-
     `kerberos_keytab` with `state: absent` reads the setting before the DELETE and, when it was on and is off after,
     PUTs it back on, also after a DELETE whose connection was lost
@@ -642,6 +660,7 @@
   unit_pin: tests/unit/plugins/modules/test_kerberos_keytab.py::test_absent_deletes_and_turns_the_mapping_back_on
   integration_pin: kerberos_keytab
   first_seen: "7.10.3"
+  fixed_in: "7.11.2"
 - id: QUIRK-162
   behaviour: >-
     The keytab PUT keeps the 8-bit key version of each entry and ignores the 32-bit version a keytab file holds after
@@ -656,8 +675,10 @@
   first_seen: "7.10.3"
 - id: QUIRK-163
   behaviour: >-
-    A PUT of `/v1/auth/kerberos-keytab` in the JSON form GET returns, with an entry the server cannot decode, answers
-    400 `decode_error` with a description that quotes the entries sent, keys included.
+    Before Qumulo Core 7.11.2, a PUT of `/v1/auth/kerberos-keytab` in the JSON form GET returns, with an entry the
+    server cannot decode, answers 400 `decode_error` with a description that quotes the entries sent, keys included.
+    From 7.11.2 a refusal of the JSON form names the field and its byte offset in the body, such as `entries[0].key`,
+    and quotes no key.
   workaround: >-
     `kerberos_keytab` sends the keytab file as `application/octet-stream`, never the JSON form, and reports a failed
     PUT by its status and error class only, without the description
@@ -666,3 +687,4 @@
   unit_pin: tests/unit/plugins/modules/test_kerberos_keytab.py::test_a_refused_put_reports_status_and_class_without_the_description
   integration_pin: kerberos_keytab
   first_seen: "7.10.3"
+  fixed_in: "7.11.2"

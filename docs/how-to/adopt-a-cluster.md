@@ -101,6 +101,13 @@ It is a one-time import: from then on the inventory is the source of truth
    - If the admin password came from the environment, encrypt it into `host_vars/cluster01.yml` as
      `vault_qumulo_api_password` and point `qumulo_api_password` at it in `group_vars`, as
      [Encrypt a password and refer to it](store-secrets.md#encrypt-a-password-and-refer-to-it) shows.
+   - From Qumulo Core 7.11.0 every capture lists the cluster's bridges, one `left_out` line each, among the values the
+     file's comments say were read but left out.
+     Capture never writes a bridge: bridges have their own modules, which [Serve a bucket's objects through a
+     bridge](bridges.md) shows.
+     Listing them needs `PRIVILEGE_PORTAL_SPOKE_READ`; without it the capture writes one line saying the bridges are not
+     named, and goes on.
+     [What capture leaves out](../reference/capture-and-clone.md#what-capture-leaves-out) has the detail.
 
 4. Check that the inventory and the cluster agree:
 
@@ -165,8 +172,8 @@ list, and a capture without it stops with the cluster's refusal. Read the file's
 - A tenant that uses an identity configuration of its own is written in full, and the comments note its identity, which
   the collection does not manage yet.
 
-Run the check as above, and then see [Manage tenants](tenants.md) to change them. An inventory that uses `tenant_id` on
-its flat shares, exports or networks converges, with one warning for each entry, until release 0.3.0 removes the option;
+Run the check as above, and then see [Manage tenants](tenants.md) to change them. An inventory that sets `tenant_id` on
+its flat shares, exports or networks is refused, because release 0.3.0 removed the option;
 [Update an inventory that names tenant_id](tenants.md#update-an-inventory-that-names-tenant_id) says how to move it.
 
 ### Adopt a hub and its peers together

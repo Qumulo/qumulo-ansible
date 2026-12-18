@@ -191,16 +191,15 @@
     backend networks included, in that tenant. Once there are two tenants, such a network aborts every node.
     `qq network_mod_network --clear-tenant-id` puts the network back in the only tenant.
   handling: >-
-    `network_config` never sends a tenant for a network on the backend bond. It refuses a declared `tenant` there, and
-    drops a `tenant_id` with a warning for the release that still accepts it. `tenant` refuses a create that would make a
-    second tenant while any tenant holds a network that is not on the frontend bond, a frontend VLAN or a HOST network,
-    and names the network. The operator unbinds it first with a tenant PATCH of `networks` that leaves it out
-    (`qq multitenancy_modify_tenant --network-id`), just before the run that adds the tenant, with no network change
-    between. `tenancy_plan` refuses, at step 2, a tenant on a network of the backend bond, and a create that would make
-    the second tenant while a tenant holds a network that is not on the frontend bond, a frontend VLAN or a HOST network.
-    It also refuses, at step 2, a network that step 3's document binds to a tenant but puts on no frontend bond,
-    frontend VLAN or HOST network, once the run has two or more tenants at step 3, where step 3 changes the network
-    document.
+    `network_config` never sends a tenant for a network on the backend bond. It refuses a declared `tenant` there.
+    `tenant` refuses a create that would make a second tenant while any tenant holds a network that is not on the
+    frontend bond, a frontend VLAN or a HOST network, and names the network. The operator unbinds it first with a tenant
+    PATCH of `networks` that leaves it out (`qq multitenancy_modify_tenant --network-id`), just before the run that adds
+    the tenant, with no network change between. `tenancy_plan` refuses, at step 2, a tenant on a network of the backend
+    bond, and a create that would make the second tenant while a tenant holds a network that is not on the frontend
+    bond, a frontend VLAN or a HOST network. It also refuses, at step 2, a network that step 3's document binds to a
+    tenant but puts on no frontend bond, frontend VLAN or HOST network, once the run has two or more tenants at step 3,
+    where step 3 changes the network document.
     `capture_info` writes a backend network in `qumulo_network`, and notes one a tenant holds on a cluster with two or
     more tenants
   closes_with: The network PUT refusing backend networks, as the tenant API does
@@ -508,7 +507,7 @@
 - id: G-PORTAL-ETAG
   title: Portal writes without ETags
   operation: Hub and spoke writes
-  why: GET carries no ETag; PATCH checks If-Match and returns one.
+  why: Before Qumulo Core 7.11.2, GET carries no ETag; PATCH checks If-Match and returns one.
   handling: >-
     Diff before writing; `throttle: 1`, which protects only within one play; `portal_eviction_settings` sends If-Match
     only when its GET returned an ETag
@@ -732,7 +731,7 @@
   operation: Returning the cluster's authoritative DNS name to unset
   why: >-
     A cluster starts with no name, but once one is set, `PATCH /v1/authoritative-dns/settings` refuses `fqdn: ""` with
-    `dns_name_parse_error`.
+    400 `dns_name_parse_error` before Qumulo Core 7.11.2, and with 400 `invalid_fqdn_error` from 7.11.2.
   handling: >-
     `authoritative_dns` refuses an empty `fqdn` before the write on a cluster that has a name, naming that name and
     saying to leave `fqdn` out or declare the name, and to list `dns.fqdn` where Terraform set it; on a cluster that has
@@ -782,12 +781,20 @@
   operation: Cache clears, snapshot create, replication job, encryption rotation
   why: These operations are imperative, so running them again repeats them.
   handling: >-
-    Action modules with plan guards (no running job, key age, path absent); clear-cache actions always report changed.
-    Declined: tree delete, which is one-shot and destructive and which nothing in the collection needs; use `qq
-    tree_delete_create`. It comes back only with a flow that needs it
+    Action modules with plan guards (no running job, key age, path absent); clear-cache actions and a bridge file's
+    refresh, whose answer does not say whether the file changed, always report changed. `frozen_job` takes a job of the
+    same kind, paths, exclusions and settings that is running or finished as done, until a later job of the other kind
+    covers its paths, which a thaw never does for a freeze on AWS, or a thaw's copies on AWS stop being readable; a
+    canceled or failed job never counts. It refuses to start a job whose paths overlap a running job that does not match
+    it or a running Frozen delete, and, with reuse_existing false, a running job that does match. `frozen_delete` starts
+    a Frozen delete only over the paths that are not done, a path being done when nothing exists there, a running Frozen
+    delete covers it, or, with `reuse_existing`, a finished one does; a lost start is read back by ID, never sent again.
+    Declined: tree delete, which is
+    one-shot and destructive and which nothing in the collection needs; use `qq tree_delete_create`. It comes back only
+    with a flow that needs it
   closes_with: None
   status: open
-  modules: [auth_cache_clear, dns_cache_clear, encryption_key_rotation, snapshot, upgrade]
+  modules: [auth_cache_clear, dns_cache_clear, encryption_key_rotation, frozen_delete, frozen_job, object_portal_refresh, snapshot, upgrade]
 - id: G-CONTAINER
   title: Operations a container cannot run
   operation: Upgrade, node operations, floating IPs, managed network, VLAN-bound tenants, service isolation, KMIP, RDMA, authoritative DNS answers
@@ -898,3 +905,22 @@
   closes_with: None
   status: open
   modules: [upgrade, upgrade_plan]
+- id: G-BRIDGE-FIXED
+  title: A bridge's fixed configuration
+  operation: >-
+    Changing a bridge's bucket, key prefix, delimiter, access, metadata import, key vault, queue, archive class or
+    archived-metadata flag
+  why: Every field of a bridge is set when the bridge is created, and no route changes it.
+  handling: >-
+    `object_portal_bridge` and `frozen_bridge` refuse a field that differs from the bridge's before any write, in check
+    mode too, naming each field with the bridge's value and the task's. Neither deletes and creates a bridge again, since
+    a delete pauses file access across the cluster and can lose data. To change a READ_ONLY or READ_WRITE_EXPORT bridge,
+    the user deletes it with `state: absent`, with `allow_data_loss: true` for a READ_WRITE_EXPORT bridge, and creates it
+    again. A changed Frozen bridge is created over a new empty bucket, since Qumulo Core refuses a Frozen create over a
+    bucket that holds objects or that another bridge uses. To remove the old one when it is not empty, the user deletes
+    its files with `frozen_delete`, waits for the cluster to remove their data, and deletes the empty bridge with
+    `state: absent`; a forced delete with `allow_data_loss: true` loses its files that are not frozen and leaves the
+    frozen ones' objects in its bucket
+  closes_with: A PATCH of a bridge's configuration
+  status: open
+  modules: [frozen_bridge, object_portal_bridge]

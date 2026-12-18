@@ -19,7 +19,8 @@ options:
       - A value outside that range fails before any request is sent.
       - Values that differ by less than one millionth are treated as equal, so a value the server stores with a
         different float rounding is not reported as a change.
-      - A newly formed cluster stores V(0.05), not the V(0.15) that Qumulo's API documentation gives (QUIRK-009).
+      - A newly formed cluster stores V(0.05), not the V(0.15) that the API documentation of releases before Qumulo
+        Core 7.11.2 gives (QUIRK-009).
     type: float
     required: true
 extends_documentation_fragment:

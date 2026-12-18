@@ -16,8 +16,8 @@ options:
   use_alt_security_identities_mapping:
     description:
       - Map a Kerberos principal to an Active Directory user through the user's C(altSecurityIdentities) attribute.
-      - Deleting the keytab with M(qumulo.cluster.kerberos_keytab) turns it off on the cluster, which that module turns
-        back on (QUIRK-161).
+      - Before Qumulo Core 7.11.2, deleting the keytab with M(qumulo.cluster.kerberos_keytab) turns it off on the
+        cluster, which that module turns back on (QUIRK-161).
     type: bool
 extends_documentation_fragment:
   - qumulo.cluster.connection
@@ -41,9 +41,10 @@ EXAMPLES = r"""
 # These tasks carry no connection options. Each takes them from the play host's qumulo_* variables or, under a
 # module_defaults header for group/qumulo.cluster.qumulo that gives api_host, from that header; for a host with none of
 # the variables, from the QUMULO_* environment variables.
-# A second run changes nothing. Deleting the cluster's keytab with qumulo.cluster.kerberos_keytab turns this setting
-# off (QUIRK-161), and that module turns it back on. A rerun after a failed put-back finds no keytab and does not turn
-# it on, so a play that deletes a keytab declares the setting after it.
+# A second run changes nothing. Before Qumulo Core 7.11.2, deleting the cluster's keytab with
+# qumulo.cluster.kerberos_keytab turns this setting off (QUIRK-161), and that module turns it back on. A rerun after a
+# failed put-back finds no keytab and does not turn it on, so a play that deletes a keytab declares the setting after
+# it.
 - name: Map Kerberos principals to AD users through altSecurityIdentities
   qumulo.cluster.kerberos_settings:
     use_alt_security_identities_mapping: true

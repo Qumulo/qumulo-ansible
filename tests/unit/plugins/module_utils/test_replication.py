@@ -488,5 +488,44 @@ def test_the_wait_times_out_naming_the_last_state_read(fake_api):
     for _poll in range(3):
         fake.expect("GET", status_path(), response=TARGET_STATUS)
 
-    with pytest.raises(QumuloError, match="is still AWAITING_AUTHORIZATION after 10s; waited for ESTABLISHED"):
+    with pytest.raises(QumuloError, match=rf"^the relationship \(id {REL_ID}\) is still AWAITING_AUTHORIZATION after 10s; waited for ESTABLISHED$"):
+        waiting(wait_timeout=10).wait_by_id(replication.TARGET_STATUS, REL_ID, lambda r: r["state"] == "ESTABLISHED", "ESTABLISHED")
+
+
+# Issue #839: a wait whose last polls read nothing gives the state it read before as last read, says that nothing has
+# been read since, and quotes the last poll's failure.
+@pytest.mark.parametrize(
+    ("answer", "seen"),
+    [
+        (
+            {"raises": URLError(ConnectionRefusedError(111, "Connection refused"))},
+            r"not answering \(https://qumulo\.example\.com:8000 unreachable: .*\)",
+        ),
+        ({"status": 503, "response": {"error_class": "service_unavailable_error"}}, r"not ready \(GET \S+ failed: HTTP 503 service_unavailable_error: \)"),
+    ],
+    ids=["no answer", "a 503"],
+)
+def test_a_wait_that_stops_being_answered_gives_the_state_as_last_read(fake_api, answer, seen):
+    fake = fake_api()
+    fake.expect("GET", status_path(), response=TARGET_STATUS)
+    for _poll in range(2):
+        fake.expect("GET", status_path(), **answer)
+
+    with pytest.raises(
+        QumuloError,
+        match=(
+            rf"^the relationship \(id {REL_ID}\) last read AWAITING_AUTHORIZATION, and nothing has been read from it since; "
+            rf"after 10s it is {seen}; waited for ESTABLISHED$"
+        ),
+    ):
+        waiting(wait_timeout=10).wait_by_id(replication.TARGET_STATUS, REL_ID, lambda r: r["state"] == "ESTABLISHED", "ESTABLISHED")
+
+
+def test_a_wait_answered_again_after_a_failed_poll_names_the_state_still_read(fake_api):
+    fake = fake_api()
+    fake.expect("GET", status_path(), response=TARGET_STATUS)
+    fake.expect("GET", status_path(), status=503, response={"error_class": "service_unavailable_error"})
+    fake.expect("GET", status_path(), response=TARGET_STATUS)
+
+    with pytest.raises(QumuloError, match=rf"^the relationship \(id {REL_ID}\) is still AWAITING_AUTHORIZATION after 10s; waited for ESTABLISHED$"):
         waiting(wait_timeout=10).wait_by_id(replication.TARGET_STATUS, REL_ID, lambda r: r["state"] == "ESTABLISHED", "ESTABLISHED")

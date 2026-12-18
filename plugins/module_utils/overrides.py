@@ -139,7 +139,8 @@ class NfsOverride(TenantOverride, NfsSettings):
     PROTOCOL = "NFS"
 
     def check_inherit(self, before):
-        # QUIRK-114: an override's DELETE skips the NFSv4.1 nesting check the global settings then apply to this tenant.
+        # QUIRK-114: before Qumulo Core 7.11.2 an override's DELETE skips the NFSv4.1 nesting check the global settings
+        # then apply to this tenant; from 7.11.2 the DELETE refuses with 409, and this refusal comes first.
         if self._global().get("v4_enabled") and not before.get("v4_enabled"):
             self.check_nesting("inherit, which turns NFSv4.1 on from the global settings")
 

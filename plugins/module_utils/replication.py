@@ -453,7 +453,8 @@ class Relationship(PollingResource):
     def wait_by_id(self, route, relationship_id, done, goal):
         """Poll route, a status route, by id until done(record) holds, and return that record.
 
-        goal says what the wait is for, for its timeout message. A record that is gone fails at once.
+        goal says what the wait is for, for its timeout message. A record that is gone fails at once. A timeout whose last
+        poll read nothing gives the state of the last record read as last read, and the last poll's failure.
         """
         last = None
         while True:
@@ -465,8 +466,15 @@ class Relationship(PollingResource):
                     return record
                 last = record
             if not self._pause():
-                seen = f"still {last['state']}" if last else self.waits.unread_reason()
-                raise QumuloError(f"{self.describe()} (id {relationship_id}) is {seen} after {self.timeout}s; waited for {goal}")
+                waited = f"{self.describe()} (id {relationship_id})"
+                if last is None:
+                    raise QumuloError(f"{waited} is {self.waits.unread_reason()} after {self.timeout}s; waited for {goal}")
+                if self.waits.last_failed:
+                    raise QumuloError(
+                        f"{waited} last read {last['state']}, and nothing has been read from it since; "
+                        f"after {self.timeout}s it is {self.waits.unread_reason()}; waited for {goal}"
+                    )
+                raise QumuloError(f"{waited} is still {last['state']} after {self.timeout}s; waited for {goal}")
 
 
 def releases_lifting_nothing(releases, entries):

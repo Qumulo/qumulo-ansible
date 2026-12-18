@@ -17,6 +17,7 @@
 #           no_body      the document declares no JSON request body for a write the server takes one
 #                        for; such an entry names no field, and the wire-field check skips the route's fields
 #   sent:   for type and enum, what the collection sends
+#   since:  optional; the entry applies only to servers of this release or later
 #   before: optional; the entry applies only to servers older than this release
 #   why:    what a client sees
 ---
@@ -25,7 +26,10 @@
   path: /v3/network
   field: frontend_networks[].addresses
   kind: absent
-  why: The document names the per-network address union api_v3_network_addresses; the key on the wire, as the SDK sends it, is addresses.
+  before: "7.11.2"
+  why: >-
+    The document names the per-network address union api_v3_network_addresses; the key on the wire, as the SDK sends
+    it, is addresses, on every release. The 7.11.2 document names it addresses too.
 - id: snapshot-policy-on-days
   method: POST
   path: /v3/snapshots/policies/
@@ -101,6 +105,7 @@
   path: /v3/network/validate
   field: frontend_networks[].addresses
   kind: absent
+  before: "7.11.2"
   why: As for network-addresses; validation takes the document PUT /v3/network takes.
 - id: license-validate-internal
   method: POST
@@ -155,3 +160,155 @@
   why: >-
     The document lists no required fields; Qumulo Core 7.10.3 and 7.11.0 refuse a replace without the new key's
     signature of the challenge, so a replace needs the new private key as well as the old one.
+- id: bridges-before-7-10-3
+  method: GET
+  path: /v1/object-portal/bridges/
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: bridge-create-before-7-10-3
+  method: POST
+  path: /v1/object-portal/bridges/
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: bridge-delete-before-7-10-3
+  method: DELETE
+  path: /v1/object-portal/bridges/{filesystem_uuid}
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: bridge-refresh-before-7-10-3
+  method: POST
+  path: /v1/object-portal/refresh
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-bridges-before-7-10-3
+  method: GET
+  path: /v1/frozen/bridges/
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-bridge-create-before-7-10-3
+  method: POST
+  path: /v1/frozen/bridges/
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-bridge-delete-before-7-10-3
+  method: DELETE
+  path: /v1/frozen/bridges/{filesystem_uuid}
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-jobs-before-7-10-3
+  method: GET
+  path: /v1/frozen/bridges/{filesystem_uuid}/jobs/
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-job-start-before-7-10-3
+  method: POST
+  path: /v1/frozen/bridges/{filesystem_uuid}/jobs/
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-job-before-7-10-3
+  method: GET
+  path: /v1/frozen/bridges/{filesystem_uuid}/jobs/{id}
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-job-remove-before-7-10-3
+  method: DELETE
+  path: /v1/frozen/bridges/{filesystem_uuid}/jobs/{id}
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-job-cancel-before-7-10-3
+  method: POST
+  path: /v1/frozen/bridges/{filesystem_uuid}/jobs/{id}/cancel
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-deletes-before-7-10-3
+  method: GET
+  path: /v1/frozen/bridges/{filesystem_uuid}/deletes/
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-delete-start-before-7-10-3
+  method: POST
+  path: /v1/frozen/bridges/{filesystem_uuid}/deletes/
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-delete-before-7-10-3
+  method: GET
+  path: /v1/frozen/bridges/{filesystem_uuid}/deletes/{id}
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-delete-remove-before-7-10-3
+  method: DELETE
+  path: /v1/frozen/bridges/{filesystem_uuid}/deletes/{id}
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: frozen-delete-cancel-before-7-10-3
+  method: POST
+  path: /v1/frozen/bridges/{filesystem_uuid}/deletes/{id}/cancel
+  kind: omitted
+  before: "7.10.3"
+  why: Qumulo Core 7.10.3 added the bridge and Frozen routes; the 7.10.0.3 document has none of them.
+- id: bridge-availability-before-7-11-1
+  method: GET
+  path: /v1/object-portal/bridge-availability
+  kind: omitted
+  before: "7.11.1"
+  why: >-
+    Qumulo Core 7.11.1 added the bridge availability read; on an older server bridge_info lists the availability subset
+    as unavailable, and the writers leave the license to the cluster's refusal.
+# The Frozen field entries apply from 7.10.3: an older document has none of the Frozen routes.
+- id: frozen-bridge-create-bucket-uri-before-7-11-0
+  method: POST
+  path: /v1/frozen/bridges/
+  field: bucket_uri
+  kind: absent
+  since: "7.10.3"
+  before: "7.11.0"
+  why: Qumulo Core 7.11.0 added bucket_uri with the Frozen bridge on AWS; 7.10.3's Frozen bridges are Azure only.
+- id: frozen-bridge-create-notification-queue-url-before-7-11-0
+  method: POST
+  path: /v1/frozen/bridges/
+  field: notification_queue_url
+  kind: absent
+  since: "7.10.3"
+  before: "7.11.0"
+  why: Qumulo Core 7.11.0 added notification_queue_url with the Frozen bridge on AWS; 7.10.3's Frozen bridges are Azure only.
+- id: frozen-bridge-create-archive-class-before-7-11-0
+  method: POST
+  path: /v1/frozen/bridges/
+  field: archive_class
+  kind: absent
+  since: "7.10.3"
+  before: "7.11.0"
+  why: Qumulo Core 7.11.0 added archive_class with the Frozen bridge on AWS; 7.10.3's Frozen bridges are Azure only.
+- id: frozen-job-start-restore-days-before-7-11-0
+  method: POST
+  path: /v1/frozen/bridges/{filesystem_uuid}/jobs/
+  field: restore_days
+  kind: absent
+  since: "7.10.3"
+  before: "7.11.0"
+  why: Qumulo Core 7.11.0 added restore_days with the Frozen bridge on AWS, whose thaw needs it.
+- id: frozen-job-start-priority-low-before-7-11-0
+  method: POST
+  path: /v1/frozen/bridges/{filesystem_uuid}/jobs/
+  field: priority
+  kind: enum
+  sent: [LOW]
+  since: "7.10.3"
+  before: "7.11.0"
+  why: Qumulo Core 7.11.0 added the LOW priority with the Frozen bridge on AWS, the only provider that takes it.

@@ -17,6 +17,8 @@ and its module_defaults give them, as under ansible-core's generic action plugin
 none of the variables, unless it belongs to one of this collection's roles: that task is refused, so that a role never
 reaches the cluster the QUMULO_* environment variables name. An api_host given as null or "" is refused, and so is a
 credential given without api_host where the play host's address would receive it.
+
+Before any of that, a task that gives an option this collection removed is refused, as removed_options says.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from ansible.plugins.action.normal import ActionModule as CoreAction
 from ansible.plugins.loader import module_loader
 from ansible.template import Templar
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import connection_argument_spec
+from ansible_collections.qumulo.cluster.plugins.plugin_utils import removed_options
 from jinja2.exceptions import TemplateAssertionError, TemplateSyntaxError
 
 try:
@@ -423,8 +426,13 @@ class QumuloAction(CoreAction):
     # this class's, so overriding supports_raw_params or finalize_task_arg here would not take effect.
 
     def run(self, tmp=None, task_vars=None):
-        if not self._runs_a_module_routed_here():
+        module = self._module_routed_here()
+        if module is None:
             return super().run(tmp, task_vars)
+        # Before the connection is filled, so a task the module would refuse reads no host's variables.
+        removed = removed_options.refusal(module, self._task.args)
+        if removed is not None:
+            return {"failed": True, "msg": removed}
         task_vars = task_vars or {}
         clusters = Clusters(
             task_vars.get("hostvars") or {}, (task_vars.get("groups") or {}).get("all", ()), play_hosts=task_vars.get("ansible_play_hosts_all") or ()
@@ -447,15 +455,17 @@ class QumuloAction(CoreAction):
             module_args = self._filled
         return super()._execute_module(module_name, module_args, *args, **kwargs)
 
-    def _runs_a_module_routed_here(self):
-        """Whether the task's module is one of this collection's that meta/runtime.yml routes to this plugin.
+    def _module_routed_here(self):
+        """The full name of the task's module when it is one of this collection's that meta/runtime.yml routes to this
+        plugin; None otherwise.
 
         ansible-core also runs this plugin for a task whose short name, cluster_connection, it resolves to another
         collection's module or a playbook's library/ module of that name. Such a module runs with its own options, and
         no host's connection variables are read for it.
         """
         module = module_loader.find_plugin_with_context(self._task.action, collection_list=self._task.collections)
-        return bool(module.resolved) and (module.resolved_fqcn or "").startswith(f"{COLLECTION}.") and module.action_plugin == ROUTED_HERE
+        routed = bool(module.resolved) and (module.resolved_fqcn or "").startswith(f"{COLLECTION}.") and module.action_plugin == ROUTED_HERE
+        return module.resolved_fqcn if routed else None
 
     def _our_role(self):
         """The full name of this collection's role the task belongs to, or None.

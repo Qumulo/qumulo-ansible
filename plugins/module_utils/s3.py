@@ -4,9 +4,10 @@
 
 No S3 route returns an ETag, so every write follows a diff and the last writer wins. The S3 routes answer a missing
 directory, bucket or key with HTTP 404 and http_not_found_error, the class of a route the release lacks (QUIRK-051), so
-the modules check a directory they name, and list buckets and keys, before any request that names one: a 404 on a read
-or a create then means a missing route. A bucket's or key's DELETE answered 404 is another client's delete only when a
-new listing then lacks it, since the same 404 is a missing route's.
+the modules check a directory they name, and list buckets and keys, before any request that names one: a 404 with
+http_not_found_error on a read or a create then means a missing route. From 7.11.2 a bucket's create names a missing
+directory with fs_no_such_entry_error instead. A bucket's or key's DELETE answered 404 is another client's delete only
+when a new listing then lacks it, since the same 404 is a missing route's.
 """
 
 from __future__ import annotations

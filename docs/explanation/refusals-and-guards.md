@@ -182,6 +182,26 @@ loss. A consent is an option of the module that refused, so its name says what i
   the write through to the hub, so it replaces the hub's ACL, which the hub's own inventory may declare, and the two
   would then undo each other. Declaring the ACL on the hub is the better answer where it is possible. The same name
   lifts the delete of an S3 bucket with unfinished uploads and a replication revert.
+- `allow_data_loss` on the bridge modules accepts a delete that loses what only the cluster holds. Bridges are a preview
+  feature of Qumulo Core, which [Serve a bucket's objects through a bridge](../how-to/bridges.md) explains, and each
+  kind of delete loses something different.
+  - [`object_portal_bridge`](../../plugins/modules/object_portal_bridge.py) refuses the delete of a READ_WRITE_EXPORT
+    bridge without it. Qumulo Core does not release export to the bucket, so every change that clients made on such a
+    bridge lives only on the cluster, and the delete loses all of them.
+  - [`frozen_bridge`](../../plugins/modules/frozen_bridge.py) deletes without it only a Frozen bridge that holds no
+    file or folder and has no running job or Frozen delete, and otherwise refuses, naming the first hold and, for files,
+    [`frozen_delete`](../../plugins/modules/frozen_delete.py). With it the module sends a forced delete, which ignores
+    those holds. It loses every file not yet frozen, with its data, and the owners, permissions and other attributes of
+    the frozen files, which the cluster keeps and the bucket does not. It ends a running job or Frozen delete. It leaves
+    the objects of the frozen files in the bucket, at the archive class and still billed, and no new Frozen bridge can
+    take them back.
+  - `frozen_delete` refuses every start without it, in check mode too. A Frozen delete removes the files and folders it
+    names and everything under them, whether their data is online or archived, without checking file permissions, and it
+    cannot be undone. Canceling and removing a delete's record need no consent.
+  A READ_ONLY bridge's delete and a refresh through
+  [`object_portal_refresh`](../../plugins/modules/object_portal_refresh.py) need none. A READ_ONLY delete loses only the
+  metadata that clients changed on the cluster, since the data stays in the bucket, and a refresh only brings one file up
+  to date with its object.
 - `qumulo_allow_deferred_policy_lock_keys` accepts a snapshot policy applied without its lock key. A rebuilt or cloned
   cluster has an empty key store, and the cluster refuses a policy that names a key it does not hold. Step 2 of the
   baseline therefore refuses the run, before it writes anything, when a declared `lock_key` is not in the key store, and
@@ -268,6 +288,18 @@ cluster. `qumulo_management_network` names the network a play behind NAT or a lo
 `qumulo_cluster_port` the port the cluster listens on for a play whose port a balancer or tunnel maps. Without them the
 collection refuses a write it cannot judge, and the message names the variable to set; a play at port 443 with no
 cluster port fails closed, since the collection cannot tell which listener it reaches.
+
+A bridge's declaration is fixed at creation. Qumulo Core keeps every field of a bridge fixed and has no route that
+updates one, so `object_portal_bridge` and `frozen_bridge` compare the task's options with the bridge at `mount_path`
+and refuse a difference before any write, in check mode too, naming each differing field with both values. They do not
+delete the bridge and create it again with the new value. A delete pauses file access across the cluster, and it can
+lose data: the changes clients made on a READ_WRITE_EXPORT bridge, or the files a Frozen bridge holds. Which of the two
+meanings of the inventory applies, the bridge as it is or a different one, is the operator's to say, by deleting the
+bridge and declaring the new one.
+
+A changed Frozen bridge needs a new, empty bucket. A forced delete leaves the objects of the frozen files in the
+bucket, and a Frozen create refuses a bucket that holds objects or that another bridge uses, so the old bucket cannot
+take the new bridge.
 
 ### A held record
 

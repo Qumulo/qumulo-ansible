@@ -9,7 +9,8 @@ The license's cap, the capacity clamp the inventory declares and the platform's 
 edge's cache can grow.
 What the formation provisioned, which never shrinks, bounds how small it can be.
 This page explains how they interact, why a license takes two passes of the same step, and why the collection handles
-Nexus registration the way it does.
+Nexus registration the way it does. It also says what level of license a bridge needs and which capacity limit a
+bridge sets.
 The ids in parentheses, such as G-LICENSE and QUIRK-011, are entries in the [gap register](../reference/gaps.md) and the
 [quirk register](../reference/quirks.md).
 
@@ -244,6 +245,33 @@ on the old one.
 A rebuild therefore always finishes in two passes: the replay is the first, and the second applies the new UUID's
 document.
 [Rebuilds](rebuilds.md) explains what a formation takes with it, and when the floor check and the relationships happen.
+
+## Bridges and the license
+
+A bridge shows a cloud bucket's objects as files on an object-backed cluster, such as Cloud Native Qumulo, never on an
+edge. Bridges are a preview feature of Qumulo Core, and [Serve a bucket's objects through a bridge](../how-to/bridges.md)
+says what that means for your cluster. They take the license in one way and the capacity limits in another, and neither
+is the edge's.
+
+### The bridge level of the license
+
+The license carries a bridge level: `OFF`, `READ_ONLY` or `READ_WRITE`. A READ_WRITE_EXPORT bridge needs `READ_WRITE`,
+and so does a Frozen bridge on AWS. A bridge of another kind is allowed from `READ_ONLY`. The level reads `OFF` where
+the cluster has no license, where its license expired, and where the cluster cannot hold bridges at all, as an edge
+cannot.
+
+[`bridge_info`](../../plugins/modules/bridge_info.py) reads the level in its `availability` subset from Qumulo Core
+7.11.1, the release that adds the route. From 7.11.1 the bridge modules read it before a create over an AWS bucket, and
+refuse with a message of their own when the level is too low, such as the one that ends "Qumulo adds them on request".
+On Qumulo Core 7.11.0, which has no route to read the level, and for an Azure container on every release, the modules
+leave the license to Qumulo Core, whose refusal reaches the task.
+
+### The first bridge sets a clamp of its own
+
+The first bridge on a cluster sets the cluster's external-object clamp to 100 TiB when none is set. Every create
+re-forms the quorum, which is the pause in file access; setting the clamp re-forms it once more on the first. It is a different clamp from
+the one [The clamp](#the-clamp) describes and the capacity area manages. The collection neither reads nor sets it, so
+`capacity_clamp` and the inventory's `qumulo_capacity.clamp` neither show it nor change it.
 
 ## Nexus and registration
 

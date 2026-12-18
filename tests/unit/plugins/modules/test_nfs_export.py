@@ -76,13 +76,12 @@ OPTION_RESTRICTIONS = [
 ]
 OPTIONS = {
     "export_path": "/projects",
-    "tenant_id": 1,
     "fs_path": "/data/projects",
     "description": "",
     "restrictions": OPTION_RESTRICTIONS,
     "fields_to_present_as_32_bit": [],
 }
-# What the module returns: the options with the tenant by name beside its id.
+# What the module returns: the options with the tenant by name.
 NAMED = {**OPTIONS, "tenant": "Default"}
 DESIRED = {
     "export_path": "/projects",
@@ -253,17 +252,6 @@ def test_same_path_in_two_tenants_without_a_tenant_fails_naming_them(fake_api, r
     assert result["failed"] is True
     assert result["msg"] == "NFS export '/projects' exists in tenants 'Default', 'eng'; set tenant to choose one"
     assert writes(fake) == []
-
-
-def test_tenant_id_chooses_the_export_of_that_tenant(fake_api, run_module):
-    fake = fake_api()
-    fake.expect("GET", EXPORTS, response={"entries": [export("2", tenant_id=1), export("3", tenant_id=2)]})
-    fake.expect("GET", f"{EXPORTS}3", response=export("3", tenant_id=2), etag='"1"')
-
-    result = run(run_module, **DESIRED, tenant_id=2)
-
-    assert result["changed"] is False
-    assert result["nfs_export"]["tenant_id"] == 2
 
 
 def test_empty_host_list_is_not_the_star_wildcard(fake_api, run_module):
@@ -441,7 +429,8 @@ def test_tenant_by_name_chooses_the_export_of_that_tenant(fake_api, run_module):
     result = run(run_module, **DESIRED, tenant="eng")
 
     assert result["changed"] is False, result.get("msg")
-    assert (result["nfs_export"]["tenant"], result["nfs_export"]["tenant_id"]) == ("eng", 2)
+    assert result["nfs_export"]["tenant"] == "eng"
+    assert "tenant_id" not in result["nfs_export"]
 
 
 def test_tenants_reads_the_list_once_and_keys_the_result_by_name(fake_api, run_module):
@@ -453,8 +442,10 @@ def test_tenants_reads_the_list_once_and_keys_the_result_by_name(fake_api, run_m
     result = run(run_module, diff=True, **DESIRED, tenants=["Default", "eng"])
 
     assert result["changed"] is False, result.get("msg")
-    assert {name: e["tenant_id"] for name, e in result["nfs_export"].items()} == {"Default": 1, "eng": 2}
+    assert {name: e["tenant"] for name, e in result["nfs_export"].items()} == {"Default": "Default", "eng": "eng"}
+    assert not any("tenant_id" in e for e in result["nfs_export"].values())
     assert sorted(result["diff"]["before"]) == ["Default", "eng"]
+    assert not any("tenant_id" in e for side in ("before", "after") for e in result["diff"][side].values())
 
 
 def test_an_export_in_a_tenant_an_earlier_task_creates_is_pending_in_check_mode(fake_api, run_module):
@@ -464,7 +455,8 @@ def test_an_export_in_a_tenant_an_earlier_task_creates_is_pending_in_check_mode(
     result = run(run_module, check_mode=True, **DESIRED, tenant="finance")
 
     assert result["changed"] is True, result.get("msg")
-    assert (result["nfs_export"]["tenant"], result["nfs_export"]["tenant_id"]) == ("finance", None)
+    assert result["nfs_export"]["tenant"] == "finance"
+    assert "tenant_id" not in result["nfs_export"]
     assert result["notes"] == ["tenant 'finance' does not exist yet; an earlier task is expected to create it"]
     assert writes(fake) == []
 
@@ -481,18 +473,6 @@ def test_tenants_refuses_before_any_write_a_tenant_that_lacks_the_export_without
     assert writes(fake) == []
 
 
-def test_tenant_and_tenant_id_together_are_accepted_when_they_agree_and_refused_when_they_differ(fake_api, run_module):
-    fake = fake_api()
-    expect_found(fake, export("4", tenant_id=2), others=[export("2", tenant_id=1)])
-
-    agreed = run(run_module, **DESIRED, tenant="eng", tenant_id=2)
-    differ = run(run_module, **DESIRED, tenant="eng", tenant_id=1)
-
-    assert agreed["changed"] is False, agreed.get("msg")
-    assert differ["msg"] == "tenant 'eng' and tenant_id 1, which is tenant 'Default', differ; give tenant alone"
-    assert writes(fake) == []
-
-
 @pytest.mark.parametrize("status", [403, 404])
 def test_a_run_without_tenant_names_no_tenant_where_the_tenant_list_cannot_be_read(fake_api, run_module, status):
     """A user without PRIVILEGE_TENANT_READ (403), or a release without multitenancy (404), still manages its exports."""
@@ -505,15 +485,6 @@ def test_a_run_without_tenant_names_no_tenant_where_the_tenant_list_cannot_be_re
     assert result["changed"] is False, result.get("msg")
     assert result["nfs_export"] == {**OPTIONS, "tenant": None}
     assert not result.get("warnings")
-
-
-def test_a_tenant_id_alone_that_no_tenant_holds_is_refused_before_the_export_is_read(fake_api, run_module):
-    fake = fake_api()
-
-    result = run(run_module, **DESIRED, tenant_id=7)
-
-    assert result["msg"] == "tenant_id 7 is no tenant on the cluster; name its tenant with tenant"
-    assert [e for e in fake.log if e.path == EXPORTS] == []
 
 
 def test_the_read_back_ignores_another_writers_change_to_an_option_the_task_leaves_unset(fake_api, run_module):
@@ -768,3 +739,17 @@ def test_an_export_moved_to_another_tenant_between_the_list_and_its_read_is_not_
     assert result["failed"] is True
     assert result["msg"].startswith("NFS export '/projects' was moved to another tenant by another client after this task read it, so the task's delete")
     assert writes(fake) == []
+
+
+def test_tenant_id_is_no_option_of_the_module(fake_api, run_module):
+    """Removed in 0.3.0. The action plugin refuses it by name before the module runs; the module alone refuses it as
+    Ansible refuses any option it does not take, before any request."""
+    fake = fake_api()
+
+    result = run(run_module, **DESIRED, tenant_id=2)
+
+    assert "tenant_id" not in nfs_export.ARGUMENT_SPEC
+    assert result["failed"] is True
+    assert result["msg"].startswith("Unsupported parameters for (")
+    assert "tenant_id" in result["msg"]
+    assert fake.log == []

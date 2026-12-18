@@ -46,7 +46,6 @@ FACTORY = {
 }
 FACTORY_OPTIONS = {
     "export_path": "/",
-    "tenant_id": 1,
     "fs_path": "/",
     "description": "",
     "restrictions": [
@@ -80,6 +79,8 @@ def test_default_subsets(fake_api, run_module):
         "settings": {**SETTINGS, "idmap_domain": ""},
         "tenant_settings": {"Default": {**SETTINGS, "v4_enabled": True, "idmap_domain": ""}},
     }
+    # The tenant by name in the place of the cluster's tenant_id, which the export does not carry.
+    assert list(result["nfs"]["exports"][0])[:3] == ["export_path", "tenant", "fs_path"]
 
 
 def test_exports_only(fake_api, run_module):

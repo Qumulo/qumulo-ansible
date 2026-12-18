@@ -24,6 +24,7 @@ from typing import NamedTuple
 
 from ansible_collections.qumulo.cluster.plugins.module_utils import tenancy, tls
 from ansible_collections.qumulo.cluster.plugins.module_utils.auth import IDENTITY_INFO_SUBSETS
+from ansible_collections.qumulo.cluster.plugins.module_utils.bridges import BRIDGES
 from ansible_collections.qumulo.cluster.plugins.module_utils.client import QumuloApiError, QumuloError
 from ansible_collections.qumulo.cluster.plugins.module_utils.cluster import (
     CAPACITY_CLAMP,
@@ -170,13 +171,27 @@ CAPTURED = {
     "user_defined_mappings": "identity_mappings",
     "web_ui_settings": "web_ui",
 }
+BRIDGES_NOTE = "the bridges"  # what the note of a bridge list the user may not read is about
+BRIDGES_UNREADABLE_WHY = (
+    "the API user may not list them, which needs PRIVILEGE_PORTAL_SPOKE_READ, so any bridges on the cluster are not named here; bridges are never captured"
+)
+# Why a bridge is left out of cluster_baseline, and so of capture and clone.
+BRIDGE_WHY = (
+    "bridges are outside cluster_baseline: a bridge's bucket, queue and node role grants live in the cloud account, and "
+    "clone_edge's target, an edge, cannot hold one"
+)
 NOT_CAPTURED = {
     "access_token": "the baseline takes no access tokens yet, so there is no inventory variable for capture to write",
     "auth_cache_clear": "it clears a cache, a one-shot action that leaves no configuration",
     "dns_cache_clear": "it clears the DNS cache, a one-shot action that leaves no configuration on the cluster",
     "encryption_key_rotation": "it rotates the at-rest encryption key, a one-shot action guarded by the key's age that leaves no setting",
+    "frozen_bridge": BRIDGE_WHY,
+    "frozen_delete": "it starts, cancels or removes a Frozen delete, a one-shot action; the files it deleted are data, not configuration",
+    "frozen_job": "it starts, cancels or removes a freeze or thaw job, a one-shot action; the files it moved are data, not configuration",
     "identity_attributes": "the cluster lists no identity that has attributes, so capture cannot find them (G-ID-ATTRIBUTES)",
     "nexus_cluster": "it retires a cluster in Nexus, a one-shot action that leaves no configuration on the cluster",
+    "object_portal_bridge": BRIDGE_WHY,
+    "object_portal_refresh": "it refreshes one file or directory of a bridge, a one-shot action that leaves no configuration",
     "replication_restore_lock": "it holds a restore's lock, a file on the controller that leaves no configuration on the cluster",
     "replication_reverse": ("it sends a failover verb to one relationship, a one-shot action; the records it leaves are what capture reads, as replication"),
     "snapshot": "it takes a snapshot, a one-shot action; capture declares the policies that take snapshots, not the snapshots",
@@ -351,6 +366,8 @@ class Capture:
             except SubsetUnavailable as e:
                 self.unavailable[area] = str(e)
                 self.note(f"the {area} area", f"this cluster does not offer it: {e}")
+        # Whatever the areas: no area writes a bridge, and every capture says which it leaves out.
+        self.note_bridges()
         result = {
             "changed": False,
             "capture": {
@@ -811,6 +828,25 @@ class Capture:
         self.host_vars["qumulo_directories"] = sorted(directories, key=lambda directory: directory["path"])
         if acls:
             self.host_vars["qumulo_file_acls"] = acls
+
+    def note_bridges(self):
+        """One left_out line per bridge, which capture never writes: none below 7.11.0 or where the list is not offered, and
+        one line for them all where the API user may not list them."""
+        if not supports(self.client, "bridges"):
+            return
+        try:
+            bridges = get_offered(self.client, BRIDGES).get("entries") or []
+        except SubsetUnavailable:
+            return
+        except QumuloApiError as e:
+            if e.status != 403:
+                raise
+            # The list only names what capture leaves out, so a user who may not read it gets a note and the capture
+            # goes on, as for the keytab.
+            self.note(BRIDGES_NOTE, BRIDGES_UNREADABLE_WHY)
+            return
+        for bridge in bridges:
+            self.note(f"the bridge at {bridge.get('mount_path')} ({bridge.get('protocol_access')})", BRIDGE_WHY)
 
     def _smb(self):
         self.host_vars["qumulo_smb_settings"] = SMB_INFO_SUBSETS["settings"](self.client)["settings"]

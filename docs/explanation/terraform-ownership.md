@@ -246,8 +246,8 @@ A tenant's `networks` is in the area `network`, and the `floating_ip_ranges` of 
 `network.floating_ips`.
 A tenant's SMB settings and shares are in `smb`, and its NFS settings and exports are in `nfs`, as well as in `tenants`,
 so a tenant-scoped share is refused while either area is Terraform's.
-A flat share or export that names its tenants, with `tenants` or the deprecated `tenant_id`, is in `tenants` as well as
-`smb` or `nfs`, and one that names none is in `smb` or `nfs` alone.
+A flat share or export that names its tenants with `tenants` is in `tenants` as well as `smb` or `nfs`, and one that
+names none is in `smb` or `nfs` alone.
 A flat network's `tenant` is in no extra area, because capture writes it when `tenants` is among the areas Terraform
 owns, and refusing it would refuse capture's own output.
 [Inventory variables](../reference/variables.md#area-map) lists the matchers.

@@ -5,12 +5,20 @@ edge_rebuild replay's tenant 1 pass leaves it."""
 
 from __future__ import annotations
 
+from ansible_collections.qumulo.cluster.plugins.module_utils.network import identified_document
 from ansible_collections.qumulo.cluster.plugins.module_utils.tenancy import SWITCHES
 from ansible_collections.qumulo.cluster.plugins.module_utils.tenancy_plan import first_pass, formed_cluster
 
 FORMED = ([{"id": 1, "name": "Default"}], {"managed_interfaces": None, "frontend_networks": []})
 HOST0 = {"id": 0, "name": "Default", "type": "HOST"}
-FACTORY = {"smb_shares": [{"share_name": "Files", "tenant_id": 1}], "nfs_exports": [{"export_path": "/", "tenant_id": 1}]}
+
+
+def factory(tenant="Default"):
+    """The factory share and export, as smb_info and nfs_info name tenant 1."""
+    return {"smb_shares": [{"share_name": "Files", "tenant": tenant}], "nfs_exports": [{"export_path": "/", "tenant": tenant}]}
+
+
+FACTORY = factory()
 
 
 def passed(tenants, network=None):
@@ -18,8 +26,11 @@ def passed(tenants, network=None):
 
 
 def held(cluster):
-    """Each network of the document as (id, tenant_id, tenant)."""
-    return [(item["id"], item.get("tenant_id"), item.get("tenant")) for item in cluster["network"]["frontend_networks"]]
+    """Each network of the document as (id, tenant_id, tenant), its tenant_id as step 2 reads it from the document and
+    the tenant list; the document, as network_info gives it, carries no tenant_id."""
+    assert not any("tenant_id" in item for item in cluster["network"]["frontend_networks"])
+    ids = {item["id"]: item["tenant_id"] for item in identified_document(cluster["network"], cluster["tenants"])["frontend_networks"]}
+    return [(item["id"], ids[item["id"]], item.get("tenant")) for item in cluster["network"]["frontend_networks"]]
 
 
 def test_the_newly_formed_edge_holds_default_with_every_service_on_and_the_factory_share_and_export():
@@ -41,7 +52,7 @@ def test_the_pass_renames_tenant_1_and_puts_its_networks_in_it():
     assert cluster["tenants"][0]["name"] == "it-one"
     assert cluster["tenants"][0]["networks"] == [0]
     assert held(cluster) == [(0, 1, "it-one")]
-    assert {key: cluster[key] for key in FACTORY} == FACTORY
+    assert {key: cluster[key] for key in FACTORY} == factory("it-one")
 
 
 def test_a_floating_range_the_pass_writes_is_on_its_network():

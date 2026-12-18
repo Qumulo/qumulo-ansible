@@ -16,7 +16,7 @@ DOCUMENTATION:
       inventory's entry applies. Only the keys the inventory's entry gives are compared for other values. The two
       entries are compared in the form the share and export modules accept, without the modules' directory lookup, so a
       spelling that reads back the same is the same value, apart from trustees (below). C(create_fs_path), C(tenants),
-      C(tenant_id), C(tenant) and C(state) are not compared. C(fs_path) is compared without a trailing slash and a mode
+      C(tenant), C(tenant_id) and C(state) are not compared. C(fs_path) is compared without a trailing slash and a mode
       as V(644) and V(0644) alike. A share's C(permissions) are compared with C(type) defaulting to V(ALLOWED), the
       rights expanded and sorted (V(ALL) is V(READ), V(WRITE) and V(CHANGE_PERMISSIONS), in any letter case) and each
       trustee as written, in the form the share module's C(trustee) takes, so V(Everyone) and V(world:Everyone) are one
@@ -55,17 +55,18 @@ DOCUMENTATION:
       C(export_path) matches exactly, each within one tenant. A network is the same network when its C(id) matches,
       whichever tenant holds it. A network under a tenant declared V(absent) is not counted.
     - A flat entry claims the tenants it names in C(tenants), every declared tenant for V(all) and, with no
-      C(tenants), the only present tenant. With C(tenant_id) V(1) it claims tenant 1, which is the present entry
-      renamed from V(Default), else the present entry named V(Default); with O(captured_tenants), tenant 1 is the
-      captured one, or the cluster's with O(cluster_tenants), instead (below). When C(qumulo_tenants) is unset or
-      empty, the cluster's one tenant is what a flat entry with no C(tenants), C(tenant_id) V(1) and a factory removal
-      claim. When O(lacks_tenant_1) is true there is no tenant 1, so C(tenant_id) V(1) and a factory removal claim no
-      tenant.
+      C(tenants), the only present tenant. When C(qumulo_tenants) is unset or empty, the cluster's one tenant is what
+      a flat entry with no C(tenants) and a factory removal claim. Tenant 1, which a factory removal claims, is the
+      present entry renamed from V(Default), else the present entry named V(Default); with O(captured_tenants), tenant
+      1 is the captured one, or the cluster's with O(cluster_tenants), instead (below). When O(lacks_tenant_1) is true
+      there is no tenant 1, so a factory removal claims no tenant.
     - C(qumulo_factory_defaults) with C(smb_files_share) or C(nfs_root_export) V(absent) claims tenant 1's factory
       V(Files) share or V(/) export.
     - Two declarations both in the inventory, or both in the file, are not compared. Neither is a claim the baseline
       refuses for a reason of its own, such as an entry with no name, or with no tenant while several are present, nor
-      an entry with a C(tenant_id) other than V(1), which only the cluster can resolve.
+      an entry with a C(tenant_id), which release 0.3.0 of this collection removed, and no C(tenants); an entry with
+      both is compared by its C(tenants). A C(tenant_id) that is null, V("") or omitted counts as none, as the
+      baseline reads it.
     - When the inventory defines C(qumulo_tenants) the file cannot hold the captured one, and O(captured_tenants)
       gives it. The filter then reads tenant 1 and the one tenant that a flat entry with no C(tenants) names from the
       captured tenants, or from O(cluster_tenants) when it is given (below), and C(tenants) V(all) as the captured

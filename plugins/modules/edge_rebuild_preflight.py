@@ -40,9 +40,9 @@ description:
     C(docs/explanation/rebuilds.md) says why the gain is drift.
   - B(Tenant networks.) The module works out which tenant the replay binds each network to. A network listed in the
     C(networks) of an entry of O(tenants) is that tenant's. A network in the C(frontend_networks) of O(network) is the
-    tenant's named by its C(tenant), and tenant 1's for C(tenant_id) V(1). A listed network sent with no tenant, that
-    is, a flat network with no C(tenant), or a C(tenant_id) the newly formed edge lacks, stays in tenant 1, the formed
-    edge's tenant after any rename by C(previous_name) of V(Default), unless the module refuses it, as below. When the
+    tenant's named by its C(tenant). A listed network sent with no tenant, that is, a flat network with no C(tenant),
+    stays in tenant 1, the formed edge's tenant after any rename by C(previous_name) of V(Default), unless the module
+    refuses it, as below. When the
     edge holds that network in no tenant, and on neither backend bond, it is drift in the V(tenant_networks) area with
     C(added) V(true), which O(ignore_drift) waives; its message begins "the rebuilt edge would put network". When
     O(network) has no C(frontend_networks) and no present entry of O(tenants) has C(networks), not even an empty list,
@@ -220,12 +220,13 @@ description:
     first.
   - Fails before it reads the edge when the inventory rules of the baseline's tenancy step would refuse the inventory,
     that is, its renames, its entries and tenant references, its claims, and its network rules that need no read.
-    Examples are a flat share or export with neither C(tenants) nor C(tenant_id) once the replay has more than one
+    Examples are a C(tenant_id), which release 0.3.0 of this collection removed, on a share, an export or a network,
+    a flat share or export without C(tenants) once the replay has more than one
     tenant, counting the tenants the inventory creates, two entries of O(tenants) with one name, a key in a tenant's
     C(smb_settings) or C(nfs_settings) dict that the global settings do not take, an inventory that leaves no tenant,
     and two entries, or an entry and O(factory_defaults), that claim one share or export in one tenant. The network
     rules are that once a present tenant declares C(networks) every present tenant must, that a network is listed once,
-    that an absent tenant's network is neither kept flat nor named by a flat C(tenant_id), and that a network on the
+    that an absent tenant's network is not kept flat, and that a network on the
     backend bond of the C(managed_interfaces) of O(network) is neither listed under a tenant in O(tenants) nor given a
     C(tenant) in C(frontend_networks) (G-TENANT-BACKEND; O(owned_parts) says when). Tenant 1 declared V(absent) while
     no network is listed is refused too, since it holds the newly formed edge's networks, which the run keeps, and so
@@ -248,9 +249,7 @@ description:
     C(qumulo_network.frontend_networks[0] gives no id), and an entry of the C(frontend_vlans) of the
     C(managed_interfaces) of O(network) with no integer C(vlan_id), such as
     C(qumulo_network.managed_interfaces.frontend_vlans[0] gives no vlan_id); these messages do not carry the replay
-    prefix. A flat entry's
-    deprecated C(tenant_id) is read only for tenant 1; any other id is skipped with a warning, so the entry's share or
-    export on the old edge is drift.
+    prefix.
   - With V(interfaces) in O(owned_parts), fails before it reads the edge when the C(frontend_vlans) of the
     C(managed_interfaces) of O(network) declares one VLAN id twice, or declares a VLAN that carries a network the
     C(backend_bond_config) carries too. The message starts "the preflight refuses the inventory's interfaces, since it cannot tell how the rebuilt edge applies
@@ -371,10 +370,9 @@ options:
         M(qumulo.cluster.smb_share), plus C(tenants) as the baseline reads it. The shares nested in an entry of
         O(tenants) are read with it, and are not passed here.
       - A flat entry is in each tenant its C(tenants) lists, in every tenant the inventory declares present for V(all),
-        and absent in each tenant declared absent. One with neither C(tenants) nor C(tenant_id) is in the rebuilt
-        edge's only tenant; once the replay has more than one tenant, counting the tenants the inventory creates, the
-        module refuses it, as the baseline does. Its deprecated C(tenant_id) is read only for tenant 1; any other id is
-        skipped with a warning.
+        and absent in each tenant declared absent. One without C(tenants) is in the rebuilt edge's only tenant; once
+        the replay has more than one tenant, counting the tenants the inventory creates, the module refuses it, as the
+        baseline does. One with C(tenant_id), which release 0.3.0 of this collection removed, is refused.
     type: list
     elements: dict
     default: []
@@ -958,7 +956,7 @@ pass_model:
          smb_enabled: true, networks: [0], identity_config_id: 1}
     network:
       frontend_networks:
-        - {id: 0, name: Default, type: HOST, tenant: it-one, tenant_id: 1, netmask: 255.255.255.0, default_gateway: null, ip_ranges: [],
+        - {id: 0, name: Default, type: HOST, tenant: it-one, netmask: 255.255.255.0, default_gateway: null, ip_ranges: [],
            floating_ip_ranges: [10.20.0.50-10.20.0.53]}
       managed_interfaces: null
 unconfirmed:

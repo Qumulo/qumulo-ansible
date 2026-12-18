@@ -103,13 +103,13 @@ What counts as the same entry:
   A network under a tenant declared absent is not counted.
 - A flat entry claims the tenants it names in `tenants`, every declared tenant for `tenants: all`, and, when it names
   none, the only present tenant.
-  With `tenant_id: 1` it claims tenant 1.
-- Tenant 1 is the present entry renamed from `Default`, else the present entry named `Default`.
+- Tenant 1, which a factory removal claims, is the present entry renamed from `Default`, else the present entry named
+  `Default`.
   The cluster has none when the capture notes it has no tenant 1, as it does when it declares `Default` with
   `state: absent`.
-  Then `tenant_id: 1` and a factory removal claim no tenant.
-- With `qumulo_tenants` unset or `[]`, the cluster's one tenant is what a flat entry with no tenants, `tenant_id: 1` and
-  a factory removal claim.
+  Then a factory removal claims no tenant.
+- With `qumulo_tenants` unset or `[]`, the cluster's one tenant is what a flat entry with no tenants and a factory
+  removal claim.
 - A `qumulo_factory_defaults` that sets `smb_files_share` or `nfs_root_export` to `absent` claims tenant 1's factory
   `Files` share or `/` export.
 
@@ -344,7 +344,8 @@ The messages begin as [Troubleshooting](troubleshooting.md#adoption) quotes them
 
 Two declarations both in the inventory, or both in the file, are not compared.
 A claim the baseline refuses for a reason of its own, such as an entry with no name, or with no tenant on a cluster of
-several, is left to the baseline, and so is a `tenant_id` other than 1, which only the cluster can resolve.
+several, is left to the baseline, and so is an entry with a `tenant_id`, which release 0.3.0 removed, and no `tenants`,
+which the baseline refuses. An entry with both is compared by its `tenants`.
 
 ### Areas and the variables they write
 
@@ -568,6 +569,7 @@ of the file, under "Read from the cluster but left out".
 | The permissions mode, the Web UI inactivity timeout | The cluster uses a value the module does not take: a mode `filesystem_settings` does not offer, or a timeout that is not whole minutes. |
 | The authoritative DNS settings, the Nexus connection, the audit destinations, the TLS cipher suites, the eviction threshold | The cluster does not offer the feature. |
 | The floating IP ranges, the authoritative DNS name and whether it answers, a CloudWatch audit destination | `leave_out` names `network.floating_ips`, `dns.fqdn` or `audit.cloudwatch` (see [Areas Terraform owns](#areas-terraform-owns)). |
+| A bridge, a Frozen one included | Always, whatever `gather_subset` and `leave_out` name, from Qumulo Core 7.11.0. A bridge's bucket, queue and node role grants live in the cloud account, and a clone's target, an edge, cannot hold one, so bridges are outside `cluster_baseline`. Capture lists each bridge as one `left_out` line, `the bridge at <path> (<protocol_access>)`, whose reason says so. Reading the list needs `PRIVILEGE_PORTAL_SPOKE_READ`. Without it the capture writes one line, `the bridges`, saying that any bridges on the cluster are not named, and goes on. Below 7.11.0 no line is written. [Serve a bucket's objects through a bridge](../how-to/bridges.md) manages them. |
 | The separate lookup overrides of an address | The cluster lists the address in more than one entry. They are captured as one, with the names in table order. |
 
 Shares, exports, quotas, snapshot policies and buckets on a path inside a replication target are still captured; a clone
@@ -642,6 +644,9 @@ One-shot actions are not configuration and leave nothing to read.
 | `encryption_key_rotation` | It rotates the at-rest encryption key and leaves no setting. |
 | `identity_attributes` | See above. |
 | `nexus_cluster` | It retires a cluster in Nexus. |
+| `object_portal_bridge`, `frozen_bridge` | A bridge is outside `cluster_baseline`. Capture lists each one in `left_out` ([What capture leaves out](#what-capture-leaves-out)). |
+| `object_portal_refresh` | It refreshes one file or directory of a bridge and leaves no configuration. |
+| `frozen_job`, `frozen_delete` | They start, cancel or remove a freeze or thaw job, or a Frozen delete, which are one-shot actions. The files they moved or deleted are data. |
 | `replication_restore_lock` | It holds a restore's lock, a file on the controller. |
 | `replication_reverse` | It sends a failover verb to one relationship. The records it leaves are what capture reads, as `replication`. |
 | `security_key` | The cluster registers a key only with its name signed by its private key, which it does not return. Capture lists each key in `left_out` by name and id. |

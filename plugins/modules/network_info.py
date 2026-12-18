@@ -15,11 +15,11 @@ description:
   - The V(document), V(dns), V(dns_lookup_overrides) and V(authoritative_dns) subsets have the option shape of
     M(qumulo.cluster.network_config), M(qumulo.cluster.dns_settings), M(qumulo.cluster.dns_lookup_overrides) and
     M(qumulo.cluster.authoritative_dns), so they can be fed back to those modules.
-  - Each network of the V(document) subset carries C(tenant), the name of its tenant, beside C(tenant_id). C(tenant) is
-    V(null) for a network no tenant holds, on a cluster that does not offer the tenant list, and for a user without
-    PRIVILEGE_TENANT_READ. It is also V(null) for a network of the backend bond, which takes no tenant, though
-    C(tenant_id) there shows the tenant the cluster put the network in. So the subset can be given back to
-    M(qumulo.cluster.network_config), which drops that C(tenant_id) with a warning.
+  - Each network of the V(document) subset carries C(tenant), the name of its tenant. C(tenant) is V(null) for a
+    network no tenant holds, on a cluster that does not offer the tenant list, and for a user without
+    PRIVILEGE_TENANT_READ. It is also V(null) for a network of the backend bond, which takes no tenant, so the subset
+    can be given back to M(qumulo.cluster.network_config). M(qumulo.cluster.tenant_info) gives the networks each tenant
+    holds.
   - The V(status) subset is the cluster's answer to C(GET /v3/network/status) as the cluster gives it, a list with one
     entry per node. RV(network.status) describes its shape and what 7.11.0 showed.
   - The V(api_host_network) subset is the id, in the network document, of the network that carries O(api_host), which
@@ -93,9 +93,9 @@ EXAMPLES = r"""
   ansible.builtin.debug:
     var: network.network.document.frontend_networks
 
-# Each network carries the name of its tenant in tenant, beside the deprecated tenant_id. tenant is null for a network
-# no tenant holds, on a cluster that does not offer the tenant list, and for a user without PRIVILEGE_TENANT_READ. It is
-# also null for a network of the backend bond, which takes no tenant.
+# Each network carries the name of its tenant in tenant. tenant is null for a network no tenant holds, on a cluster that
+# does not offer the tenant list, and for a user without PRIVILEGE_TENANT_READ. It is also null for a network of the
+# backend bond, which takes no tenant.
 - name: Show the tenant that holds each frontend network
   ansible.builtin.debug:
     msg: "{{ item.name }}: {{ item.tenant }}"
@@ -197,12 +197,11 @@ network:
     document:
       description:
         - The network document, as M(qumulo.cluster.network_config) takes and returns it.
-        - Each network carries C(tenant), the name of its tenant, beside C(tenant_id), which is deprecated; read
-          C(tenant). C(tenant) is V(null) for a network no tenant holds, on a cluster that does not offer the tenant
-          list, and for a user without PRIVILEGE_TENANT_READ. It is also V(null) for a network of the backend bond,
-          which takes no tenant, though C(tenant_id) there shows the tenant the cluster put the network in.
+        - Each network carries C(tenant), the name of its tenant. C(tenant) is V(null) for a network no tenant holds,
+          on a cluster that does not offer the tenant list, and for a user without PRIVILEGE_TENANT_READ. It is also
+          V(null) for a network of the backend bond, which takes no tenant.
       type: dict
-      sample: {frontend_networks: [{id: 1, name: Default, type: STATIC, tenant: Default, tenant_id: 1, netmask: 255.255.255.0,
+      sample: {frontend_networks: [{id: 1, name: Default, type: STATIC, tenant: Default, netmask: 255.255.255.0,
                default_gateway: 10.20.0.1, ip_ranges: [10.20.0.5-10.20.0.8], floating_ip_ranges: [10.20.0.50-10.20.0.53]}],
                managed_interfaces: {frontend_bond_config: {interface_name: bond0, networks: [1]}, frontend_vlans: []}}
     interfaces:

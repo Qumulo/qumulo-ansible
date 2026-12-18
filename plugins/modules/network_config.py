@@ -98,22 +98,12 @@ options:
             backend bond.
           - Outside check mode, a name that no tenant has fails, and the message lists the tenants. In check mode such a
             name is taken as a tenant an earlier task creates, so the module reports a change with a note, the result
-            shows the network with that name and a V(null) C(tenant_id), and the document it validates sends the
-            network without a tenant.
+            shows the network with that name, and the document it validates sends the network without a tenant.
           - A network on the backend bond takes no tenant, so a tenant declared on one is refused (G-TENANT-BACKEND).
-            Its C(tenant) is V(null) in the results and the diff, whatever C(tenant_id) shows, so a document read with
-            M(qumulo.cluster.network_info) is accepted as it is; the C(tenant_id) in it is dropped with a warning.
+            Its C(tenant) is V(null) in the results and the diff, so a document read with M(qumulo.cluster.network_info)
+            is accepted as it is.
           - Needs the tenant list, which needs PRIVILEGE_TENANT_READ.
         type: str
-      tenant_id:
-        description:
-          - Deprecated, and removed in release 0.3.0 of this collection; use O(frontend_networks[].tenant). The id of
-            the tenant the network belongs to.
-          - Accepted beside O(frontend_networks[].tenant) when both name one tenant, so a document read with
-            M(qumulo.cluster.network_info) can be given back, and refused when they differ, naming both.
-          - An id that no tenant has is dropped with a warning, and the network keeps the tenant the cluster reports.
-            On a network of the backend bond it is dropped with a warning too (G-TENANT-BACKEND).
-        type: int
       netmask:
         description: The netmask, as a prefix length such as V(24) or a dotted mask such as V(255.255.255.0).
         type: str
@@ -270,8 +260,8 @@ attributes:
   diff_mode:
     support: full
     details:
-      - Shows the document before and after. Each network carries C(tenant), its tenant's name, beside C(tenant_id).
-        C(tenant) is V(null) for a network of the backend bond, and in a run that read no tenant list.
+      - Shows the document before and after. Each network carries C(tenant), its tenant's name. C(tenant) is V(null) for
+        a network of the backend bond, and in a run that read no tenant list.
   idempotent:
     support: partial
     details:
@@ -279,7 +269,7 @@ attributes:
 notes:
   - "API: GET and PUT /v3/network (If-Match; the PUT is never sent without a difference); in check mode,
     PUT /v3/network/validate without If-Match, since it writes nothing; GET /v1/multitenancy/tenants/ when the
-    document differs or an entry names a tenant (O(frontend_networks[].tenant) or O(frontend_networks[].tenant_id)),
+    document differs or an entry names a tenant in O(frontend_networks[].tenant),
     which needs PRIVILEGE_TENANT_READ; GET /v3/network/status for the continuity rule only for a write that leaves two or more tenants, without
     O(management_network) or O(allow_management_disruption), when the ranges of the document the write leaves place an
     address of O(api_host) on no network or on a HOST network, and for the address checks only as the description
@@ -455,21 +445,18 @@ network_config:
     frontend_networks:
       description:
         - The networks, sorted by id, in the shape of O(frontend_networks), ranges merged and written V(first-last).
-        - Each network also carries C(tenant), its tenant's name, beside C(tenant_id). C(tenant) is V(null) for a
-          network no tenant holds, for a tenant id the list lacks, and for a network of the backend bond, which takes no
-          tenant, whatever C(tenant_id) shows. It is V(null) on every network in a run that read no tenant list, which
-          is a run that changes nothing and whose entries set neither O(frontend_networks[].tenant) nor
-          O(frontend_networks[].tenant_id). In check mode the name of a tenant that an earlier task creates is shown,
-          with a V(null) C(tenant_id).
-        - C(tenant_id) is deprecated with O(frontend_networks[].tenant_id); read C(tenant).
+        - Each network also carries C(tenant), its tenant's name. C(tenant) is V(null) for a network no tenant holds,
+          for a tenant the list lacks, and for a network of the backend bond, which takes no tenant. It is V(null) on
+          every network in a run that read no tenant list, which is a run that changes nothing and whose entries set no
+          O(frontend_networks[].tenant). In check mode the name of a tenant that an earlier task creates is shown.
       type: list
       elements: dict
     managed_interfaces:
       description: The interfaces, VLANs sorted by VLAN id and keys whose value is V(null) left out, or V(null).
       type: dict
   sample:
-    frontend_networks: [{id: 1, name: Default, type: HOST, tenant: Default, tenant_id: 1, netmask: 255.255.255.0,
-                         default_gateway: null, ip_ranges: [], floating_ip_ranges: [10.20.0.50-10.20.0.51]}]
+    frontend_networks: [{id: 1, name: Default, type: HOST, tenant: Default, netmask: 255.255.255.0, default_gateway: null,
+                         ip_ranges: [], floating_ip_ranges: [10.20.0.50-10.20.0.51]}]
     managed_interfaces: null
 api_host:
   description: The address later tasks must connect to, once the module has moved to O(api_host_after).

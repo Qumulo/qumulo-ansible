@@ -17,7 +17,7 @@ from ansible_collections.qumulo.cluster.plugins.module_utils.files import canoni
 from ansible_collections.qumulo.cluster.plugins.module_utils.identity import parse_trustee
 from ansible_collections.qumulo.cluster.plugins.module_utils.nfs import _restriction, _thirty_two_bit
 from ansible_collections.qumulo.cluster.plugins.module_utils.smb import MODES, _network_entry
-from ansible_collections.qumulo.cluster.plugins.module_utils.tenancy_plan import NFS, SMB
+from ansible_collections.qumulo.cluster.plugins.module_utils.tenancy_plan import NFS, SMB, gives_tenant_id
 
 FILE = "the file"
 INVENTORY = "the inventory"
@@ -29,7 +29,7 @@ ONE_TENANT = "the cluster's one tenant"  # what a flat entry with no tenant clai
 # What the tenant module gives a tenant it creates for each switch or setting its entry leaves out.
 TENANT_CREATE_DEFAULTS = {**dict.fromkeys(tenancy.SWITCHES, False), "smb_settings": "inherit", "nfs_settings": "inherit"}
 # An entry's keys that say where it goes or what a write does, not what the entry is.
-NOT_COMPARED = ("tenants", "tenant_id", "tenant", "state", "create_fs_path")
+NOT_COMPARED = ("tenants", "tenant", "tenant_id", "state", "create_fs_path")
 ALL_RIGHTS = ["CHANGE_PERMISSIONS", "READ", "WRITE"]
 ALL_REWRITTEN = "its tenants: all is written as the list of the other tenants, which does not cover a tenant added to the inventory later"
 # What a share or export created with only its name, path and permissions or restrictions reads back with, in the
@@ -78,7 +78,8 @@ def host_vars_duplicates(
 
     The inventory's value of a variable counts only where the file leaves the variable out, since the file outranks it.
     A claim the baseline refuses for a reason of its own, such as an entry with no name, or no tenant on a run of
-    several, or a tenant_id other than 1, which only the cluster can resolve, is not judged here. cluster_holds_entries
+    several, or a tenant_id, which release 0.3.0 removed, on an entry with no tenants, is not judged here (a null, "" or
+    omitted tenant_id is none, as step 2 reads it); an entry with both is judged by its tenants. cluster_holds_entries
     is false for a fresh cluster, where the baseline creates each entry from the inventory's alone. captured_tenants is
     the captured qumulo_tenants when the file leaves it out because the inventory defines it. cluster_tenants is the
     tenants the cluster holds when they are not the captured ones, as on a clone's target.
@@ -616,17 +617,15 @@ def _tenant_1(entries, lacks_tenant_1):
     return (renamed + named + [None])[0]
 
 
-def _flat_tenants(item, entries, first, only):
+def _flat_tenants(item, entries, only):
     """The tenants a flat entry claims, by name; [] when only the baseline can tell, or it refuses the entry."""
     tenants = item.get("tenants")
     if tenants == "all":
         return [entry["name"] for _position, entry in entries]
     if isinstance(tenants, list):
         return [tenant for tenant in tenants if isinstance(tenant, str)]
-    if tenants is not None:
+    if tenants is not None or gives_tenant_id(item):
         return []
-    if item.get("tenant_id") is not None:
-        return [first] if item["tenant_id"] == tenancy.FORMATION_TENANT_ID and first is not None else []
     return [only] if only is not None else []
 
 
@@ -662,7 +661,7 @@ def _share_claims(effective, entries, first, only, words, field):
     for index, item in enumerate(flat or []):
         if isinstance(item, dict):
             removal = item.get("state", "present") == "absent"
-            for tenant in _flat_tenants(item, entries, first, only):
+            for tenant in _flat_tenants(item, entries, only):
                 claims += claim(tenant, item.get(words.key), origin, f"{words.variable}[{index}]", item, removal, ("flat", words.variable, index, tenant))
     factory, origin = effective.get("qumulo_factory_defaults", (None, None))
     if isinstance(factory, dict) and factory.get(words.factory) == "absent":

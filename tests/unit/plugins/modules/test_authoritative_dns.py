@@ -67,18 +67,93 @@ def test_change_patches_only_the_changed_keys_and_the_name_with_its_dot(fake_api
     assert result["authoritative_dns"] == stored()
 
 
-def test_authoritative_dns_never_sends_if_match(fake_api, run_module):
-    """QUIRK-024: from 7.10.3, once the settings were written, the GET ETag never matches what PATCH checks, so a PATCH sending it fails 412."""
-    fake = fake_api()
-    fake.serve("/openapi.json", openapi("record_ttl_seconds"))
+@pytest.mark.parametrize("version", ["7.10.0.3", "7.10.3", "7.11.1", "7.11.1.1", "7.11.1A"])
+def test_before_7_11_2_the_write_carries_no_if_match(fake_api, run_module, version):
+    """QUIRK-024: from 7.10.3 to 7.11.1, once the settings were written, the GET ETag never matches what PATCH checks, so a
+    PATCH sending it fails 412. The release 7.10.0.3 takes it, but the module sends it only from 7.11.2."""
+    fake = fake_api(version=version)
     fake.expect("GET", SETTINGS, response=stored(), etag='"CdDVaw"')
-    fake.expect("PATCH", SETTINGS, body={"record_ttl_seconds": 5}, if_match=NO_HEADER, response=stored(record_ttl_seconds=5))
-    fake.expect("GET", SETTINGS, response=stored(record_ttl_seconds=5), etag='"other"')
+    fake.expect("PATCH", SETTINGS, body={"host_restrictions": ["192.0.2.9"]}, if_match=NO_HEADER)
+    fake.expect("GET", SETTINGS, response=stored(host_restrictions=["192.0.2.9"]), etag='"other"')
 
-    result = run_module(authoritative_dns, {**CONNECTION, "record_ttl_seconds": 5})
+    result = run_module(authoritative_dns, {**CONNECTION, "host_restrictions": ["192.0.2.9"]})
 
     assert not result.get("failed"), result.get("msg")
     assert result["changed"] is True
+
+
+@pytest.mark.parametrize("version", ["7.11.2", "7.11.2.1", "7.11.2A", "7.12.0"])
+def test_from_7_11_2_the_write_carries_the_etag_of_the_read(fake_api, run_module, version):
+    fake = fake_api(version=version)
+    fake.expect("GET", SETTINGS, response=stored(), etag='"CdDVaw"')
+    fake.expect("PATCH", SETTINGS, body={"host_restrictions": ["192.0.2.9"]}, if_match='"CdDVaw"')
+    fake.expect("GET", SETTINGS, response=stored(host_restrictions=["192.0.2.9"]), etag='"other"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "host_restrictions": ["192.0.2.9"]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+
+
+STALE_ETAG = {"error_class": "db_revision_mismatch_error", "description": "the settings changed"}
+
+
+def test_from_7_11_2_a_write_refused_412_is_built_again_on_a_reread(fake_api, run_module):
+    """Another client set the time to live between the read and the write; the retry keeps it and carries the re-read's ETag."""
+    raced = stored(record_ttl_seconds=60)
+    fake = fake_api(version="7.11.2")
+    fake.expect("GET", SETTINGS, response=stored(), etag='"1"')
+    fake.expect("PATCH", SETTINGS, body={"host_restrictions": ["192.0.2.9"]}, if_match='"1"', status=412, response=STALE_ETAG)
+    fake.expect("GET", SETTINGS, response=raced, etag='"2"')
+    fake.expect("PATCH", SETTINGS, body={"host_restrictions": ["192.0.2.9"]}, if_match='"2"')
+    fake.expect("GET", SETTINGS, response=stored(host_restrictions=["192.0.2.9"], record_ttl_seconds=60), etag='"3"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "host_restrictions": ["192.0.2.9"]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["authoritative_dns"] == stored(host_restrictions=["192.0.2.9"], record_ttl_seconds=60)
+
+
+def test_from_7_11_2_a_reread_after_412_that_already_holds_the_change_writes_nothing(fake_api, run_module):
+    fake = fake_api(version="7.11.2")
+    fake.expect("GET", SETTINGS, response=stored(), etag='"1"')
+    fake.expect("PATCH", SETTINGS, body={"host_restrictions": ["192.0.2.9"]}, if_match='"1"', status=412, response=STALE_ETAG)
+    fake.expect("GET", SETTINGS, response=stored(host_restrictions=["192.0.2.9"]), etag='"2"')
+    fake.expect("GET", SETTINGS, response=stored(host_restrictions=["192.0.2.9"]), etag='"2"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "host_restrictions": ["192.0.2.9"]})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+
+
+def test_from_7_11_2_a_write_refused_412_three_times_fails_with_the_412(fake_api, run_module):
+    fake = fake_api(version="7.11.2")
+    for n in range(1, 4):
+        fake.expect("GET", SETTINGS, response=stored(record_ttl_seconds=n), etag=f'"{n}"')
+        fake.expect("PATCH", SETTINGS, body={"host_restrictions": ["192.0.2.9"]}, if_match=f'"{n}"', status=412, response=STALE_ETAG)
+
+    result = run_module(authoritative_dns, {**CONNECTION, "host_restrictions": ["192.0.2.9"]})
+
+    assert result["failed"] is True
+    assert result["msg"] == (
+        "PATCH /v1/authoritative-dns/settings failed: HTTP 412 db_revision_mismatch_error: the settings changed "
+        "(the resource changed between read and write; re-run the task)"
+    )
+    assert result["status"] == 412
+    assert not result.get("changed")
+
+
+def test_from_7_11_2_check_mode_sends_no_write(fake_api, run_module):
+    fake = fake_api(version="7.11.2")
+    fake.expect("GET", SETTINGS, response=stored(), etag='"1"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "host_restrictions": ["192.0.2.9"]}, check_mode=True)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert writes(fake) == []
 
 
 def test_host_restrictions_are_compared_as_sets_of_addresses(fake_api, run_module):
@@ -189,7 +264,7 @@ def test_an_empty_name_on_a_cluster_never_named_changes_nothing(fake_api, run_mo
 
 
 @pytest.mark.parametrize(
-    "fqdn", ["edge..example.com", ".", "edge example.com", "-edge.example.com", "edge-.example.com", "a" * 64 + ".example.com", "a." * 127 + "ab"]
+    "fqdn", ["edge..example.com", ".", "edge example.com", "-edge.example.com", "edge-.example.com", "a" * 64 + ".example.com", "edge.example.com\n"]
 )
 def test_a_name_that_is_not_a_dns_name_fails_before_any_request(fake_api, run_module, fqdn):
     fake = fake_api()
@@ -199,6 +274,78 @@ def test_a_name_that_is_not_a_dns_name_fails_before_any_request(fake_api, run_mo
     assert result["failed"] is True
     assert f"fqdn: '{fqdn}' is not a DNS name" in result["msg"]
     assert fake.log == []
+
+
+LABEL_OF_63 = "a" * 63
+# Three labels of 63 and one of 48, with the dots between them and the final dot: 241 characters, the longest name
+# Qumulo Core 7.11.2 takes.
+NAME_OF_241 = f"{LABEL_OF_63}.{LABEL_OF_63}.{LABEL_OF_63}.{'b' * 48}."
+NAME_OF_242 = f"{LABEL_OF_63}.{LABEL_OF_63}.{LABEL_OF_63}.{'b' * 49}."
+# The longest name a release before 7.11.2 stores: 255 characters with its final dot.
+NAME_OF_255 = f"{LABEL_OF_63}.{LABEL_OF_63}.{LABEL_OF_63}.{'b' * 62}."
+
+
+@pytest.mark.parametrize("fqdn", [NAME_OF_241, NAME_OF_241.removesuffix(".")], ids=["with_final_dot", "without_final_dot"])
+def test_a_name_of_241_characters_with_its_final_dot_is_written(fake_api, run_module, fqdn):
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=stored(), etag='"AQAAAA"')
+    fake.expect("PATCH", SETTINGS, body={"fqdn": NAME_OF_241})
+    fake.expect("GET", SETTINGS, response=stored(fqdn=NAME_OF_241), etag='"AgAAAA"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "fqdn": fqdn})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["authoritative_dns"]["fqdn"] == NAME_OF_241
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["apply", "check_mode"])
+@pytest.mark.parametrize(
+    "fqdn",
+    [NAME_OF_242, NAME_OF_242.removesuffix("."), "a." * 127 + "ab"],
+    ids=["242_with_final_dot", "241_without_final_dot", "257_with_final_dot"],
+)
+def test_a_name_over_241_characters_with_its_final_dot_fails_before_any_request(fake_api, run_module, fqdn, check_mode):
+    """On every release, 7.10.0.3 included, which stores a name of up to 255 characters with its final dot."""
+    fake = fake_api(version="7.10.0.3")
+
+    result = run_module(authoritative_dns, {**CONNECTION, "enabled": True, "fqdn": fqdn}, check_mode=check_mode)
+
+    assert result["failed"] is True
+    size = len(fqdn.removesuffix(".")) + 1
+    assert result["msg"] == (
+        f"fqdn: '{fqdn}' is {size} characters with its final dot, over the limit of 241: the cluster answers for names "
+        "under it as long as ns4294967295.<fqdn>, which must fit in a DNS name's 255 bytes"
+    )
+    assert fake.log == []
+
+
+@pytest.mark.parametrize("check_mode", [False, True], ids=["apply", "check_mode"])
+def test_a_longer_name_the_cluster_already_holds_is_read_and_can_be_turned_off(fake_api, run_module, check_mode):
+    """A release before 7.11.2 stores a name of up to 255 characters with its final dot; only a name the task declares is
+    held to 241."""
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=stored(fqdn=NAME_OF_255), etag='"AQAAAA"')
+    if not check_mode:
+        fake.expect("PATCH", SETTINGS, body={"enabled": False})
+        fake.expect("GET", SETTINGS, response=stored(enabled=False, fqdn=NAME_OF_255), etag='"AgAAAA"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "enabled": False}, check_mode=check_mode)
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is True
+    assert result["authoritative_dns"] == stored(enabled=False, fqdn=NAME_OF_255)
+
+
+def test_a_longer_name_the_cluster_already_holds_is_left_alone_by_a_task_that_does_not_declare_it(fake_api, run_module):
+    fake = fake_api()
+    fake.expect("GET", SETTINGS, response=stored(fqdn=NAME_OF_255), etag='"AQAAAA"')
+
+    result = run_module(authoritative_dns, {**CONNECTION, "enabled": True, "host_restrictions": []})
+
+    assert not result.get("failed"), result.get("msg")
+    assert result["changed"] is False
+    assert result["authoritative_dns"]["fqdn"] == NAME_OF_255
 
 
 def test_enabling_a_cluster_left_without_a_name_fails_before_any_write(fake_api, run_module):

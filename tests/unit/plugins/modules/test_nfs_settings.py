@@ -181,7 +181,7 @@ def test_enabling_v4_on_a_tenants_override_checks_that_tenants_exports(fake_api,
 
 
 def test_inherit_checks_the_tenants_exports_when_the_global_settings_turn_v4_on(fake_api, run_module):
-    """QUIRK-114: the override's DELETE skips the nesting check that the global settings then apply to the tenant."""
+    """QUIRK-114: before 7.11.2 the override's DELETE skips the nesting check that the global settings then apply to the tenant."""
     fake = fake_api()
     fake.serve(TENANTS, TENANT_LIST)
     fake.expect("GET", OVERRIDE, response={**STORED, "v4_enabled": False}, etag='"o1"')

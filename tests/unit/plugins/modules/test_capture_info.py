@@ -153,6 +153,8 @@ TENANTS = {"entries": [listed_tenant(1, "Default", networks=[1])]}
 ONE_TENANT = {TENANTS_PATH: TENANTS}
 ONE_TENANT_SMB = {**ONE_TENANT, SMB_OVERRIDES: []}
 ONE_TENANT_NFS = {**ONE_TENANT, NFS_OVERRIDES: []}
+# From 7.11.0 every capture reads the bridge list, to name each bridge it leaves out.
+NO_BRIDGES = {"/v1/object-portal/bridges/": {"entries": []}}
 
 
 def cluster(fake_api, state, optional=False, version="7.10.3"):
@@ -1029,7 +1031,8 @@ def test_a_paused_or_suspended_spoke_portal_is_declared_with_its_type(fake_api, 
     suspended portal reads INACTIVE for good, and a paused one DISCONNECTED or INACTIVE as the pause settles, so the status
     says nothing of its hub's addresses, which are recorded for the replay."""
     spoke = {**spoke_record(status=status), "type": wire}
-    cluster(fake_api, {"/v2/portal/spokes/": {"entries": [spoke]}, "/v2/portal/hubs/": {"entries": []}, **ROOT_100}, version="7.11.0")
+    state = {"/v2/portal/spokes/": {"entries": [spoke]}, "/v2/portal/hubs/": {"entries": []}, **ROOT_100, **NO_BRIDGES}
+    cluster(fake_api, state, version="7.11.0")
 
     captured = capture(run_module, "portal", inventory_clusters={HUB_UUID: "hub01"})
 
@@ -1401,8 +1404,9 @@ def test_an_acl_naming_file_owner_and_file_group_owner_round_trips(fake_api, run
     unchanged(run_module, file_acl, **declared)
 
 
-def test_directories_in_the_7_11_0_shape_are_captured_by_their_options_alone(fake_api, run_module):
-    """7.11.0 adds file_revision and archival to the attributes; capture declares the directory module's options only."""
+def directories_7_11_0(bridges=None):
+    """What the directories area reads of a cluster at 7.11.0 or later whose one share is on /data; bridges, when given,
+    is the bridge list's answer."""
     state = {
         "/v3/smb/shares/?populate-trustee-names=true": {"entries": [share("projects", "/data/", "1")]},
         "/v3/nfs/exports/": {"entries": []},
@@ -1417,7 +1421,14 @@ def test_directories_in_the_7_11_0_shape_are_captured_by_their_options_alone(fak
         **acl_of("/", "0777"),
         **acl_of("/data", "0750"),
     }
-    cluster(fake_api, state, version="7.11.0")
+    if bridges is not None:
+        state["/v1/object-portal/bridges/"] = bridges
+    return state
+
+
+def test_directories_in_the_7_11_0_shape_are_captured_by_their_options_alone(fake_api, run_module):
+    """7.11.0 adds file_revision and archival to the attributes; capture declares the directory module's options only."""
+    cluster(fake_api, directories_7_11_0({"entries": []}), version="7.11.0")
 
     captured = capture(run_module, "directories")
 
@@ -1428,6 +1439,108 @@ def test_directories_in_the_7_11_0_shape_are_captured_by_their_options_alone(fak
     ]
     for entry in directories:
         unchanged(run_module, directory, **entry)
+
+
+BRIDGE_ENTRIES = {
+    "entries": [
+        {
+            "filesystem_uuid": "2c6a0b1e-6f4e-4d8b-9a51-0f3c2b7d1e03",
+            "mount_path": "/archive",
+            "bucket_uri": "https://ansible-demo-frozen.s3.us-east-1.amazonaws.com/",
+            "delimiter": "/",
+            "notification_queue_url": "https://sqs.us-east-1.amazonaws.com/123456789012/ansible-demo-frozen",
+            "protocol_access": "FROZEN",
+            "metadata_import": "OFF",
+        },
+        {
+            "filesystem_uuid": "2c6a0b1e-6f4e-4d8b-9a51-0f3c2b7d1e01",
+            "mount_path": "/instruments",
+            "bucket_uri": "https://ansible-demo.s3.us-east-1.amazonaws.com/",
+            "key_prefix": "results/",
+            "delimiter": "/",
+            "protocol_access": "READ_ONLY",
+            "metadata_import": "OFF",
+        },
+    ]
+}
+
+
+def test_each_bridge_is_left_out_by_its_path_and_kind_and_nothing_of_it_is_written(fake_api, run_module):
+    """Bridges are not captured (spec 028, Decision 15): their buckets, queues and grants live in the cloud account."""
+    cluster(fake_api, directories_7_11_0(BRIDGE_ENTRIES), version="7.11.1")
+
+    captured = capture(run_module, "directories")
+
+    bridges = {what: why for what, why in reasons(captured).items() if "bridge" in what}
+    assert set(bridges) == {"the bridge at /archive (FROZEN)", "the bridge at /instruments (READ_ONLY)"}
+    assert all("cloud account" in why for why in bridges.values())
+    assert "ansible-demo" not in json.dumps(captured)
+    assert [entry["path"] for entry in captured["host_vars"]["qumulo_directories"]] == ["/", "/data"]
+
+
+def test_below_7_11_0_capture_reads_no_bridge(fake_api, run_module):
+    # The fake fails any request it does not serve, so a read of the bridge list would fail the capture.
+    cluster(fake_api, directories_7_11_0(), version="7.10.3")
+
+    captured = capture(run_module, "directories")
+
+    assert not [what for what in reasons(captured) if "bridge" in what]
+
+
+def bridge_lines(captured):
+    return sorted(what for what in reasons(captured) if what.startswith("the bridge at "))
+
+
+def test_the_bridge_lines_need_no_directories_area(fake_api, run_module):
+    shares = [share("projects", "/data/", "3")]
+    state = {"/v1/smb/settings": SMB_SETTINGS, "/v3/smb/shares/?populate-trustee-names=true": {"entries": shares}}
+    cluster(fake_api, {**state, **ONE_TENANT_SMB, "/v1/object-portal/bridges/": BRIDGE_ENTRIES}, version="7.11.1")
+
+    captured = capture(run_module, "smb")
+
+    assert bridge_lines(captured) == ["the bridge at /archive (FROZEN)", "the bridge at /instruments (READ_ONLY)"]
+
+
+def test_the_bridge_lines_are_written_when_leave_out_names_the_directories_area(fake_api, run_module):
+    cluster(fake_api, {"/v1/object-portal/bridges/": BRIDGE_ENTRIES}, version="7.11.1")
+
+    captured = capture(run_module, "directories", leave_out=["directories"])
+
+    assert bridge_lines(captured) == ["the bridge at /archive (FROZEN)", "the bridge at /instruments (READ_ONLY)"]
+    assert "qumulo_directories" not in captured["host_vars"]
+
+
+def test_a_bridge_list_the_user_may_not_read_is_one_note_and_the_capture_goes_on(fake_api, run_module):
+    """capture records no bridge, so a user without the privilege to list them gets a note, as for the keytab."""
+    fake = cluster(fake_api, {"/v1/cluster/settings": {"cluster_name": "edge01"}}, version="7.11.1")
+    fake.serve("/v1/object-portal/bridges/", {"error_class": "permission_denied_error", "description": "needs PORTAL_SPOKE_READ"}, status=403)
+
+    captured = capture(run_module, "cluster")
+
+    assert captured["host_vars"]["qumulo_cluster_name"] == "edge01"
+    assert bridge_lines(captured) == []
+    why = reasons(captured)["the bridges"]
+    assert "PRIVILEGE_PORTAL_SPOKE_READ" in why
+    assert "not named" in why
+
+
+def test_another_failure_of_the_bridge_list_fails_the_capture(fake_api, run_module):
+    fake = cluster(fake_api, {"/v1/cluster/settings": {"cluster_name": "edge01"}}, version="7.11.1")
+    fake.serve("/v1/object-portal/bridges/", {"error_class": "internal_error", "description": "boom"}, status=500)
+
+    result = run_module(capture_info, {**CONNECTION, "gather_subset": ["cluster"]})
+
+    assert result["failed"] is True
+    assert "GET /v1/object-portal/bridges/ failed: HTTP 500" in result["msg"]
+
+
+def test_a_cluster_without_the_bridge_route_leaves_no_bridge_line(fake_api, run_module):
+    fake = cluster(fake_api, directories_7_11_0(), version="7.11.1")
+    fake.serve("/v1/object-portal/bridges/", {"error_class": "http_not_found_error", "description": "No such route"}, status=404)
+
+    captured = capture(run_module, "directories")
+
+    assert not [what for what in reasons(captured) if "bridge" in what]
 
 
 SMB_SETTINGS = {
@@ -1569,7 +1682,7 @@ def test_require_tls_is_captured_when_set_and_left_out_when_false(fake_api, run_
     request = {"type": "object", "properties": {"restrictions": {"type": "array", "items": restriction_schema}}}
     openapi = {"paths": {"/v3/nfs/exports/": {"post": {"requestBody": {"content": {"application/json": {"schema": request}}}}}}}
     state = {"/v2/nfs/settings": NFS_SETTINGS, "/v3/nfs/exports/": {"entries": exports}, "/v3/nfs/exports/1": exports[0], "/openapi.json": openapi}
-    cluster(fake_api, {**state, **ONE_TENANT_NFS}, version="7.11.0")
+    cluster(fake_api, {**state, **ONE_TENANT_NFS, **NO_BRIDGES}, version="7.11.0")
 
     captured = capture(run_module, "nfs")
 

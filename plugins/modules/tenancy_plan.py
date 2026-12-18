@@ -252,7 +252,7 @@ options:
       networks:
         description:
           - The tenant's frontend networks, each in the shape of
-            O(qumulo.cluster.network_config#module:frontend_networks), without C(tenant) and C(tenant_id), since the
+            O(qumulo.cluster.network_config#module:frontend_networks), without C(tenant), since the
             entry names the tenant, and with C(vlan_id) and C(mtu).
           - Once one present tenant declares it, every present tenant must, with V([]) for none. The tenants' networks
             and O(network.frontend_networks) are then the whole set of frontend networks.
@@ -315,8 +315,7 @@ options:
         description:
           - The tenant's SMB shares, each the options of M(qumulo.cluster.smb_share). A share is the tenant's own, so
             C(tenants) and C(tenant) in it are refused.
-          - A C(tenant_id) that names another tenant is refused. One that names the tenant the share is under, or no
-            tenant on the cluster, is dropped with a warning.
+          - C(tenant_id), which release 0.3.0 of this collection removed, is refused.
           - Under a tenant declared absent a share is claimed for removal. A share with C(state=absent) under a present
             tenant removes it.
         type: list
@@ -359,15 +358,14 @@ options:
             description:
               - The tenant the network belongs to, by name, which must be a tenant that O(tenants) declares present, or
                 that the cluster holds after the renames and O(tenants) does not declare absent.
-              - Refused with C(tenant_id).
             type: str
           tenant_id:
             description:
-              - Deprecated, and removed in release 0.3.0 of this collection. The id of the network's tenant.
-              - It counts as C(tenant) naming that tenant, with one warning for the entry. An id that no tenant has is
-                dropped with a warning, and so is one on a network of the backend bond. An id whose tenant O(tenants)
-                declares absent is refused.
-            type: int
+              - Removed in release 0.3.0 of this collection, and refused. On a network of the backend bond the message
+                says to remove it and leave C(tenant) out. Otherwise it names the tenant whose id it is, to give in
+                C(tenant) instead, or, for a tenant O(tenants) declares absent, says to list the network under a tenant
+                that stays or leave it out; for an id no tenant on the cluster has, it says so.
+            type: raw
           netmask:
             description: The netmask.
             type: str
@@ -393,9 +391,9 @@ options:
         the share in each listed tenant that is not declared absent, and for removal in each that is, which for V(all)
         is every absent tenant. A tenant that leaves an explicit list keeps its copy until an entry with
         C(state=absent) claims it.
-      - C(tenant_id), deprecated, counts as C(tenants) naming that tenant, with a warning, and an id that no tenant has
-        skips the entry, with a warning. It is refused beside C(tenants). C(tenant) is refused.
-      - An entry with neither names the cluster's only tenant. It is refused when the run has more than one tenant,
+      - C(tenant) is refused. So is C(tenant_id), which release 0.3.0 of this collection removed; the message names the
+        tenant whose id it is, to give in C(tenants) instead, or says that no tenant on the cluster has that id.
+      - An entry with no C(tenants) names the cluster's only tenant. It is refused when the run has more than one tenant,
         which are the cluster's after the renames and the run's creates.
       - An entry that gives no C(share_name), an empty C(tenants), one that names a tenant twice, one that is neither a
         list nor V(all), and V(all) with no present tenant declared are refused.
@@ -780,7 +778,7 @@ smb:
     shares:
       description:
         - The M(qumulo.cluster.smb_share) items that are present. A tenant's own share carries C(tenant). A flat entry
-          carries C(tenants), the tenants it applies to, which for V(all) are the present tenants, and no C(tenant_id).
+          carries C(tenants), the tenants it applies to, which for V(all) are the present tenants.
       type: list
       elements: dict
   sample:
@@ -864,7 +862,7 @@ network:
     frontend_networks:
       description:
         - The flat networks, then each present tenant's networks in entry order, each with C(tenant), its tenant's name,
-          when it has one. C(tenant_id), C(vlan_id) and C(mtu) are not sent, since the VLANs are in
+          when it has one. C(vlan_id) and C(mtu) are not sent, since the VLANs are in
           RV(network.managed_interfaces).
         - Left out when no present tenant declares O(tenants[].networks) and O(network.frontend_networks) is unset.
       type: list

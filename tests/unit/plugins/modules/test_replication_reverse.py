@@ -483,8 +483,9 @@ def test_reconnect_whose_snapshot_delete_fails_warns_that_it_expires(fake_api, r
     assert any("the comparison's snapshot 77 was not deleted" in warning for warning in result["warnings"])
 
 
-# QUIRK-008: the cluster accepts If-Match on a snapshot DELETE and ignores it. The comparison's snapshot is the only one
-# the collection deletes, the one the run took, so its DELETE carries no If-Match even when the POST answered with an ETag.
+# QUIRK-008: before 7.11.2 the cluster accepts If-Match on a snapshot DELETE and ignores it. The comparison's snapshot is
+# the only one the collection deletes, the one the run took, so its DELETE carries no If-Match even when the POST
+# answered with an ETag.
 def test_reconnect_deletes_its_comparison_snapshot_by_id_without_if_match(fake_api, run_module, frozen_now):
     fake = fake_api()
     fake.expect("GET", TARGET, response=disconnected_with_snapshot())

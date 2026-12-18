@@ -108,5 +108,5 @@ def test_flat_shares_and_exports_that_name_their_tenants_are_in_tenants():
     exports = [{"export_path": "/finance", "tenants": ["finance"]}, {"export_path": "/pub"}]
 
     assert item_areas(role_matchers("tenants"), qumulo_smb_shares=shares, qumulo_nfs_exports=exports) == pairs(
-        "tenants", "qumulo_smb_shares[home].tenants", "qumulo_smb_shares[old].tenant_id", "qumulo_nfs_exports[/finance].tenants"
+        "tenants", "qumulo_smb_shares[home].tenants", "qumulo_nfs_exports[/finance].tenants"
     )

@@ -69,11 +69,20 @@ argument_specs:
         PAUSING or SUSPENDING and DISCONNECTED, or with a timeout in place of it if O(portal_pair_wait_timeout) runs out
         first, since the wait goes through M(qumulo.cluster.portal_hub). A portal that was PAUSING and settles as
         paused, and then reads ACCEPTED and DISCONNECTED because the spoke was lost, ends the wait with the refusal of a
-        finished pause after the same grace, unless O(portal_pair_wait_timeout) runs out first, or the pause
-        finished before the module's first read, when the wait gets no grace and runs to O(portal_pair_wait_timeout).
-        The role does not fail on that, since the module returns RV(qumulo.cluster.portal_hub#module:drained), so the
-        role takes the portal as settled in the type RV(qumulo.cluster.portal_hub#module:drained_type) names, notes that
-        the spoke was drained, and goes on to the deletes without a drain, as for a portal it finds paused. Without
+        finished pause after the same grace, unless O(portal_pair_wait_timeout) runs out first. That holds for a pause
+        that finished before the module's first read too, since the role passes the time it notes just before its
+        read of the hub's portal as O(qumulo.cluster.portal_hub#module:pause_seen_at); but a wait that starts more than 120 seconds after that time
+        gets no grace for such a pause and runs to O(portal_pair_wait_timeout). That happens when a read of the hub's
+        portal or of its version is retried for a while, as while the hub restarts, by this spoke or by another spoke
+        in the same play, since under Ansible's default linear strategy every host's wait starts only after all hosts'
+        reads; or when the wait queues behind the same wait for other spokes in the play, which runs one host at a
+        time. The module's failure ends with the sentence that O(qumulo.cluster.portal_hub#module:pause_seen_at)
+        describes, but the role does not fail on it, since the module returns
+        RV(qumulo.cluster.portal_hub#module:drained), so the role takes the portal as settled in the type
+        RV(qumulo.cluster.portal_hub#module:drained_type) names, notes that the spoke was drained, and goes on to the
+        deletes without a drain, as for a portal it finds paused. The role's note ends with that sentence after "; "
+        when the module's message did, which is where the role shows it; the module's message is in the task's
+        result, which C(-v) shows. Without
         O(portal_pair_allow_data_loss) the spoke portal's delete comes first and refuses after its grace while the
         spoke reads its record DISCONNECTED, saying that the pause drained the spoke, so a forced delete loses nothing,
         or fails to connect when the spoke does not answer; either way nothing is deleted on either side. When the spoke

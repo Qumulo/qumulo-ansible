@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT
 
 This page has short recipes for the areas of a cluster that take a few lines of inventory each: DNS, the network, roles and users, directories and ACLs, the factory share and export, quotas, snapshot policies, FTP, the Web UI and the audit log.
 Each recipe says which file the lines go in, what to run, and what the run shows when it worked.
-The [`cluster_baseline`](../../roles/cluster_baseline/) role applies every variable here, and an area whose variable is unset is left alone.
+The [`cluster_baseline`](../../roles/cluster_baseline/) role applies every variable here, except the list in the bridges recipe, which has a play of its own, and an area whose variable is unset is left alone.
 
 ## Before you start
 
@@ -23,7 +23,7 @@ The [`cluster_baseline`](../../roles/cluster_baseline/) role applies every varia
 
 ## Preview, apply and verify
 
-Every recipe ends in the same three runs.
+Every recipe but the bridges recipe ends in the same three runs.
 Replace `edge01` with the host you changed.
 For a change in a group's file, run the three steps on one host of the group first, then with `-l` and the group's name, such as `-l qumulo_clusters`.
 
@@ -448,6 +448,99 @@ Notes:
 - The cluster cannot set the factory greeting back once the greeting is changed (G-FTP-GREETING).
   To keep a way back, [capture the cluster](adopt-a-cluster.md#capture-and-adopt) before you change the greeting: `qumulo_ftp_settings.greeting` in the captured file holds the greeting as the cluster has it.
   Declare that text as `greeting` to put it back.
+
+### Declare bridges in host_vars and loop over them
+
+The baseline does not manage bridges, so a bridge has no `qumulo_` variable.
+Keep the bridges of a cluster as a list in its `host_vars` file, under a name of your own, and loop one task over it.
+The name has no `qumulo_` prefix, so nobody takes the list for a baseline variable, and the baseline never reads it.
+
+1. Declare the list in the host's file.
+   Each entry takes the options of [object_portal_bridge](../../plugins/modules/object_portal_bridge.py), and `state`
+   and `allow_data_loss` too.
+   [Serve a bucket's objects through a bridge](bridges.md) has what each bucket needs first, and what a writable bridge
+   or an Azure container takes.
+
+   ```yaml
+   # host_vars/hub01.yml
+   declared_bridges:
+     - mount_path: /data/instruments
+       bucket_uri: https://example-instruments.s3.us-east-1.amazonaws.com/
+       key_prefix: results/
+       protocol_access: READ_ONLY
+       metadata_import: "OFF"
+     - mount_path: /data/reports
+       bucket_uri: https://example-reports.s3.us-east-1.amazonaws.com/
+       protocol_access: READ_ONLY
+       metadata_import: "OFF"
+   ```
+
+2. Save the play as `bridges.yml` in the project directory.
+   The `module_defaults` block hands the inventory's connection variables to each module
+   ([Set up an inventory](set-up-inventory.md#check-the-connection)).
+
+   ```yaml
+   # bridges.yml
+   - name: Serve each declared bucket through a bridge
+     hosts: qumulo_clusters
+     gather_facts: false
+     module_defaults:
+       group/qumulo.cluster.qumulo:
+         api_host: "{{ qumulo_api_host }}"
+         api_port: "{{ qumulo_api_port | default(8000) }}"
+         api_username: "{{ qumulo_api_username | default('admin') }}"
+         api_password: "{{ qumulo_api_password | default('') }}"
+         api_token: "{{ qumulo_api_token | default('') }}"
+         validate_certs: "{{ qumulo_validate_certs | default(true) }}"
+         ca_path: "{{ omit if qumulo_ca_path | default(none) is none else qumulo_ca_path }}"
+         expected_cluster_uuid: "{{ qumulo_cluster_uuid | default('') }}"
+     tasks:
+       - name: Serve each declared bucket through a bridge at its mount path
+         qumulo.cluster.object_portal_bridge:
+           mount_path: "{{ item.mount_path }}"
+           state: "{{ item.state | default('present') }}"
+           bucket_uri: "{{ item.bucket_uri | default(omit) }}"
+           key_prefix: "{{ item.key_prefix | default(omit) }}"
+           delimiter: "{{ item.delimiter | default(omit) }}"
+           protocol_access: "{{ item.protocol_access | default(omit) }}"
+           metadata_import: "{{ item.metadata_import | default(omit) }}"
+           key_vault_hostname: "{{ item.key_vault_hostname | default(omit) }}"
+           notification_queue_url: "{{ item.notification_queue_url | default(omit) }}"
+           allow_data_loss: "{{ item.allow_data_loss | default(omit) }}"
+         loop: "{{ declared_bridges | default([]) }}"
+         loop_control:
+           label: "{{ item.mount_path }}"
+   ```
+
+3. Preview, apply and verify with the play in place of the baseline, since `qumulo.cluster.baseline` does not run it.
+   Run each command on one host first, and add `--ask-vault-pass` or `--vault-password-file` when the inventory holds
+   vault values.
+
+   ```sh
+   ansible-playbook -i inventory bridges.yml -l hub01 --check --diff
+   ansible-playbook -i inventory bridges.yml -l hub01
+   ansible-playbook -i inventory bridges.yml -l hub01
+   ```
+
+   The preview shows each bridge the play would create, with a null `filesystem_uuid`.
+   The second command creates them.
+   The third reports `changed=0`.
+
+To read the bridges back, use [bridge_info](../../plugins/modules/bridge_info.py) with
+`gather_subset: [object_portal_bridges]`.
+
+Notes:
+
+- Each create and each delete pauses file access across the cluster, so a loop that makes two bridges pauses it twice.
+  Measured on Qumulo Core 7.11.0 with `READ_ONLY` bridges on AWS, the pause was about 5 seconds.
+- A list that is absent leaves the loop empty, and a bridge that an entry leaves out is not removed.
+  To remove one, give its entry `state: absent`, with `allow_data_loss: true` for a writable bridge.
+  [Serve a bucket's objects through a bridge](bridges.md#remove-a-bridge) says what each removal loses.
+- The module never changes a bridge: an entry whose fields differ from the bridge at its path fails the task, naming
+  each field.
+  Remove the bridge and declare it again ([A declaration](respond-to-a-refusal.md#a-declaration)).
+- A list in a host's file replaces the same list in its group's file whole, so keep one cluster's bridges in that
+  cluster's file.
 
 ## Cluster settings and logs
 

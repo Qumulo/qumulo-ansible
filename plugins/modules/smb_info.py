@@ -12,9 +12,8 @@ description:
   - Gathers the SMB configuration of one cluster, and changes nothing.
   - Each share and the settings come back in the option shape of M(qumulo.cluster.smb_share) and
     M(qumulo.cluster.smb_settings), so they can be fed back to those modules.
-  - Each share names its tenant in C(tenant), before C(tenant_id), which is deprecated with
-    O(qumulo.cluster.smb_share#module:tenant_id). C(tenant) is V(null) where the cluster does not offer the tenant
-    list, which gives no warning, and for a user without PRIVILEGE_TENANT_READ (HTTP 403), where the module warns once
+  - Each share names its tenant in C(tenant). C(tenant) is V(null) where the cluster does not offer the tenant list,
+    which gives no warning, and for a user without PRIVILEGE_TENANT_READ (HTTP 403), where the module warns once
     per run that the tenant names are null and that reading the tenant list needs that privilege. Any other error
     reading the list fails the module.
 options:
@@ -110,14 +109,13 @@ smb:
     shares:
       description:
         - Every share of every tenant, in the option shape of M(qumulo.cluster.smb_share).
-        - Each share carries C(tenant), its tenant's name, before C(tenant_id), which is deprecated; read C(tenant).
-          C(tenant) is V(null) where the tenant list is not offered or not readable (HTTP 403).
+        - Each share carries C(tenant), its tenant's name. C(tenant) is V(null) where the tenant list is not offered or
+          not readable (HTTP 403).
       type: list
       elements: dict
       sample:
         - share_name: projects
           tenant: Default
-          tenant_id: 1
           fs_path: /data/projects
           description: Project data
           permissions:

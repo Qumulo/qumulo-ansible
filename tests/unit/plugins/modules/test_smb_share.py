@@ -69,7 +69,6 @@ def share(share_id="3", name="projects", tenant_id=1, **overrides):
 
 OPTIONS = {
     "share_name": "projects",
-    "tenant_id": 1,
     "fs_path": "/data/projects",
     "description": "",
     "permissions": [
@@ -84,7 +83,7 @@ OPTIONS = {
     "expand_fs_path_variables": False,
     "offline_files_caching_mode": "NO_CACHING",
 }
-# What the module returns: the options with the tenant by name beside its id.
+# What the module returns: the options with the tenant by name.
 NAMED = {**OPTIONS, "tenant": "Default"}
 DESIRED = {
     "share_name": "projects",
@@ -177,17 +176,6 @@ def test_same_name_in_two_tenants_without_a_tenant_fails_naming_them(fake_api, r
     assert result["failed"] is True
     assert result["msg"] == "SMB share 'projects' exists in tenants 'Default', 'eng'; set tenant to choose one"
     assert writes(fake) == []
-
-
-def test_tenant_id_chooses_the_share_of_that_tenant(fake_api, run_module):
-    fake = fake_with_identities(fake_api)
-    fake.expect("GET", SHARES, response=listed(share("3", tenant_id=1), share("4", tenant_id=2)))
-    fake.expect("GET", f"{SHARES}4", response=share("4", tenant_id=2), etag='"1"')
-
-    result = run(run_module, **DESIRED, tenant_id=2)
-
-    assert result["changed"] is False
-    assert result["smb_share"]["tenant_id"] == 2
 
 
 def test_differing_description_patches_with_if_match_from_get(fake_api, run_module):
@@ -480,18 +468,8 @@ def test_tenant_by_name_chooses_the_share_of_that_tenant(fake_api, run_module):
     result = run(run_module, **DESIRED, tenant="eng")
 
     assert result["changed"] is False, result.get("msg")
-    assert (result["smb_share"]["tenant"], result["smb_share"]["tenant_id"]) == ("eng", 2)
-
-
-def test_tenant_and_tenant_id_together_are_accepted_when_they_agree_and_refused_when_they_differ(fake_api, run_module):
-    fake = fake_with_identities(fake_api)
-    expect_found(fake, share("4", tenant_id=2), others=[share("3", tenant_id=1)])
-
-    agreed = run(run_module, **DESIRED, tenant="eng", tenant_id=2)
-    differ = run(run_module, **DESIRED, tenant="eng", tenant_id=1)
-
-    assert agreed["changed"] is False, agreed.get("msg")
-    assert differ["msg"] == "tenant 'eng' and tenant_id 1, which is tenant 'Default', differ; give tenant alone"
+    assert result["smb_share"]["tenant"] == "eng"
+    assert "tenant_id" not in result["smb_share"]
 
 
 def test_tenants_runs_each_tenant_from_one_list_read_and_keys_the_result_and_diff_by_name(fake_api, run_module):
@@ -547,7 +525,8 @@ def test_a_tenant_an_earlier_task_creates_is_pending_in_check_mode(fake_api, run
     result = run(run_module, check_mode=True, **DESIRED, tenant="finance")
 
     assert result["changed"] is True, result.get("msg")
-    assert (result["smb_share"]["tenant"], result["smb_share"]["tenant_id"]) == ("finance", None)
+    assert result["smb_share"]["tenant"] == "finance"
+    assert "tenant_id" not in result["smb_share"]
     assert result["notes"] == ["tenant 'finance' does not exist yet; an earlier task is expected to create it"]
     assert writes(fake) == []
 
@@ -596,47 +575,15 @@ def test_a_run_without_tenant_names_no_tenant_where_the_tenant_list_cannot_be_re
     assert not result.get("warnings")
 
 
-def test_the_result_names_the_tenant_before_its_id(fake_api, run_module):
+def test_the_result_names_the_tenant_after_the_share_and_carries_no_tenant_id(fake_api, run_module):
     fake = fake_with_identities(fake_api)
     expect_found(fake, share("4", tenant_id=2), others=[share("3", tenant_id=1)])
 
     result = run(run_module, **DESIRED, tenant="eng")
 
     keys = list(result["smb_share"])
-    assert keys.index("tenant") == keys.index("tenant_id") - 1, keys
-
-
-def test_state_absent_with_a_tenant_and_a_tenant_id_that_neither_exist_is_satisfied(fake_api, run_module):
-    fake = fake_with_identities(fake_api)
-
-    result = run(run_module, share_name="projects", state="absent", tenant="finance", tenant_id=7)
-
-    assert result["changed"] is False, result.get("msg")
-    assert result["smb_share"] == {}
-    assert writes(fake) == []
-
-
-def test_a_tenant_id_alone_that_no_tenant_holds_is_refused_before_the_share_is_read(fake_api, run_module):
-    fake = fake_with_identities(fake_api)
-
-    result = run(run_module, **DESIRED, tenant_id=7)
-    gone = run(run_module, share_name="projects", state="absent", tenant_id=7)
-
-    assert result["msg"] == "tenant_id 7 is no tenant on the cluster; name its tenant with tenant"
-    assert gone["changed"] is False, gone.get("msg")
-    assert list_reads(fake) == []
-
-
-@pytest.mark.parametrize("status", [403, 404])
-def test_a_tenant_id_alone_is_used_as_given_where_the_tenant_list_cannot_be_read(fake_api, run_module, status):
-    fake = fake_with_identities(fake_api)
-    fake.serve(TENANTS, error("api_access_denied_error"), status=status)
-    fake.expect("GET", SHARES, response=listed(share("3", tenant_id=1)))
-
-    result = run(run_module, check_mode=True, **DESIRED, tenant_id=7)
-
-    assert result["changed"] is True, result.get("msg")
-    assert (result["smb_share"]["tenant"], result["smb_share"]["tenant_id"]) == (None, 7)
+    assert keys[:3] == ["share_name", "tenant", "fs_path"], keys
+    assert "tenant_id" not in keys
 
 
 def test_tenants_resolves_every_name_before_the_first_write(fake_api, run_module):
@@ -998,3 +945,17 @@ def test_a_412_on_the_delete_whose_reread_finds_the_share_gone_and_another_under
     assert result["msg"] == "SMB share 'projects' was deleted by another client after this task read it, and another now holds its name; re-run the task"
     assert not result.get("changed")
     assert len(writes(fake)) == 1
+
+
+def test_tenant_id_is_no_option_of_the_module(fake_api, run_module):
+    """Removed in 0.3.0. The action plugin refuses it by name before the module runs; the module alone refuses it as
+    Ansible refuses any option it does not take, before any request."""
+    fake = fake_with_identities(fake_api)
+
+    result = run(run_module, **DESIRED, tenant_id=2)
+
+    assert "tenant_id" not in smb_share.ARGUMENT_SPEC
+    assert result["failed"] is True
+    assert result["msg"].startswith("Unsupported parameters for (")
+    assert "tenant_id" in result["msg"]
+    assert fake.log == []

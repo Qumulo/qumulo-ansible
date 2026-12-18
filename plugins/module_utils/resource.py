@@ -485,6 +485,10 @@ class Settings(Resource):
         """The wire keys and values of keys of after, an option-shaped state."""
         return {self.FIELDS[k].wire: self.FIELDS[k].write(after[k]) if self.FIELDS[k].write else after[k] for k in keys}
 
+    def write_route(self):
+        """The route update() writes through, whose etag policy decides If-Match: ROUTE, unless the release decides it."""
+        return self.ROUTE
+
     def update(self, current, after, keys):
         """Write the declared keys of after that differ from the latest read, which is a re-read after each 412."""
 
@@ -496,7 +500,7 @@ class Settings(Resource):
             return wire if self.WRITE == "PATCH" else {**data, **wire}
 
         # After a 412, the re-read may show another writer already set every key; then nothing is written.
-        self.wrote = self.client.read_modify_write(self.ROUTE, build, method=self.WRITE, params=self.route_params, first=self._response) is not None
+        self.wrote = self.client.read_modify_write(self.write_route(), build, method=self.WRITE, params=self.route_params, first=self._response) is not None
 
 
 class Action:

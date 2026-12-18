@@ -24,7 +24,10 @@ POLICY_DELETE = Route(
     "/v3/snapshots/policies/{id}",
     ("DELETE",),
     etag="omit",
-    why="QUIRK-008: the server accepts If-Match on a policy DELETE and ignores it; a lost DELETE is reconciled by reading back, never resent",
+    why=(
+        "QUIRK-008: before Qumulo Core 7.11.2 the server accepts If-Match on a policy DELETE and ignores it; a lost DELETE is "
+        "reconciled by reading back, never resent"
+    ),
 )
 
 
@@ -351,7 +354,10 @@ SNAPSHOT_DELETE = Route(
     "/v3/snapshots/{id}",
     ("DELETE",),
     etag="omit",
-    why="QUIRK-008: the server accepts If-Match on a snapshot DELETE and ignores it; the delete is sent only for a snapshot the module itself just created",
+    why=(
+        "QUIRK-008: before Qumulo Core 7.11.2 the server accepts If-Match on a snapshot DELETE and ignores it; the delete is "
+        "sent only for a snapshot the module itself just created"
+    ),
 )
 CHANGES_SINCE = Route("/v2/snapshots/{newer_id}/changes-since/{older_id}", ("GET",))  # paged, entries of {op, path}
 TTL = re.compile(r"^([1-9][0-9]*)\s*(minute|hour|day|week|month)s?$", re.IGNORECASE)

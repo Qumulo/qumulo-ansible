@@ -66,7 +66,7 @@ def test_change_patches_only_the_changed_keys(fake_api, run_module):
     assert result["smb_settings"] == after
 
 
-# QUIRK-001: with the two hide_shares flags different, the GET ETag never matches what PATCH checks.
+# QUIRK-001: before 7.11.2, with the two hide_shares flags different, the GET ETag never matches what PATCH checks.
 def test_smb_settings_never_sends_if_match(fake_api, run_module):
     stored = {**STORED, "hide_shares_from_unauthorized_users": True}
     after = {**stored, "signing_required": True}

@@ -105,10 +105,10 @@ EXAMPLES = r"""
   ansible.builtin.debug:
     var: keytab_preview.kerberos_keytab.entries
 
-# With state: absent the keytab options are ignored, so a play may keep the keytab declared. Deleting the keytab turns
-# use_alt_security_identities_mapping off on the cluster (QUIRK-161); the module turns it back on when it was on. If
-# turning it back on fails, a rerun finds no keytab and does not try again, so declare kerberos_settings after a
-# keytab's absent, as the second task does.
+# With state: absent the keytab options are ignored, so a play may keep the keytab declared. Before Qumulo Core 7.11.2,
+# deleting the keytab turns use_alt_security_identities_mapping off on the cluster (QUIRK-161); the module turns it back
+# on when it was on. If turning it back on fails, a rerun finds no keytab and does not try again, so declare
+# kerberos_settings after a keytab's absent, as the second task does.
 - name: Delete the cluster's keytab and keep the altSecurityIdentities mapping on
   qumulo.cluster.kerberos_keytab:
     state: absent

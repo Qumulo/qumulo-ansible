@@ -116,6 +116,51 @@
       replay verifies the edge again from its certificate step on
     quiet: true
 
+# A rebuild in one run refuses tenant_id at its preflight, which judges the inventory on a newly formed edge, tenant 1
+# alone, and so names a tenant only for id 1. A replay on its own runs no preflight, so it refuses tenant_id here, by
+# place, before it changes anything; the tenant 1 pass would otherwise send a network that names another tenant by id
+# into tenant 1. A tenant_id that is null, "", which ansible-core 2.16 renders a template that gives null as, or omit,
+# which step 2's module never receives, is unset, as step 2 and the preflight read it.
+- name: Refuse tenant_id, which release 0.3.0 removed, before the replay changes anything
+  ansible.builtin.assert:
+    that: edge_rebuild_tenant_id_places == []
+    fail_msg: >-
+      {{ inventory_hostname }}: {{ edge_rebuild_tenant_id_places[:-1] | join(', ') ~ ' and ' ~ edge_rebuild_tenant_id_places[-1]
+      if edge_rebuild_tenant_id_places | length > 1 else edge_rebuild_tenant_id_places | join('') }}
+      {{ 'sets' if edge_rebuild_tenant_id_places | length == 1 else 'set' }} tenant_id, which release 0.3.0 of qumulo.cluster
+      removed, and a replay on its own cannot read which tenant an id
+      named on the old edge. Write tenants: [<name>] on a flat share or export and tenant: <name> on a flat network, and
+      remove tenant_id from a share or export under a tenant.
+    quiet: true
+  when: edge_rebuild_phase == 'replay'
+  vars:
+    edge_rebuild_tenant_id_places: >-
+      {%- set found = namespace(places=[]) -%}
+      {%- for variable, key in [('qumulo_smb_shares', 'share_name'), ('qumulo_nfs_exports', 'export_path')] -%}
+        {%- for item in lookup('ansible.builtin.vars', variable, default=[]) | default([], true) -%}
+          {%- if item is mapping and item.tenant_id | default(none) not in [none, '', omit] -%}
+            {%- set found.places = found.places + [variable ~ '[' ~ loop.index0 ~ '] (' ~ item[key] | default('', true) ~ ')'] -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- for tenant in qumulo_tenants | default([], true) -%}
+        {%- set outer = loop.index0 -%}
+        {%- for field, key in [('smb_shares', 'share_name'), ('nfs_exports', 'export_path')] -%}
+          {%- for item in (tenant[field] | default([], true) if tenant is mapping else []) -%}
+            {%- if item is mapping and item.tenant_id | default(none) not in [none, '', omit] -%}
+              {%- set place = 'qumulo_tenants[' ~ outer ~ '].' ~ field ~ '[' ~ loop.index0 ~ ']' -%}
+              {%- set found.places = found.places + [place ~ ' (' ~ item[key] | default('', true) ~ ')'] -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- for item in (qumulo_network | default({}, true)).frontend_networks | default([], true) -%}
+        {%- if item is mapping and item.tenant_id | default(none) not in [none, '', omit] -%}
+          {%- set found.places = found.places + ['qumulo_network.frontend_networks[' ~ loop.index0 ~ '] (network ' ~ item.id | default('', true) ~ ')'] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ found.places }}
+
 # The replay's baseline connects as admin with the password it forms the edge with, whatever the inventory connects to
 # the old edge with. The checks read no cluster, so the include's connection variables reach no module; a fact holds the
 # password, since the include's qumulo_api_password cannot read edge_rebuild_new_password, which reads it.

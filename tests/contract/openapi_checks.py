@@ -44,6 +44,8 @@ LEDGER_KINDS = {
 }
 WHOLE_ROUTE_KINDS = frozenset({"omitted", "no_body"})  # the kinds whose entries name no field
 PATH_PARAMETER = re.compile(r"\{[^}]*\}")
+RELEASE = r"\d+(\.\d+)+"  # a ledger entry's since or before
+RELEASE_PARTS = 4  # the most parts a Qumulo Core release has, as in 7.10.0.3
 SHOW_DOCUMENT_NAMES = "QUMULO_CONTRACT_SHOW_DOCUMENT_NAMES"
 OTHER_TYPE = "a type outside JSON types"
 
@@ -217,16 +219,32 @@ mismatch_holds = _hides_the_document(_mismatch_holds)
 
 
 def applies(entry, version):
-    """(whether the ledger entry applies to a server of this release, why not); version is a tuple or None."""
-    before = entry.get("before")
-    if not before:
+    """(whether the ledger entry applies to a server of this release, why not); version is a tuple or None.
+
+    An entry applies from its since release, when it has one, and before its before release, when it has one.
+    """
+    since, before = entry.get("since"), entry.get("before")
+    if not since and not before:
         return True, ""
-    limit = tuple(int(part) for part in before.split("."))
     if version is None:
-        return False, f"{entry['id']} applies before {before} and the server version is unknown; pass --server-version"
-    if version < limit:
-        return True, ""
-    return False, f"{entry['id']} applies only before {before}; the server runs {'.'.join(map(str, version))}"
+        span = ", ".join(bound for bound in (since and f"from {since}", before and f"before {before}") if bound)
+        separator = "," if since and before else ""
+        return False, f"{entry['id']} applies {span}{separator} and the server version is unknown; pass --server-version"
+    shown = ".".join(map(str, version))
+    if since and _padded(version) < _release(since):
+        return False, f"{entry['id']} applies only from {since}; the server runs {shown}"
+    if before and _padded(version) >= _release(before):
+        return False, f"{entry['id']} applies only before {before}; the server runs {shown}"
+    return True, ""
+
+
+def _release(text):
+    """A release such as 7.10 as a tuple padded with zeros, so that 7.10 and 7.10.0 compare equal."""
+    return _padded(tuple(int(part) for part in str(text).split(".")))
+
+
+def _padded(release):
+    return (*release, *(0,) * (RELEASE_PARTS - len(release)))
 
 
 def omitted_route(ledger, method, path, version):
@@ -261,8 +279,15 @@ def ledger_entry_problems(entry):
         problems.append(f"{entry_id}: sent must be a JSON type")
     if kind == "enum" and not isinstance(entry.get("sent"), list):
         problems.append(f"{entry_id}: sent must list the values the collection sends")
-    if entry.get("before") and not re.fullmatch(r"\d+(\.\d+)+", str(entry["before"])):
+    unquoted = [key for key in ("since", "before") if entry.get(key) is not None and not isinstance(entry[key], str)]
+    if unquoted:
+        return [*problems, *(f'{entry_id}: {key} must be quoted, as in "7.10": YAML reads an unquoted 7.10 as the number 7.1' for key in unquoted)]
+    if entry.get("before") and not re.fullmatch(RELEASE, str(entry["before"])):
         problems.append(f"{entry_id}: before must be a release such as 7.11.0")
+    if entry.get("since") and not re.fullmatch(RELEASE, str(entry["since"])):
+        problems.append(f"{entry_id}: since must be a release such as 7.10.0")
+    elif entry.get("since") and re.fullmatch(RELEASE, str(entry.get("before", ""))) and _release(entry["since"]) >= _release(entry["before"]):
+        problems.append(f"{entry_id}: since must be a release before {entry['before']}")
     return problems
 
 

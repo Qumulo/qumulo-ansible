@@ -59,8 +59,13 @@ def _mismatching(schema, entry):
     elif entry["kind"] == "type":
         _set(schema, entry["field"], "integer" if entry["sent"] == "string" else "string")
     elif entry["kind"] == "enum":
-        _set(schema, entry["field"], "array")
-        _locate_leaf(schema, parents, leaf)["items"] = {"type": "string", "enum": ["SUNDAY"]}
+        # On a string the wire fields declare, as a job's priority, or else on an array's items, as on_days has it.
+        declared = _parent(schema, parents)["properties"].get(leaf)
+        if declared is not None and declared.get("type") == "string":
+            declared["enum"] = ["SUNDAY"]
+        else:
+            _set(schema, entry["field"], "array")
+            _locate_leaf(schema, parents, leaf)["items"] = {"type": "string", "enum": ["SUNDAY"]}
     else:  # not_required: the built document lists no field as required, so the field need only be there, as sent
         sent = _parent(schema, parents)["properties"].get(leaf.removesuffix("[]"), {}).get("type", "boolean")
         _set(schema, entry["field"], sent)
@@ -228,6 +233,31 @@ def test_a_document_without_a_server_version_skips_the_version_bounded_entries(t
 
     assert result.returncode == 0, output
     assert re.search(r"^SKIPPED .*nfs-export-require-tls applies before 7\.11\.0 .* pass --server-version$", output, re.MULTILINE), output
+
+
+# The ledger entries for Frozen fields, which a release before 7.10.3 cannot mismatch: its document has none of the
+# Frozen routes.
+FROZEN_FIELDS = (
+    "frozen-bridge-create-bucket-uri-before-7-11-0",
+    "frozen-bridge-create-notification-queue-url-before-7-11-0",
+    "frozen-bridge-create-archive-class-before-7-11-0",
+    "frozen-job-start-restore-days-before-7-11-0",
+    "frozen-job-start-priority-low-before-7-11-0",
+)
+RELEASE_WITHOUT_FROZEN = "7.10.0.4"  # a Qumulo Core release before 7.10.3
+
+
+def test_a_document_without_the_frozen_routes_passes_with_its_server_version(tmp_path):
+    document = collection_document(server_version=RELEASE_WITHOUT_FROZEN)
+    for path in [path for path in document["paths"] if path.startswith("/v1/frozen/")]:
+        del document["paths"][path]
+    result = run_contract_tests(tmp_path, json.dumps(document), "--server-version", RELEASE_WITHOUT_FROZEN)
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    for entry_id in FROZEN_FIELDS:
+        skipped = rf"^SKIPPED .*{entry_id} applies only from 7\.10\.3; the server runs {re.escape(RELEASE_WITHOUT_FROZEN)}$"
+        assert re.search(skipped, output, re.MULTILINE), output
 
 
 @pytest.fixture

@@ -11,7 +11,7 @@ snapshot policies, licensing and monitoring, declared in an inventory and applie
 ## What this repository is
 
 This repository holds the files each release of the collection ships. Each release is one commit, tagged `vX.Y.Z`, and
-the commit at the head of `main` is version 0.2.2. [CHANGELOG.md](CHANGELOG.md) lists what each release changed.
+the commit at the head of `main` is version 0.3.0. [CHANGELOG.md](CHANGELOG.md) lists what each release changed.
 
 The collection is developed elsewhere, so a pull request opened here is not merged. To report a problem or ask for a
 change, [open an issue](https://github.com/Qumulo/qumulo-ansible/issues/new/choose).
@@ -34,7 +34,7 @@ To use the same version on every run and every machine, pin it in `requirements.
 ```yaml
 collections:
   - name: qumulo.cluster
-    version: 0.2.2
+    version: 0.3.0
 ```
 
 ## Documentation
@@ -49,22 +49,24 @@ The table shows the builds tested: a release between 7.10.0.3 and a tested build
 own. A row below 7.10.0.3, such as 7.9.1's, is a backfill of a past release the collection does not support: each of
 its result columns reads `unsupported`, and its test records are kept as history.
 
-| Qumulo Core | Build | Docker edge | CNQ | Hardware | VM edge | Edge | Formation | Pair | AD | Rebuild | Docker edge on ansible-core 2.16 | Tested |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 7.11.1 | 403320.1.17 | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-08 |
-| 7.11.0 | 393623.1.162 | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-08 |
-| 7.10.3.2 | 385145.1.309 | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-08 |
-| 7.10.3.1 | 385145.1.101 | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-06 |
-| 7.10.3 | 385145.1.82 | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-06 |
-| 7.10.0.5 | 366930.1.690 | not-tested | pass | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | not-tested | 2026-12-07 |
-|  |  | not tested: container image pre-release below 7.10.3; VM edge runs the edge targets |  |  |  |  |  |  |  |  |  |  |
-| 7.10.0.4 | 366930.1.688 | not-tested | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | not-tested | 2026-12-08 |
-|  |  | not tested: container image pre-release below 7.10.3; VM edge runs the edge targets |  |  |  |  |  |  |  |  |  |  |
-| 7.10.0.3 | 366930.1.377 | pass | pass | pass | pass | pass | pass | pass | pass | pass | not-tested | 2026-11-10 |
-| 7.9.1 | 355587.1.19 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-11-07 |
-| 7.8.4.3 | 349102.1.48 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-11-07 |
-| 7.7.0.2 | 334623.1.61 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-11-07 |
-| 7.6.0 | 329337.1.4 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-11-07 |
+| Qumulo Core | Build | Docker edge | CNQ | CNQ on Azure | Hardware | VM edge | Edge | Formation | Pair | AD | Rebuild | Docker edge on ansible-core 2.16 | Tested |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 7.11.2 | 428446.1.5 | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | not-tested | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-10 |
+| 7.11.1 | 403320.1.21 | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-17 |
+| 7.11.0 | 393623.1.162 | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-17 |
+| 7.10.3.2 | 385145.1.309 | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | not-tested | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-08 |
+| 7.10.3.1 | 385145.1.101 | pass (ansible-core 2.21.6) | pass | not-tested | pass | pass | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-06 |
+| 7.10.3 | 385145.1.82 | pass (ansible-core 2.21.6) | pass | not-tested | pass | pass | pass | pass | pass | pass | pass | pass (ansible-core 2.16.20) | 2026-12-06 |
+| 7.10.0.5 | 366930.1.690 | not-tested | pass | not-tested | pass (ansible-core 2.21.6) | pass (ansible-core 2.21.6) | pass | pass | pass | pass | pass | not-tested | 2026-12-07 |
+|  |  | not tested: container image pre-release below 7.10.3; VM edge runs the edge targets |  |  |  |  |  |  |  |  |  |  |  |
+| 7.10.0.4 | 366930.1.688 | not-tested | pass (ansible-core 2.21.7) | not-tested | pass (ansible-core 2.21.7) | pass (ansible-core 2.21.7) | pass | pass | pass | pass | pass | not-tested | 2026-12-17 |
+|  |  | not tested: container image pre-release below 7.10.3; VM edge runs the edge targets |  |  |  |  |  |  |  |  |  |  |  |
+| 7.10.0.3 | 366930.1.377 | pass | pass | not-tested | pass | pass | pass | pass | pass | pass | pass | not-tested | 2026-11-10 |
+| 7.9.1 | 355587.1.19 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-11-07 |
+| 7.9.0.5 | 352809.1.262 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-12-16 |
+| 7.8.4.3 | 349102.1.48 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-11-07 |
+| 7.7.0.2 | 334623.1.61 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-11-07 |
+| 7.6.0 | 329337.1.4 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | 2026-11-07 |
 
 ## Filing an issue
 

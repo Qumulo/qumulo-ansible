@@ -29,7 +29,11 @@ options:
         dot, which the module adds when it is missing.
       - Compared as written, apart from the final dot; the cluster keeps the case it is sent.
       - Each label between dots takes 1 to 63 of the characters a-z, A-Z, 0-9 and V(-), and neither starts nor ends
-        with V(-); the whole name takes at most 253 characters. Any other name fails before any request is sent.
+        with V(-); the whole name takes at most 241 characters with its final dot on every release, which leaves room
+        in a DNS name for the names the cluster answers for under it. Any other name fails before any request is sent.
+      - A release before 7.11.2 can hold a longer name, which the module reads and leaves alone; from 7.11.2 the
+        cluster refuses any write that leaves the server on with it, so declare a name of at most 241 characters, or
+        V(enabled=false).
       - Once a name is set, the cluster refuses to clear it, so V("") fails before the write on a cluster that has a
         name, and the message names that name. On a cluster that has never had a name, V("") changes nothing
         (G-DNS-FQDN-CLEAR).
@@ -76,8 +80,10 @@ attributes:
   idempotent:
     support: full
 notes:
-  - "API: GET and PATCH /v1/authoritative-dns/settings, without If-Match (QUIRK-024); the last writer wins. The read
-    answers HTTP 503 while the node is out of quorum, and is retried within O(retry_timeout)."
+  - "API: GET and PATCH /v1/authoritative-dns/settings. From Qumulo Core 7.11.2 the PATCH carries the ETag of the read
+    as If-Match, and after HTTP 412 the settings are read again and the PATCH sent again, up to three sends in all.
+    Before 7.11.2 it carries no If-Match and the last writer wins (QUIRK-024). The read answers HTTP 503 while the
+    node is out of quorum, and is retried within O(retry_timeout)."
   - "Registers: G-DNS-FQDN-CLEAR, QUIRK-023, QUIRK-024."
 """
 

@@ -44,7 +44,7 @@ def assert_no_secret(result, *secrets):
 
 
 def test_install_puts_the_file_without_if_match_and_returns_entries_without_keys(fake_api, run_module):
-    """QUIRK-160: the keytab GET's ETag is constant, and a write with it answers 412."""
+    """QUIRK-160: before 7.11.2 the keytab GET's ETag is constant, and a write with it answers 412."""
     fake = outside(fake_api())
     fake.expect("GET", KEYTAB, response=None, etag='"AAAAAA"')
     fake.expect("PUT", KEYTAB, body=FILE, if_match=NO_HEADER, response=HELD)
@@ -164,7 +164,7 @@ def test_a_version_above_255_warns_and_compares_by_its_low_8_bits(fake_api, run_
 
 
 def test_absent_deletes_and_turns_the_mapping_back_on(fake_api, run_module):
-    """QUIRK-161: the DELETE turns use_alt_security_identities_mapping off."""
+    """QUIRK-161: before 7.11.2 the DELETE turns use_alt_security_identities_mapping off."""
     fake = outside(fake_api())
     fake.expect("GET", KEYTAB, response=HELD)
     fake.expect("GET", SETTINGS, response=ON, etag='"vP2ZNQ"')
@@ -192,6 +192,22 @@ def test_absent_with_the_mapping_off_only_deletes(fake_api, run_module):
 
     assert result["changed"] is True, result.get("msg")
     assert "notes" not in result
+
+
+def test_absent_where_the_delete_kept_the_mapping_on_writes_nothing_more(fake_api, run_module):
+    """From 7.11.2 the DELETE leaves use_alt_security_identities_mapping as it was, so there is nothing to turn back on (QUIRK-161)."""
+    fake = outside(fake_api())
+    fake.expect("GET", KEYTAB, response=HELD)
+    fake.expect("GET", SETTINGS, response=ON)
+    fake.expect("DELETE", KEYTAB, if_match=NO_HEADER)
+    fake.expect("GET", KEYTAB, response=None)
+    fake.expect("GET", SETTINGS, response=ON, etag='"vP2ZNQ"')
+
+    result = run_module(kerberos_keytab, {**CONNECTION, "state": "absent"})
+
+    assert result["changed"] is True, result.get("msg")
+    assert "notes" not in result
+    assert [(e.method, e.path) for e in writes(fake)] == [("DELETE", KEYTAB)]
 
 
 def test_absent_fails_with_changed_when_the_mapping_cannot_be_turned_back_on(fake_api, run_module):
@@ -373,7 +389,7 @@ def test_a_vaulted_path_fails_before_any_request(fake_api, run_module, tmp_path)
 
 
 def test_a_refused_put_reports_status_and_class_without_the_description(fake_api, run_module):
-    """QUIRK-163: an error answer to the keytab PUT can quote the keys sent."""
+    """QUIRK-163: before 7.11.2 an error answer to the keytab PUT can quote the keys sent."""
     fake = outside(fake_api())
     fake.expect("GET", KEYTAB, response=None)
     fake.expect("PUT", KEYTAB, status=400, response={"error_class": "decode_error", "description": f'value \'[{{"key": "{b64(KEY)}"}}]\''})
